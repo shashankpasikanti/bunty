@@ -2,6 +2,8 @@ export type BuntyPrefix =
   | "USR"
   | "DEV"
   | "SES"
+  | "ORG"
+  | "SVC"
   | "PRJ"
   | "GOAL"
   | "TASK"

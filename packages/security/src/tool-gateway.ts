@@ -4,15 +4,31 @@ import type {
   ToolInvocationRequest,
   ToolInvocationResult,
 } from "../../contracts/src/tool-contracts.js";
+import { AuthorizationEngine } from "./auth.js";
 
 export class ToolGateway {
   private readonly tools: ReadonlyMap<BuntyId<"TOOL">, ToolContract>;
+  private readonly authz = new AuthorizationEngine();
 
   constructor(contracts: readonly ToolContract[]) {
     this.tools = new Map(contracts.map((contract) => [contract.toolId, contract]));
   }
 
   evaluate(request: ToolInvocationRequest): ToolInvocationResult {
+    const authorizationRequest = {
+      action: request.resource.kind === "MCP" ? "MCP_EXECUTE" : "TOOL_EXECUTE",
+      resource: request.resource,
+      actionClass: request.actionClass,
+      ...(request.delegatedAgent ? { delegatedAgent: request.delegatedAgent } : {}),
+    } as const;
+    const authorization = this.authz.evaluate(request.principal, authorizationRequest);
+    if (authorization.decision === "DENY") {
+      return { allowed: false, reason: authorization.reason };
+    }
+    if (authorization.decision === "REQUIRE_APPROVAL") {
+      return { allowed: false, requiresApproval: true, reason: authorization.reason };
+    }
+
     const contract = this.tools.get(request.toolId);
     if (!contract) {
       return { allowed: false, reason: "Tool is not in the Phase 1 allowlist." };
@@ -31,10 +47,10 @@ export class ToolGateway {
     }
 
     if (contract.approvalRequired) {
-      return { allowed: false, reason: "Tool requires explicit approval before execution." };
+      return { allowed: false, requiresApproval: true, reason: "Tool requires explicit approval before execution." };
     }
 
-    return { allowed: true, reason: "Tool invocation allowed by Phase 1 policy." };
+    return { allowed: true, reason: "Tool invocation allowed by authenticated Phase 1 policy." };
   }
 }
 

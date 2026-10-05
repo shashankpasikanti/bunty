@@ -1,4 +1,5 @@
 import type { BuntyId } from "./ids.js";
+import type { AuthAuditEvent, AuthenticatedPrincipal } from "./auth.js";
 import type { ApprovalState, GoalState, RunState, TaskState } from "./states.js";
 import type { ToolActionClass } from "./tool-contracts.js";
 
@@ -13,6 +14,9 @@ export interface GoalRecord {
   readonly id: BuntyId<"GOAL">;
   readonly command: string;
   readonly state: GoalState;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
+  readonly ownerUserId: BuntyId<"USR">;
   readonly requirements: readonly RequirementRef[];
 }
 
@@ -26,12 +30,17 @@ export interface ContextItem {
 export interface ContextPackage {
   readonly id: BuntyId<"CTX">;
   readonly goalId: BuntyId<"GOAL">;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
+  readonly ownerUserId: BuntyId<"USR">;
   readonly items: readonly ContextItem[];
   readonly tokenBudget: number;
 }
 
 export interface TaskRecord {
   readonly id: BuntyId<"TASK">;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
   readonly title: string;
   readonly ownerAgent: AgentRole;
   readonly state: TaskState;
@@ -41,6 +50,9 @@ export interface TaskRecord {
 export interface RunRecord {
   readonly id: BuntyId<"RUN">;
   readonly goalId: BuntyId<"GOAL">;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
+  readonly ownerUserId: BuntyId<"USR">;
   readonly state: RunState;
   readonly traceId: BuntyId<"TRACE">;
   readonly taskIds: readonly BuntyId<"TASK">[];
@@ -48,6 +60,8 @@ export interface RunRecord {
 
 export interface ApprovalRecord {
   readonly id: BuntyId<"APP">;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
   readonly state: ApprovalState;
   readonly actionClass: ToolActionClass;
   readonly scope: string;
@@ -74,6 +88,9 @@ export interface AuditEvent {
 
 export interface EvidenceRecord {
   readonly id: BuntyId<"EVD">;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly projectId: BuntyId<"PRJ">;
+  readonly ownerUserId: BuntyId<"USR">;
   readonly type:
     | "TASK_GRAPH"
     | "SANDBOX"
@@ -90,12 +107,14 @@ export interface EvidenceRecord {
 }
 
 export interface Phase1RunSnapshot {
+  readonly principal: AuthenticatedPrincipal;
   readonly goal: GoalRecord;
   readonly run: RunRecord;
   readonly context: ContextPackage;
   readonly tasks: readonly TaskRecord[];
   readonly approvals: readonly ApprovalRecord[];
   readonly auditEvents: readonly AuditEvent[];
+  readonly authAuditEvents: readonly AuthAuditEvent[];
   readonly processEvents: readonly ProcessEvent[];
   readonly evidence: readonly EvidenceRecord[];
   readonly securityFindings: readonly string[];

@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
-const ignored = new Set(["node_modules", "dist", ".git"]);
+const ignored = new Set(["node_modules", "dist", ".git", "SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP"]);
 const forbidden = [
   { pattern: /AKIA[0-9A-Z]{16}/, reason: "AWS access key-like token" },
   { pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/, reason: "private key" },

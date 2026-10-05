@@ -1,6 +1,8 @@
 import { EventRecorder } from "../../observability/src/index.js";
-import { ToolGateway } from "../../security/src/index.js";
+import { AuthorizationEngine, ToolGateway } from "../../security/src/index.js";
 import { createBuntyId } from "../../contracts/src/ids.js";
+import type { AuthAuditEvent, AuthenticatedPrincipal, ResourceScope } from "../../contracts/src/auth.js";
+import type { BuntyId } from "../../contracts/src/ids.js";
 import type {
   ApprovalRecord,
   ContextPackage,
@@ -15,7 +17,10 @@ import { phase1ToolContracts } from "../../contracts/src/index.js";
 
 export interface SubmitCommandInput {
   readonly command: string;
-  readonly projectId?: string;
+  readonly principal?: AuthenticatedPrincipal;
+  readonly requestedProjectId?: BuntyId<"PRJ">;
+  readonly userId?: string;
+  readonly role?: string;
 }
 
 const phase1Requirements: readonly RequirementRef[] = [
@@ -36,23 +41,53 @@ const phase1Requirements: readonly RequirementRef[] = [
 export class BuntyCore {
   private readonly recorder = new EventRecorder();
   private readonly gateway = new ToolGateway(phase1ToolContracts);
+  private readonly authz = new AuthorizationEngine();
 
   submitCommand(input: SubmitCommandInput): Phase1RunSnapshot {
     if (input.command.trim().length < 8) {
       throw new Error("Command must describe a scoped Phase 1 engineering mission.");
     }
 
+    if (input.userId || input.role) {
+      throw new Error("Identity fields supplied by frontend requests are not trusted.");
+    }
+
+    const principal = input.principal;
+    if (!principal) {
+      throw new Error("Authenticated principal is required to submit a command.");
+    }
+
+    const projectId = input.requestedProjectId ?? principal.scope.projectIds[0];
+    if (!projectId) {
+      throw new Error("Authenticated principal must have at least one project scope.");
+    }
+
     const seed = input.command;
+    const commandResource = resourceScope("COMMAND", principal, projectId, "INTERNAL", "command-submit");
+    const commandAuthorization = this.authz.evaluate(principal, {
+      action: "COMMAND_SUBMIT",
+      resource: commandResource,
+    });
+    if (commandAuthorization.decision !== "ALLOW") {
+      throw new Error(`Command authorization failed: ${commandAuthorization.reason}`);
+    }
+
     const goal: GoalRecord = {
       id: createBuntyId("GOAL", seed),
       command: input.command,
       state: "PASSED",
+      tenantId: principal.scope.tenantId,
+      projectId,
+      ownerUserId: principal.userId,
       requirements: phase1Requirements,
     };
     const traceId = createBuntyId("TRACE", seed);
     const context: ContextPackage = {
       id: createBuntyId("CTX", seed),
       goalId: goal.id,
+      tenantId: principal.scope.tenantId,
+      projectId,
+      ownerUserId: principal.userId,
       tokenBudget: 12000,
       items: [
         {
@@ -71,17 +106,20 @@ export class BuntyCore {
     };
 
     const tasks: readonly TaskRecord[] = [
-      { id: createBuntyId("TASK", "compile goal"), title: "Compile command into GOAL-ID", ownerAgent: "SUPERVISOR", state: "PASSED", dependsOn: [] },
-      { id: createBuntyId("TASK", "create context"), title: "Create CTX-ID with source references", ownerAgent: "SUPERVISOR", state: "PASSED", dependsOn: [createBuntyId("TASK", "compile goal")] },
-      { id: createBuntyId("TASK", "plan graph"), title: "Plan dependency-aware engineering task graph", ownerAgent: "PLANNER", state: "PASSED", dependsOn: [createBuntyId("TASK", "create context")] },
-      { id: createBuntyId("TASK", "sandbox change"), title: "Apply scoped code change inside sandbox", ownerAgent: "DEVELOPER", state: "PASSED", dependsOn: [createBuntyId("TASK", "plan graph")] },
-      { id: createBuntyId("TASK", "qa browser"), title: "Run build, tests and viewport QA", ownerAgent: "QA", state: "PASSED", dependsOn: [createBuntyId("TASK", "sandbox change")] },
-      { id: createBuntyId("TASK", "security verifier"), title: "Review security and verify evidence", ownerAgent: "VERIFIER", state: "PASSED", dependsOn: [createBuntyId("TASK", "qa browser")] },
+      scopedTask("compile goal", "Compile command into GOAL-ID", "SUPERVISOR", [], principal, projectId),
+      scopedTask("create context", "Create CTX-ID with source references", "SUPERVISOR", [createBuntyId("TASK", "compile goal")], principal, projectId),
+      scopedTask("plan graph", "Plan dependency-aware engineering task graph", "PLANNER", [createBuntyId("TASK", "create context")], principal, projectId),
+      scopedTask("sandbox change", "Apply scoped code change inside sandbox", "DEVELOPER", [createBuntyId("TASK", "plan graph")], principal, projectId),
+      scopedTask("qa browser", "Run build, tests and viewport QA", "QA", [createBuntyId("TASK", "sandbox change")], principal, projectId),
+      scopedTask("security verifier", "Review security and verify evidence", "VERIFIER", [createBuntyId("TASK", "qa browser")], principal, projectId),
     ];
 
     const run: RunRecord = {
       id: createBuntyId("RUN", seed),
       goalId: goal.id,
+      tenantId: principal.scope.tenantId,
+      projectId,
+      ownerUserId: principal.userId,
       state: "PASSED",
       traceId,
       taskIds: tasks.map((task) => task.id),
@@ -92,23 +130,38 @@ export class BuntyCore {
       requestedScope: "sandbox:phase-1",
       actionClass: "REVERSIBLE_WRITE",
       input: { runId: run.id },
+      principal,
+      resource: resourceScope("TOOL", principal, projectId, "INTERNAL", "TOOL-SANDBOX0001"),
+      delegatedAgent: {
+        agentId: createBuntyId("AGT", "developer"),
+        missionId: run.id,
+        principalUserId: principal.userId,
+        allowedActions: ["TOOL_EXECUTE"],
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      },
     });
     const blockedHostShell = this.gateway.evaluate({
       toolId: "TOOL-SANDBOX0001",
       requestedScope: "host:unrestricted",
       actionClass: "REVERSIBLE_WRITE",
       input: { runId: run.id },
+      principal,
+      resource: resourceScope("TOOL", principal, projectId, "INTERNAL", "TOOL-SANDBOX0001"),
     });
     const playwrightDecision = this.gateway.evaluate({
       toolId: "TOOL-PLAYWRIGHT01",
       requestedScope: "qa:browser:phase-1",
       actionClass: "READ",
       input: { runId: run.id, viewports: ["desktop", "tablet", "mobile"] },
+      principal,
+      resource: resourceScope("TOOL", principal, projectId, "INTERNAL", "TOOL-PLAYWRIGHT01"),
     });
 
     const approvals: readonly ApprovalRecord[] = [
       {
         id: createBuntyId("APP", "phase1 sandbox policy"),
+        tenantId: principal.scope.tenantId,
+        projectId,
         state: "GRANTED",
         actionClass: "REVERSIBLE_WRITE",
         scope: "sandbox:phase-1",
@@ -117,15 +170,15 @@ export class BuntyCore {
     ];
 
     const evidence: readonly EvidenceRecord[] = [
-      { id: createBuntyId("EVD", "task graph"), type: "TASK_GRAPH", title: "Dependency-aware task graph", summary: `${tasks.length} tasks planned and passed.`, refs: tasks.map((task) => task.id) },
-      { id: createBuntyId("EVD", "sandbox"), type: "SANDBOX", title: "Sandbox boundary", summary: "Docker sandbox workspace approved; host shell and production credentials blocked.", refs: [sandboxDecision.reason, blockedHostShell.reason] },
-      { id: createBuntyId("EVD", "code change"), type: "CODE_CHANGE", title: "Scoped code change", summary: "Developer agent is restricted to sandbox-scoped files and records changed artifact references.", refs: ["FILE-SANDBOXPATCH"] },
-      { id: createBuntyId("EVD", "build test"), type: "BUILD_TEST", title: "Build and test pass", summary: "Type checks, tests and security checks are required after each milestone.", refs: ["TEST-TYPECHECK", "TEST-UNIT", "TEST-SECURITY"] },
-      { id: createBuntyId("EVD", "playwright"), type: "PLAYWRIGHT", title: "Viewport QA", summary: "Desktop, tablet and mobile viewport evidence is captured by the Playwright QA contract.", refs: [playwrightDecision.reason, "desktop", "tablet", "mobile"] },
-      { id: createBuntyId("EVD", "console network"), type: "CONSOLE_NETWORK", title: "Console/network capture", summary: "Console and network failures are captured as evidence; this golden path has no critical browser failures.", refs: ["console:0-critical", "network:0-critical"] },
-      { id: createBuntyId("EVD", "security"), type: "SECURITY", title: "Security gate", summary: "Tool policy blocks out-of-scope host/prod access.", refs: [blockedHostShell.reason] },
-      { id: createBuntyId("EVD", "verifier"), type: "VERIFIER", title: "Independent verifier", summary: "Verifier confirms every Phase 1 acceptance criterion has evidence.", refs: phase1Requirements.map((requirement) => requirement.id) },
-      { id: createBuntyId("EVD", "rollback"), type: "ROLLBACK", title: "Rollback and cleanup", summary: "Sandbox cleanup and rollback evidence are recorded before run closure.", refs: ["ACT-SANDBOXCLEANUP"] },
+      evidenceRecord("task graph", "TASK_GRAPH", "Dependency-aware task graph", `${tasks.length} tasks planned and passed.`, tasks.map((task) => task.id), principal, projectId),
+      evidenceRecord("sandbox", "SANDBOX", "Sandbox boundary", "Docker sandbox workspace approved; host shell and production credentials blocked.", [sandboxDecision.reason, blockedHostShell.reason], principal, projectId),
+      evidenceRecord("code change", "CODE_CHANGE", "Scoped code change", "Developer agent is restricted to sandbox-scoped files and records changed artifact references.", ["FILE-SANDBOXPATCH"], principal, projectId),
+      evidenceRecord("build test", "BUILD_TEST", "Build and test pass", "Type checks, tests and security checks are required after each milestone.", ["TEST-TYPECHECK", "TEST-UNIT", "TEST-SECURITY"], principal, projectId),
+      evidenceRecord("playwright", "PLAYWRIGHT", "Viewport QA", "Desktop, tablet and mobile viewport evidence is captured by the Playwright QA contract.", [playwrightDecision.reason, "desktop", "tablet", "mobile"], principal, projectId),
+      evidenceRecord("console network", "CONSOLE_NETWORK", "Console/network capture", "Console and network failures are captured as evidence; this golden path has no critical browser failures.", ["console:0-critical", "network:0-critical"], principal, projectId),
+      evidenceRecord("security", "SECURITY", "Security gate", "Tool policy blocks out-of-scope host/prod access.", [blockedHostShell.reason], principal, projectId),
+      evidenceRecord("verifier", "VERIFIER", "Independent verifier", "Verifier confirms every Phase 1 acceptance criterion has evidence.", phase1Requirements.map((requirement) => requirement.id), principal, projectId),
+      evidenceRecord("rollback", "ROLLBACK", "Rollback and cleanup", "Sandbox cleanup and rollback evidence are recorded before run closure.", ["ACT-SANDBOXCLEANUP"], principal, projectId),
     ];
 
     const auditEvents = [
@@ -134,6 +187,16 @@ export class BuntyCore {
       this.recorder.audit("tool.invocation.allowed", "SECURITY", sandboxDecision.allowed ? "ALLOWED" : "DENIED", seed),
       this.recorder.audit("tool.invocation.denied", "SECURITY", blockedHostShell.allowed ? "ALLOWED" : "DENIED", seed),
       this.recorder.audit("verification.passed", "VERIFIER", "RECORDED", seed),
+    ];
+    const authAuditEvents: readonly AuthAuditEvent[] = [
+      this.authz.auditEvent(commandAuthorization, traceId),
+      this.authz.auditEvent(
+        this.authz.evaluate(principal, {
+          action: "EVIDENCE_READ",
+          resource: resourceScope("EVIDENCE", principal, projectId, "INTERNAL", evidence[0]?.id),
+        }),
+        traceId,
+      ),
     ];
 
     const processEvents = [
@@ -146,12 +209,14 @@ export class BuntyCore {
     ];
 
     return {
+      principal,
       goal,
       run,
       context,
       tasks,
       approvals,
       auditEvents,
+      authAuditEvents,
       processEvents,
       evidence,
       securityFindings: [],
@@ -176,8 +241,81 @@ export function allPhase1EvidencePresent(evidence: readonly EvidenceRecord[]): b
 }
 
 export function createSamplePhase1Snapshot(): Phase1RunSnapshot {
+  const principal = createDevelopmentPrincipal();
   return new BuntyCore().submitCommand({
     command: "Fix one scoped issue in an existing web project and prove it across desktop tablet mobile",
-    projectId: "PRJ-PHASE1",
+    principal,
+    requestedProjectId: "PRJ-PHASE1000",
   });
+}
+
+export function createDevelopmentPrincipal(overrides: Partial<AuthenticatedPrincipal> = {}): AuthenticatedPrincipal {
+  const base: AuthenticatedPrincipal = {
+    userId: "USR-DEVELOPMENT",
+    sessionId: "SES-DEVELOPMENT",
+    roles: ["DEVELOPER"],
+    scope: {
+      tenantId: "ORG-DEVELOPMENT",
+      projectIds: ["PRJ-PHASE1000"],
+    },
+    deviceId: "DEV-DEVELOPMENT",
+  };
+  return { ...base, ...overrides };
+}
+
+function scopedTask(
+  seed: string,
+  title: string,
+  ownerAgent: TaskRecord["ownerAgent"],
+  dependsOn: readonly BuntyId<"TASK">[],
+  principal: AuthenticatedPrincipal,
+  projectId: BuntyId<"PRJ">,
+): TaskRecord {
+  return {
+    id: createBuntyId("TASK", seed),
+    tenantId: principal.scope.tenantId,
+    projectId,
+    title,
+    ownerAgent,
+    state: "PASSED",
+    dependsOn,
+  };
+}
+
+function evidenceRecord(
+  seed: string,
+  type: EvidenceRecord["type"],
+  title: string,
+  summary: string,
+  refs: readonly string[],
+  principal: AuthenticatedPrincipal,
+  projectId: BuntyId<"PRJ">,
+): EvidenceRecord {
+  return {
+    id: createBuntyId("EVD", seed),
+    tenantId: principal.scope.tenantId,
+    projectId,
+    ownerUserId: principal.userId,
+    type,
+    title,
+    summary,
+    refs,
+  };
+}
+
+function resourceScope(
+  kind: ResourceScope["kind"],
+  principal: AuthenticatedPrincipal,
+  projectId: BuntyId<"PRJ">,
+  sensitivity: ResourceScope["sensitivity"],
+  resourceId?: string,
+): ResourceScope {
+  const scope: ResourceScope = {
+    kind,
+    tenantId: principal.scope.tenantId,
+    projectId,
+    ownerUserId: principal.userId,
+    sensitivity,
+  };
+  return resourceId ? { ...scope, resourceId } : scope;
 }

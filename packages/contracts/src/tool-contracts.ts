@@ -1,4 +1,5 @@
 import type { BuntyId } from "./ids.js";
+import type { AuthenticatedPrincipal, DelegatedAgentAuthority, ResourceScope } from "./auth.js";
 
 export type ToolActionClass =
   | "READ"
@@ -27,11 +28,15 @@ export interface ToolInvocationRequest {
   readonly requestedScope: string;
   readonly actionClass: ToolActionClass;
   readonly input: Readonly<Record<string, unknown>>;
+  readonly principal?: AuthenticatedPrincipal;
+  readonly resource: ResourceScope;
+  readonly delegatedAgent?: DelegatedAgentAuthority;
 }
 
 export interface ToolInvocationResult {
   readonly allowed: boolean;
   readonly reason: string;
+  readonly requiresApproval?: boolean;
   readonly evidenceRef?: BuntyId<"EVD">;
 }
 

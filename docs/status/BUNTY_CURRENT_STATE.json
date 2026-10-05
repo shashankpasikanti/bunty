@@ -1,0 +1,34 @@
+{
+  "date": "2026-10-06",
+  "baseline": {
+    "commit": "105a9ee",
+    "tag": "bunty-controlled-foundation-baseline"
+  },
+  "h1a": {
+    "status": "IMPLEMENTED_TESTED",
+    "productionProven": false,
+    "securityReady": false,
+    "phase3Ready": false
+  },
+  "implemented": [
+    "provider-neutral authentication adapter contract",
+    "fail-closed production authentication default",
+    "explicit development authentication adapter",
+    "session expiry revocation rotation model",
+    "tenant project owner authorization engine",
+    "authenticated command submission boundary",
+    "authenticated Tool Gateway boundary",
+    "delegated agent authority model",
+    "H1-A authorization migration",
+    "negative authorization tests"
+  ],
+  "limitations": [
+    "no production identity provider",
+    "no checked-in API routes",
+    "no NestJS guards or middleware",
+    "no runtime RAG or memory integration",
+    "no runtime MCP integration",
+    "no PostgreSQL RLS exercise",
+    "no browser CSRF route test"
+  ]
+}

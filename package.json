@@ -9,6 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test \"dist/tests/*.test.js\"",
     "security": "node scripts/security-check.mjs",
+    "web:build": "node scripts/web-build.mjs",
+    "ui:validate": "node scripts/ui-validate.mjs",
+    "portability:check": "node scripts/portability-check.mjs",
     "check": "npm run typecheck && npm run test && npm run security"
   },
   "dependencies": {
