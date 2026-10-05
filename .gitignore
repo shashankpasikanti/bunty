@@ -1,0 +1,77 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs and generated caches
+dist/
+**/dist/
+.next/
+**/.next/
+.turbo/
+**/.turbo/
+.cache/
+**/.cache/
+coverage/
+**/coverage/
+*.tsbuildinfo
+
+# Environment, secrets, and local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.crt
+*.cert
+*.kdbx
+*.local
+.aws/
+.azure/
+.gcloud/
+.npmrc
+.yarnrc
+
+# Runtime data, database volumes, and mutable storage
+/data/
+/db/
+/database/
+/volumes/
+/postgres-data/
+/mysql-data/
+/redis-data/
+/uploads/
+/runtime/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Logs and temporary files
+logs/
+*.log
+tmp/
+temp/
+.tmp/
+*.tmp
+*.bak
+*.swp
+*.swo
+~$*
+
+# Sensitive or bulky backup/archive payloads
+backups/
+backup/
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+
+# Donor/reference packs and generated artifact bundles
+SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP/
+artifacts/
+**/artifacts/
