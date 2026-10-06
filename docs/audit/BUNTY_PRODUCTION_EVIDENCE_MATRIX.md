@@ -1,25 +1,93 @@
 # BUNTY Production Evidence Matrix
 
 Date: 2026-10-06
+Scope: Phase 1 through Phase 2E
 
-| Area | Evidence | Status | Limitation |
+## Evidence Legend
+
+- PASS: Evidence exists and supports the phase claim.
+- PARTIAL: Evidence supports a controlled/local claim but not production depth.
+- MISSING: Required for production confidence but not present.
+- NOT_IN_SCOPE: Explicitly deferred or prohibited by phase boundary.
+
+| Area | Evidence files or commands | Status | Production gap |
 |---|---|---|---|
-| Authentication adapter contract | `packages/security/src/auth.ts` | IMPLEMENTED | No production IdP adapter configured |
-| Production fail-closed auth | `FailClosedAuthAdapter` tests | TESTED | Startup wiring not present because API app is not checked in |
-| Development auth isolation | `createAuthAdapter` tests | TESTED | Intended for local use only |
-| Session lifecycle | Session store tests | TESTED | In-memory store only |
-| RBAC | Authorization engine tests | TESTED | Initial role set only |
-| Resource authorization | Tenant/project/owner checks | TESTED | Runtime DB scoping not integrated |
-| Tool Gateway auth | Tool Gateway negative tests | TESTED | Actual external tool execution not present |
-| MCP auth | MCP authorization action test | TESTED | MCP runtime not present |
-| Agent delegation | Delegated authority model | IMPLEMENTED | No live agent runtime |
-| Database defense | `0002_h1a_auth_rbac.sql` | IMPLEMENTED | RLS not exercised |
-| UI redaction | Redaction helper | IMPLEMENTED | No checked-in UI routes |
-| Security scan | `npm run security` | PASSED | No secret-like tokens or forbidden Phase 1 policy bypasses found |
-| Typecheck | `npm run typecheck` | PASSED | `tsc --noEmit` passed |
-| Tests | `npm run test` | PASSED | 8 tests passed |
-| NPM audit | `npm audit --omit=dev` | PASSED | 0 vulnerabilities |
-| Web build | `npm run web:build` | PASSED_WITH_NO_WEB_APP | No authoritative `apps/web` surface is tracked |
-| UI validation | `npm run ui:validate` | PASSED_WITH_NO_UI_APP | No protected UI data surface exists in the authoritative repo |
-| Portability | `npm run portability:check` | PASSED | Source/docs/tests/config/migrations present; donor/runtime payloads excluded |
-| Auth performance | Node performance baseline | PASSED | 10,000 decisions in 12.419 ms; 1.242 microseconds per decision |
+| Phase 1 final gate | `docs/status/phase-1-final-validation.md` | PASS | Keep wording scoped to accepted mission. |
+| Real Phase 1 mission | `artifacts/phase1b/real-mission/evidence/mission-evidence.json` | PASS | Needs more target repos and failure variants before general autonomy claim. |
+| Sandbox isolation | `artifacts/phase1b/sandbox/sandbox-evidence.json` | PASS | Needs hostile repo, concurrency, timeout and cleanup stress tests. |
+| Phase 1 PostgreSQL | `artifacts/phase1b/database/db-evidence.json` | PASS | Needs persistent environment and migration rollback/recovery evidence. |
+| Context/evidence tests | `tests/phase2a-context-evidence.test.ts`, `docs/status/phase-2a-context-evidence.md` | PASS | Needs hostile external ingestion scale and live auth provider integration. |
+| Secret redaction | `packages/evidence/src/index.ts`, `scripts/security-check.mjs` | PARTIAL | Needs runtime secret-manager and leak-drill evidence. |
+| RAG unit/golden tests | `tests/phase2b-rag-foundation.test.ts` | PASS | Needs real corpus, noisy docs, large scale and lifecycle tests. |
+| RAG pgvector integration | `artifacts/phase2b/database/rag-db-evidence.json` | PASS | Needs index migration/reindex/version drift evidence. |
+| RAG citations | `packages/rag/src/index.ts`, Phase 2B tests | PASS | Needs source page/section fidelity for non-markdown formats. |
+| Memory unit/golden tests | `tests/phase2c-memory-behavior.test.ts`, `docs/status/phase-2c-memory-behavior.md` | PASS | Needs long-conversation and user-review/revocation UX evidence. |
+| Memory PostgreSQL | `artifacts/phase2c/database/memory-db-evidence.json` | PASS | Needs retention job and delete/revoke persistence tests. |
+| Language intelligence | `tests/phase2c-language-intelligence.test.ts`, `packages/language/src/index.ts` | PASS | Bounded fixture language support only. |
+| Jev shadow boundary | `intelligence/models`, status docs, Command Center read model | PASS | Needs full benchmark reports before any future authority review. |
+| Backup creation | `npm run backup:create`, Phase 2D backup artifacts | PASS | Local-only baseline, no scheduler or remote encryption proof. |
+| Backup verification | `npm run backup:verify`, backup verify evidence | PASS | Needs corrupt-backup negative tests and automated retention deletion tests. |
+| PostgreSQL restore | `artifacts/phase2d/restore/restore-evidence.json` | PASS | Needs cross-machine and older-schema restore drills. |
+| Portability | `artifacts/phase2d/portability/portability-check-evidence.json` | PASS | Needs clean-machine run from archive/clone. |
+| Deployment config | `artifacts/phase2d/deployment/deployment-check-evidence.json` | PARTIAL | Config validation only, no live deployment proof. |
+| MCP gateway | `tests/phase2d-operational-resilience.test.ts`, `docs/operations/MCP_OPERATIONS.md` | PASS | Needs compatibility tests with real MCP servers. |
+| Command Center model | `tests/phase2e-command-center-ui.test.ts`, `packages/ui/src/command-center.ts` | PASS | Snapshot/read-model evidence, not live operations. |
+| Command Center browser validation | `artifacts/phase2e/ui/phase2e-ui-validation.json`, screenshots | PASS | Needs deeper a11y, large graph and RBAC tests. |
+| Security architecture hardening | `docs/security`, `packages/security/src/cybersecurity-standard.ts`, `tests/security-architecture.test.ts` | PASS | Live IdP/MFA/RBAC and central logging evidence pending. |
+| H1-A Auth/RBAC foundation | `packages/contracts/src/auth.ts`, `packages/security/src/auth.ts`, `packages/database/migrations/0004_h1a_auth_rbac.sql`, `tests/h1a-auth-rbac.test.ts`, `artifacts/h1a/database/h1a-db-evidence.json` | PASS | Production IdP/MFA/session deployment and database RLS evidence pending. |
+| HTTP/API edge hardening | `apps/web/next.config.mjs`, `apps/api/src/main.ts`, `packages/security/src/http-security.ts` | PASS | CSP is report-only pending deployment tuning; rate limiting pending. |
+| Security check | `npm run security`, `artifacts/security/security-check-evidence.json` | PASS | Needs SBOM/provenance/signature controls. |
+| Dependency audit | `npm audit --omit=dev`, `docs/security/SEC_SUP_001_DEPENDENCY_REMEDIATION.md`, `artifacts/security/sec-sup-001-remediation/audit-after.json` | PASS | Needs SBOM/provenance/signature controls and recurring advisory review before production. |
+| Performance | None dedicated | MISSING | Add benchmark scripts and thresholds. |
+| Production observability | In-memory/process-event evidence | PARTIAL | Add logs/traces/metrics export and alerting evidence. |
+| Live auth/RBAC | Scope structs and tests | PARTIAL | Add API/UI/database auth integration tests. |
+| Technology Radar | Not implemented | NOT_IN_SCOPE | Must receive separate Phase 3 readiness gate. |
+
+## Negative and Adversarial Evidence Matrix
+
+| Risk path | Current evidence | Status | Missing depth |
+|---|---|---|---|
+| Out-of-scope tool access | Phase 1 adversarial and gateway tests | PASS | Real external connector policy drift. |
+| Host filesystem escape | Sandbox/gateway scope denial evidence | PARTIAL | Malicious repo path traversal and symlink/junction fixture matrix. |
+| Unauthorized context source | Phase 2A ACL tests | PASS | Live user/tenant provider integration. |
+| Prompt injection in evidence | Phase 2A/2B tests | PASS | Web-scale hidden prompt and mixed-content ingestion tests. |
+| Missing evidence false success | Phase 1 adversarial verifier test | PASS | Separate verifier runtime/process isolation. |
+| Conflicting evidence | Phase 2A/2B tests | PASS | Multi-source conflict resolution workflow. |
+| Embedding failure | Phase 2B fail-closed test | PASS | Real provider outage, quota and dimension-mismatch migration. |
+| Corrupted vector/index | Not found | MISSING | Corrupted row/vector and partial index rebuild tests. |
+| Memory poisoning | Untrusted instruction rejection exists | PARTIAL | Long-history and repeated correction poisoning tests. |
+| Revoked/expired memory reuse | Memory status tests | PARTIAL | Scheduled retention and user deletion workflow evidence. |
+| Backup corruption | Manifest checksum verification | PARTIAL | Deliberately corrupt archive and partial restore drill. |
+| Older schema restore | Not found | MISSING | Restore across schema versions and migration compatibility evidence. |
+| MCP unavailable/timeout/schema failure | Phase 2D tests | PASS | Real MCP servers, transports and malicious response fixtures. |
+| Destructive external action | Phase 2D denial tests | PASS | Human approval workflow and audit drill. |
+| UI backend failure | Not found | MISSING | API failure, stale state, retry and disconnected UI tests. |
+| UI sensitive data leakage | Not found | MISSING | Role-based redaction and screenshot diff evidence. |
+| Large graph/event stream | Not found | MISSING | Hundreds/thousands node/event rendering tests. |
+
+## Current Command Evidence
+
+The latest status documents claim these commands passed during their respective phase validations:
+
+- `npm run typecheck`
+- `npm run test`
+- `npm run security`
+- `npm audit --omit=dev` passed on 2026-10-06 with 0 vulnerabilities
+- `npm run db:rag`
+- `npm run db:memory`
+- `npm run backup:create`
+- `npm run backup:verify`
+- `npm run restore:verify`
+- `npm run db:h1a`
+- `npm run portability:check`
+- `npm run deployment:check`
+- `npm run web:build`
+- `npm run ui:validate`
+
+This audit is documentation-only. It relies on the existing phase evidence and the latest available local verification history. Future release evidence should store command outputs or structured run records instead of relying on chat/session history.
+
+## Evidence Integrity Notes
+
+- Evidence artifacts include absolute Windows paths from the local machine. That is acceptable for historical evidence but should not become runtime configuration.
+- Generated artifacts are not all authoritative. Phase 2D correctly classifies artifacts as optional/per-artifact backup inputs.
+- Future release evidence should include an index that maps each phase claim to command, artifact, source package, migration and screenshot where applicable.

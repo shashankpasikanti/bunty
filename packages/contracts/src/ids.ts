@@ -17,6 +17,8 @@ export type BuntyPrefix =
   | "MEM"
   | "SRC"
   | "EVD"
+  | "CHUNK"
+  | "INDEX"
   | "FND"
   | "DEC"
   | "APP"
@@ -28,6 +30,8 @@ export type BuntyPrefix =
   | "FILE"
   | "DOC"
   | "ACT"
+  | "BKP"
+  | "MCP"
   | "ERR"
   | "TRACE";
 

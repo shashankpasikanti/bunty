@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="BUNTY fixture signal rings">
+  <rect width="180" height="180" rx="12" fill="#10141d"/>
+  <circle cx="90" cy="90" r="58" fill="none" stroke="#2368ff" stroke-width="10"/>
+  <path d="M32 112h116" stroke="#c76218" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="90" cy="90" r="18" fill="#eef3f9"/>
+</svg>

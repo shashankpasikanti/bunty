@@ -8,6 +8,8 @@ CREATE TABLE goals (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE UNIQUE INDEX goals_command_unique ON goals(command);
+
 CREATE TABLE runs (
   id text PRIMARY KEY,
   goal_id text NOT NULL REFERENCES goals(id),

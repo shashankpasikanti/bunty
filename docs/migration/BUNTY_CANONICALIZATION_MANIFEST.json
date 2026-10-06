@@ -1,0 +1,69 @@
+{
+  "date": "2026-10-06",
+  "branch": "reconcile/canonical-bunty",
+  "preMigrationH1ACommit": "99e1e63d7dbb2b3d1d6ad3884d144e6d61615adc",
+  "preMigrationTag": "bunty-pre-canonicalization-h1a",
+  "trees": [
+    {
+      "path": "C:\\New AI OS system\\New Projects\\Bunty AI",
+      "classification": "AUTHORITATIVE_CURRENT",
+      "role": "Canonical Phase 1-2E implementation with reconciled H1-A foundation"
+    },
+    {
+      "path": "SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP\\SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP",
+      "classification": "SOURCE_MIXED_WITH_ARTIFACTS",
+      "role": "Fuller validated Phase 1-2E implementation and evidence"
+    },
+    {
+      "path": "SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP\\SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP\\artifacts\\phase1b\\real-mission\\source-repo",
+      "classification": "FIXTURE_TEST_REPOSITORY",
+      "role": "Nested mission target repository"
+    },
+    {
+      "path": "SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP\\SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP\\artifacts\\phase2d\\backups",
+      "classification": "BACKUP",
+      "role": "Historical backup payload"
+    }
+  ],
+  "inventory": {
+    "apps/web": "SOURCE",
+    "apps/api": "SOURCE",
+    "intelligence/models": "SOURCE",
+    "packages/contracts": "SOURCE",
+    "packages/domain": "SOURCE",
+    "packages/security": "SOURCE",
+    "packages/database": "MIGRATION",
+    "packages/context": "SOURCE",
+    "packages/evidence": "SOURCE",
+    "packages/rag": "SOURCE",
+    "packages/memory": "SOURCE",
+    "packages/language": "SOURCE",
+    "packages/operations": "SOURCE",
+    "packages/ui": "SOURCE",
+    "packages/tool-gateway": "SOURCE",
+    "packages/verifier": "SOURCE",
+    "tests": "TEST",
+    "scripts": "SCRIPT",
+    "docs": "DOC_STATUS_EVIDENCE",
+    "package.json": "CONFIG",
+    "package-lock.json": "CONFIG",
+    "tsconfig.json": "CONFIG",
+    "tsconfig.build.json": "CONFIG",
+    "Dockerfile": "CONFIG",
+    ".dockerignore": "CONFIG",
+    "docker-compose.yml": "CONFIG",
+    ".env.example": "CONFIG",
+    "node_modules": "RUNTIME",
+    "dist": "GENERATED",
+    ".next": "GENERATED",
+    "artifacts": "EVIDENCE_RUNTIME",
+    "backups": "BACKUP",
+    ".env": "RUNTIME_SECRET"
+  },
+  "migrationOrder": [
+    "0001_phase1_core.sql",
+    "0002_phase2b_rag_foundation.sql",
+    "0003_phase2c_memory_behavior.sql",
+    "0004_h1a_auth_rbac.sql"
+  ]
+}

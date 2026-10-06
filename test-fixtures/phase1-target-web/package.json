@@ -1,0 +1,11 @@
+{
+  "name": "bunty-phase1-target-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tests/build-check.mjs",
+    "test": "node tests/unit-check.mjs",
+    "start": "node server.mjs"
+  }
+}

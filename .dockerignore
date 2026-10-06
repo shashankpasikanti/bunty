@@ -1,0 +1,8 @@
+node_modules
+dist
+.git
+.env
+artifacts/phase2d/backups
+artifacts/phase2d/restore
+artifacts/phase2d/portability
+artifacts/phase2d/deployment

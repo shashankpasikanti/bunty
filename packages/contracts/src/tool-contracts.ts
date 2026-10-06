@@ -29,7 +29,7 @@ export interface ToolInvocationRequest {
   readonly actionClass: ToolActionClass;
   readonly input: Readonly<Record<string, unknown>>;
   readonly principal?: AuthenticatedPrincipal;
-  readonly resource: ResourceScope;
+  readonly resource?: ResourceScope;
   readonly delegatedAgent?: DelegatedAgentAuthority;
 }
 

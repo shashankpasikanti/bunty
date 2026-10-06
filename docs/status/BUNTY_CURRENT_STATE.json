@@ -1,34 +1,691 @@
 {
-  "date": "2026-10-06",
-  "baseline": {
-    "commit": "105a9ee",
-    "tag": "bunty-controlled-foundation-baseline"
+  "schema_version": "1.0",
+  "status": "AUTHORITATIVE_CURRENT_STATE",
+  "repository": {
+    "name": "bunty-phase-1",
+    "version": "0.1.0",
+    "commit": "GIT_REPOSITORY_ESTABLISHED_SEE_GIT_LOG",
+    "root": "C:\\New AI OS system\\New Projects\\Bunty AI"
   },
-  "h1a": {
-    "status": "IMPLEMENTED_TESTED",
-    "productionProven": false,
-    "securityReady": false,
-    "phase3Ready": false
-  },
-  "implemented": [
-    "provider-neutral authentication adapter contract",
-    "fail-closed production authentication default",
-    "explicit development authentication adapter",
-    "session expiry revocation rotation model",
-    "tenant project owner authorization engine",
-    "authenticated command submission boundary",
-    "authenticated Tool Gateway boundary",
-    "delegated agent authority model",
-    "H1-A authorization migration",
-    "negative authorization tests"
+  "last_verified_at": "2026-10-06T12:13:47+08:00",
+  "current_phase": "CONTROLLED_FOUNDATION_COMPLETE/HARDENING_IN_PROGRESS/NOT_PRODUCTION_PROVEN",
+  "security_ready": false,
+  "phase3_state": "NOT_STARTED",
+  "status_precedence": [
+    "CURRENT_RUNTIME_EVIDENCE",
+    "CURRENT_TEST_RESULT",
+    "CURRENT_SOURCE_IMPLEMENTATION",
+    "CURRENT_STATUS_DOC",
+    "HISTORICAL_PHASE_REPORT"
   ],
-  "limitations": [
-    "no production identity provider",
-    "no checked-in API routes",
-    "no NestJS guards or middleware",
-    "no runtime RAG or memory integration",
-    "no runtime MCP integration",
-    "no PostgreSQL RLS exercise",
-    "no browser CSRF route test"
-  ]
+  "command_baseline": [
+    {
+      "command": "npm run typecheck",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run test",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run security",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/security/security-check-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm audit --omit=dev",
+      "result": "PASS",
+      "summary": "0 vulnerabilities",
+      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "evidence_refs": [
+        "artifacts/security/sec-sup-001-remediation/audit-after.json"
+      ]
+    },
+    {
+      "command": "npm run web:build",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run ui:validate",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2e/ui/phase2e-ui-validation.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run portability:check",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2d/portability/portability-check-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run backup:verify",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2d/backups/BKP-PHASE2DRESTORE01/backup-verify-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run restore:verify",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2d/restore/restore-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T12:13:47+08:00"
+    },
+    {
+      "command": "npm ci",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/security/sec-sup-001-remediation/baseline-package-lock.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run db:rag",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2b/database/rag-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run db:memory",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2c/database/memory-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "command": "npm run db:h1a",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/h1a/database/h1a-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T12:13:47+08:00"
+    },
+    {
+      "command": "npm run db:integration",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "evidence_refs": [
+        "artifacts/phase1b/database/db-evidence.json"
+      ]
+    },
+    {
+      "command": "npm run sandbox:integration",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "evidence_refs": [
+        "artifacts/phase1b/sandbox/sandbox-evidence.json"
+      ]
+    },
+    {
+      "command": "npm run deployment:check",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "evidence_refs": [
+        "artifacts/phase2d/deployment/deployment-check-evidence.json"
+      ]
+    }
+  ],
+  "dependency_advisories": {
+    "open_advisory_count": 0,
+    "summary": {
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "security_ready_blocker": false,
+    "source": "npm audit --omit=dev on 2026-10-06 after clean npm ci",
+    "evidence_refs": [
+      "docs/security/SEC_SUP_001_DEPENDENCY_REMEDIATION.md",
+      "artifacts/security/sec-sup-001-remediation/audit-before.json",
+      "artifacts/security/sec-sup-001-remediation/audit-after.json",
+      "artifacts/security/sec-sup-001-remediation/dependency-tree-after.json"
+    ],
+    "items": []
+  },
+  "capabilities": [
+    {
+      "capability": "Phase 1 engineering core",
+      "phase": "Phase 1",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "CONTROLLED_FOUNDATION_COMPLETE",
+      "blockers": [
+        "Not production proven at scale"
+      ],
+      "evidence_refs": [
+        "tests/phase1-core.test.ts",
+        "tests/phase1-adversarial.test.ts",
+        "artifacts/evidence/phase-1-golden-mission.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Context",
+      "phase": "Phase 2A",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "TESTED_LOCAL",
+      "blockers": [
+        "No live auth provider integration"
+      ],
+      "evidence_refs": [
+        "tests/phase2a-context-evidence.test.ts",
+        "docs/status/phase-2a-context-evidence.md"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Evidence",
+      "phase": "Phase 2A",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "TESTED_LOCAL",
+      "blockers": [
+        "Tamper-resistant external evidence store not implemented"
+      ],
+      "evidence_refs": [
+        "packages/evidence/src/index.ts",
+        "tests/phase2a-context-evidence.test.ts"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "RAG",
+      "phase": "Phase 2B",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "ACL_TESTED_LOCAL",
+      "blockers": [
+        "No large hostile real corpus validation"
+      ],
+      "evidence_refs": [
+        "tests/phase2b-rag-foundation.test.ts",
+        "artifacts/phase2b/database/rag-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Memory",
+      "phase": "Phase 2C",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "SCOPE_AND_POISONING_TESTED_LOCAL",
+      "blockers": [
+        "No scheduled retention/deletion job evidence"
+      ],
+      "evidence_refs": [
+        "tests/phase2c-memory-behavior.test.ts",
+        "artifacts/phase2c/database/memory-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Behavior",
+      "phase": "Phase 2C",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "TESTED_LOCAL",
+      "blockers": [
+        "Long conversation drift tests limited"
+      ],
+      "evidence_refs": [
+        "tests/phase2c-memory-behavior.test.ts"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Language",
+      "phase": "Phase 2C",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "CONTROLLED_FIXTURE_VALIDATED",
+      "blockers": [
+        "Provider-backed broad multilingual validation not implemented"
+      ],
+      "evidence_refs": [
+        "tests/phase2c-language-intelligence.test.ts",
+        "docs/status/phase-2c-language-intelligence.md"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Decision Intelligence/Jev",
+      "phase": "Phase 1/2 shadow integration",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "SHADOW_ONLY_AUTHORITY_NONE",
+      "blockers": [
+        "No authority promotion approved",
+        "No full benchmark package"
+      ],
+      "evidence_refs": [
+        "tests/jev-experiment.test.ts",
+        "artifacts/experiments/BUNTY-JEV-EXP-001/live-shadow-result.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "PostgreSQL/pgvector",
+      "phase": "Phase 1B/2B/2C/2D",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "LOCAL_INTEGRATION_EVIDENCE",
+      "blockers": [
+        "No persistent production database environment"
+      ],
+      "evidence_refs": [
+        "packages/database/migrations",
+        "artifacts/phase1b/database/db-evidence.json",
+        "artifacts/phase2b/database/rag-db-evidence.json",
+        "artifacts/phase2c/database/memory-db-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Backup",
+      "phase": "Phase 2D",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "LOCAL_BACKUP_VERIFIED",
+      "blockers": [
+        "No remote immutable backup proof"
+      ],
+      "evidence_refs": [
+        "artifacts/phase2d/backups/BKP-PHASE2DRESTORE01/backup-verify-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Restore",
+      "phase": "Phase 2D",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "LOCAL_RESTORE_EVIDENCE_EXISTS",
+      "blockers": [
+        "Restore command not rerun in this reconciliation",
+        "No cross-machine restore drill"
+      ],
+      "evidence_refs": [
+        "artifacts/phase2d/restore/restore-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Cloud portability",
+      "phase": "Phase 2D",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "PORTABILITY_CHECK_PASS",
+      "blockers": [
+        "No clean-machine clone/archive run"
+      ],
+      "evidence_refs": [
+        "artifacts/phase2d/portability/portability-check-evidence.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "MCP",
+      "phase": "Phase 2D",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "GATEWAY_TESTED_NO_REAL_EXTERNAL_SERVER",
+      "blockers": [
+        "No real external MCP server compatibility evidence"
+      ],
+      "evidence_refs": [
+        "tests/phase2d-operational-resilience.test.ts",
+        "docs/operations/MCP_OPERATIONS.md"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Command Center",
+      "phase": "Phase 2E",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "READ_MODEL_VALIDATED_SECURITY_DEGRADED_DEPENDENCY_AUDIT_HEALTHY",
+      "blockers": [
+        "Not live operations",
+        "No RBAC UI redaction tests"
+      ],
+      "evidence_refs": [
+        "tests/phase2e-command-center-ui.test.ts",
+        "artifacts/phase2e/ui/phase2e-ui-validation.json"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Focus Mode",
+      "phase": "Phase 2E UI enhancement",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "UI_VALIDATED_LOCAL",
+      "blockers": [
+        "No production usability/accessibility audit"
+      ],
+      "evidence_refs": [
+        "artifacts/phase2e/ui/desktop-focus.png",
+        "artifacts/phase2e/ui/mobile-focus.png"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Ops Mode",
+      "phase": "Phase 2E UI enhancement",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "UI_VALIDATED_LOCAL",
+      "blockers": [
+        "No production RBAC/redaction drill"
+      ],
+      "evidence_refs": [
+        "artifacts/phase2e/ui/desktop-ops.png",
+        "artifacts/phase2e/ui/mobile-ops.png"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Security",
+      "phase": "Hardening",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "DEPENDENCY_AUDIT_CLEAN_REMAINING_PRODUCTION_GAPS",
+      "blockers": [
+        "No live IdP/MFA/RBAC integration",
+        "No central immutable log sink",
+        "No SBOM/provenance/signature controls",
+        "No automated recurring advisory review",
+        "No live VPS/cloud hardening evidence",
+        "Broader AI/MCP/RAG red-team corpus pending"
+      ],
+      "evidence_refs": [
+        "docs/status/security-hardening.md",
+        "docs/security/SEC_SUP_001_DEPENDENCY_REMEDIATION.md",
+        "artifacts/security/security-check-evidence.json",
+        "artifacts/security/sec-sup-001-remediation/audit-after.json",
+        "tests/security-architecture.test.ts"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Auth/RBAC",
+      "phase": "Foundation",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": true,
+      "hardened": true,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "IMPLEMENTED_FOUNDATION_TESTED_LOCAL_DB_VALIDATED",
+      "blockers": [
+        "No production IdP/MFA integration",
+        "No production session deployment"
+      ],
+      "evidence_refs": [
+        "packages/contracts/src/auth.ts",
+        "packages/security/src/auth.ts",
+        "packages/database/migrations/0004_h1a_auth_rbac.sql",
+        "tests/h1a-auth-rbac.test.ts",
+        "artifacts/h1a/database/h1a-db-evidence.json",
+        "tests/phase2a-context-evidence.test.ts",
+        "tests/phase2b-rag-foundation.test.ts",
+        "tests/phase2c-memory-behavior.test.ts"
+      ],
+      "last_verified_at": "2026-10-06T12:13:47+08:00"
+    },
+    {
+      "capability": "Performance",
+      "phase": "Future hardening",
+      "designed": false,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "MISSING_BASELINES",
+      "blockers": [
+        "No benchmark scripts or thresholds"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Observability",
+      "phase": "Foundation",
+      "designed": true,
+      "implemented": true,
+      "tested": true,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "PARTIAL_LOCAL_EVENTS_ONLY",
+      "blockers": [
+        "No central logs/alerts/immutable audit sink"
+      ],
+      "evidence_refs": [
+        "packages/observability/src/index.ts",
+        "packages/ui/src/command-center.ts"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Process Intelligence",
+      "phase": "Architecture only",
+      "designed": true,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED_RUNTIME",
+      "blockers": [
+        "No process mining runtime"
+      ],
+      "evidence_refs": [
+        "docs/project/14_PROCESS_INTELLIGENCE_AND_MINING.md"
+      ],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Technology Radar",
+      "phase": "Phase 3",
+      "designed": true,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED",
+      "blockers": [
+        "Phase 3 not started"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Autonomous R&D",
+      "phase": "Phase 3+",
+      "designed": true,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED",
+      "blockers": [
+        "Phase 3+ not started"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Voice",
+      "phase": "Future",
+      "designed": true,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED",
+      "blockers": [
+        "No voice runtime"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Vision/camera",
+      "phase": "Future",
+      "designed": true,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED",
+      "blockers": [
+        "No camera/ambient runtime"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    },
+    {
+      "capability": "Office/productivity artifacts",
+      "phase": "Future",
+      "designed": false,
+      "implemented": false,
+      "tested": false,
+      "runtime_validated": false,
+      "hardened": false,
+      "scale_validated": false,
+      "production_proven": false,
+      "security_status": "NOT_STARTED",
+      "blockers": [
+        "No BUNTY runtime capability for office/productivity artifact generation"
+      ],
+      "evidence_refs": [],
+      "last_verified_at": "2026-10-06T07:14:32+08:00"
+    }
+  ],
+  "conflicting_old_status_found": [
+    {
+      "historical_claim": "2026-10-05 current-state report recorded npm audit --omit=dev FAIL / 9 advisories",
+      "current_result": "2026-10-06 SEC-SUP-001 npm audit --omit=dev PASS / 0 vulnerabilities",
+      "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
+    }
+  ],
+  "recommended_next_action": "Stop at the canonical baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration and SBOM/provenance/signature controls.",
+  "do_not_start_next_action_in_this_reconciliation": true
 }

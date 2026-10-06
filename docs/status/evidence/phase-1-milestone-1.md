@@ -1,6 +1,6 @@
 # Phase 1 Milestone 1 Evidence
 
-Status: IN_PROGRESS  
+Status: PASSED  
 Date: 2026-09-28
 
 ## Completed
@@ -15,7 +15,13 @@ Date: 2026-09-28
 
 ## Checks
 
-Pending first dependency install:
-- typecheck
-- tests
-- security
+| Check | Result | Evidence |
+|---|---|---|
+| Typecheck | PASSED | `npm run typecheck` completed with no TypeScript errors. |
+| Tests | PASSED | `npm run test` passed 3 Node tests for GOAL/CTX/RUN/TASK evidence and Tool Gateway blocking. |
+| Security | PASSED | `npm run security` found no secret-like tokens or forbidden policy bypasses. |
+| Production dependency audit | PASSED | `npm audit --omit=dev` found 0 vulnerabilities. |
+
+## Notes
+
+The default Node test runner child-process mode was blocked by the sandbox. The test script now builds TypeScript and executes the compiled test file in-process, still using Node's built-in `node:test` and `assert`.

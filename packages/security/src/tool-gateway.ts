@@ -15,6 +15,10 @@ export class ToolGateway {
   }
 
   evaluate(request: ToolInvocationRequest): ToolInvocationResult {
+    if (!request.principal || !request.resource) {
+      return { allowed: false, reason: "Authenticated principal and resource scope are required for tool execution." };
+    }
+
     const authorizationRequest = {
       action: request.resource.kind === "MCP" ? "MCP_EXECUTE" : "TOOL_EXECUTE",
       resource: request.resource,

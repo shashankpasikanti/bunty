@@ -1,42 +1,202 @@
-# BUNTY Current State
+# BUNTY Authoritative Current State
 
-Date: 2026-10-06
-Baseline: `105a9ee` / `bunty-controlled-foundation-baseline`
+Status: AUTHORITATIVE_CURRENT_STATE  
+Date: 2026-10-06T12:13:47+08:00  
+Repository version: `bunty-phase-1@0.1.0`  
+Repository root: `C:\New AI OS system\New Projects\Bunty AI`  
+Commit: `GIT_REPOSITORY_ESTABLISHED_SEE_GIT_LOG`
+
+This file is the human-readable source of truth for the current repository state. Older phase, audit and enhancement reports remain historical evidence only.
+
+## Status Precedence
+
+```text
+CURRENT RUNTIME EVIDENCE
+>
+CURRENT TEST RESULT
+>
+CURRENT SOURCE IMPLEMENTATION
+>
+CURRENT STATUS DOC
+>
+HISTORICAL PHASE REPORT
+```
+
+Historical reports must never silently override newer runtime, test, source or current-state evidence.
 
 ## Current Phase
 
-Foundation hardening H1-A is implemented for authentication, authorization and RBAC at the backend/domain/tool boundary.
+`CONTROLLED_FOUNDATION_COMPLETE / HARDENING_IN_PROGRESS / NOT_PRODUCTION_PROVEN`
 
-## Implemented
+Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and must not be started from this state reconciliation.
 
-- Dedicated authoritative Git repository.
-- Phase 1 core contracts/domain/security/observability/database migration baseline.
-- Provider-neutral authentication adapter contract.
-- Fail-closed production authentication default.
-- Explicit development authentication adapter.
-- Session creation, expiry, revocation and rotation model.
-- Initial RBAC roles.
-- Tenant/project/owner-aware authorization engine.
-- Authenticated command submission boundary.
-- Authenticated Tool Gateway boundary.
-- Delegated agent authority model.
-- H1-A database migration for identity/session/scope/audit structures.
-- Negative tests for IDOR, privilege escalation and missing/forged authentication.
+## Completed Controlled Foundations
 
-## Not Yet Implemented
+- Phase 1 engineering core: command, goal, context, run/task graph, sandbox policy, Tool Gateway and verifier/evidence baseline.
+- Phase 1B real integration and gateway evidence.
+- Phase 2A context and evidence safety.
+- Phase 2B knowledge/RAG foundation.
+- Phase 2C memory, behavior and language intelligence foundation.
+- Phase 2D backup, restore, portability and MCP readiness foundation.
+- Phase 2E Command Center UI V1 with Focus Mode and Ops Mode.
+- Security hardening baseline mapped to `00_MASTER_CYBERSECURITY_STANDARD.md`.
 
-- Production identity provider integration.
-- NestJS HTTP middleware/guards.
-- Checked-in `apps/*` API or UI routes.
-- Command Center, Focus Mode and Ops Mode runtime APIs.
-- Runtime RAG, memory and MCP integrations.
-- PostgreSQL RLS runtime exercise.
-- Browser CSRF token route tests.
+## Current Deepening / Hardening Work
 
-## Maturity
+Current hardening is focused on canonical repository control, H1-A authentication/authorization foundations, security truthfulness, evidence reconciliation, secure headers/API validation, production readiness gaps, and current-state reporting.
 
-Authentication/RBAC maturity: TESTED for current code boundaries; not PRODUCTION_PROVEN.
+`SECURITY_READY` is `NO`.
 
-## Phase 3 Readiness
+## Current UI State
 
-Not ready. H1-A stops at foundation hardening.
+| Surface | State |
+|---|---|
+| Command Center | IMPLEMENTED / TESTED / RUNTIME_VALIDATED by Playwright screenshots |
+| Focus Mode | IMPLEMENTED / TESTED / RUNTIME_VALIDATED |
+| Ops Mode | IMPLEMENTED / TESTED / RUNTIME_VALIDATED |
+| Mobile/tablet/desktop fit | RUNTIME_VALIDATED |
+| Technology Radar UI | NOT_STARTED |
+| Autonomous R&D UI | NOT_STARTED |
+
+Latest UI evidence: `artifacts/phase2e/ui/phase2e-ui-validation.json`.
+
+## Security State
+
+Security controls are `IMPLEMENTED_WITH_H1A_FOUNDATION_AND_REMAINING_PRODUCTION_GAPS`.
+
+Current local security controls pass:
+
+- `npm run security`: PASS
+- Security docs under `docs/security`: PRESENT
+- H1-A Auth/RBAC foundation: IMPLEMENTED / TESTED / LOCAL_DB_VALIDATED
+- HTTP/API edge hardening: IMPLEMENTED
+- Command payload validation: IMPLEMENTED
+- Dependency audit: PASS; `npm audit --omit=dev` reports 0 vulnerabilities
+- Security architecture tests: PASS
+
+Security is not ready for production because live IdP/MFA integration, production observability, SBOM/provenance/signature controls, recurring advisory review, live VPS/cloud hardening evidence and broader AI/MCP/RAG red-team evidence remain incomplete.
+
+## Current Dependency Advisories
+
+Current production audit result:
+
+```text
+npm audit --omit=dev
+found 0 vulnerabilities
+```
+
+The previous current-state report listed 9 dependency advisories. During canonicalization, the live registry returned 10 production advisories against the imported lockfile. The canonical baseline updates the affected framework dependencies and records the current clean audit result.
+
+Relevant packages remain installed and monitored:
+
+| Package | Version | Current audit state | Runtime exposure note |
+|---|---:|---|---|
+| `@nestjs/common` | `12.1.2` | No current production advisory | Framework dependency |
+| `@nestjs/core` | `12.1.2` | No current production advisory | Framework dependency |
+| `@nestjs/platform-express` | `12.1.2` | No current production advisory | Framework dependency |
+| `body-parser` | `2.3.0` | No current production advisory | Command API parsing path guarded by size/schema checks |
+| `file-type` | `22.1.1` | No current production advisory | No upload runtime currently exposed |
+| `multer` | `2.4.0` | No current production advisory | No upload runtime currently exposed |
+| `next` | `16.3.8` | No current production advisory | Static web app build/runtime |
+| `postcss` | `8.5.23` | No current production advisory | Build pipeline dependency |
+| `qs` | `6.16.0` | No current production advisory | Express/body-parser transitive parser |
+
+## Backup / Recovery State
+
+Backup and restore foundation is `TESTED / RUNTIME_VALIDATED_LOCAL / NOT_PRODUCTION_PROVEN`.
+
+Current safe rerun:
+
+- `npm run backup:verify`: PASS
+
+Current restore evidence:
+
+- `artifacts/phase2d/restore/restore-evidence.json`
+- `artifacts/phase2d/backups/BKP-PHASE2DRESTORE01/backup-verify-evidence.json`
+
+Database restore verification was rerun during canonicalization. Cross-machine restore and older-schema restore drills remain pending.
+
+## MCP State
+
+MCP is `IMPLEMENTED_AS_CONTROLLED_READINESS / TESTED / NOT_PRODUCTION_PROVEN`.
+
+Current authority: BUNTY Tool Gateway owns policy, scope, schema, approval and audit. Real external MCP server compatibility remains future work.
+
+## Jev State
+
+Jev is `SHADOW_ONLY`.
+
+Authority: `NONE`.
+
+Jev must not be promoted without a separate approval gate, benchmark evidence and updated risk acceptance.
+
+## Auth / RBAC State
+
+`IMPLEMENTED_FOUNDATION / TESTED / LOCAL_DB_VALIDATED / NOT_PRODUCTION_IDP_INTEGRATED`
+
+Authentication and authorization contracts, session lifecycle behavior, fail-closed authorization, scoped Tool Gateway execution, forged-identity rejection, IDOR denial and H1-A database tables are implemented and tested. Real IdP, MFA, production middleware/session deployment and database RLS integration are not production proven.
+
+## Performance State
+
+`MISSING_BASELINES`
+
+No dedicated benchmark suite or threshold evidence exists for large graph rendering, context assembly, retrieval, memory selection, backup verification or UI scale.
+
+## Observability State
+
+`PARTIAL`
+
+Run/task/tool/evidence IDs and activity streams exist. Central log sink, alerts, immutable audit storage and production telemetry are not implemented.
+
+## Known Blockers
+
+- Live IdP/MFA integration not implemented.
+- SBOM/provenance/signature controls not implemented.
+- Automated recurring dependency advisory review not implemented.
+- Performance baseline missing.
+- Production observability missing.
+- Cross-machine restore and clean-machine portability not proven.
+- Real external MCP server compatibility not proven.
+- Phase 3 capabilities not started.
+
+## Known Accepted Limitations
+
+- Evidence is controlled/local unless explicitly marked production proven.
+- Command Center is a read model over existing BUNTY state and artifacts, not full live operations.
+- Jev is shadow-only with authority `NONE`.
+- Technology Radar, Autonomous R&D, voice, vision/camera and office/productivity artifact workflows are not BUNTY runtime capabilities.
+- Historical docs may contain older command results; this file supersedes them for current state.
+
+## Current Test Baseline
+
+| Command | Current result |
+|---|---|
+| `npm run typecheck` | PASS |
+| `npm run test` | PASS |
+| `npm run security` | PASS |
+| `npm audit --omit=dev` | PASS; 0 vulnerabilities |
+| `npm run web:build` | PASS |
+| `npm run ui:validate` | PASS |
+| `npm run portability:check` | PASS |
+| `npm run backup:verify` | PASS |
+| `npm run restore:verify` | PASS |
+| `npm run db:rag` | PASS |
+| `npm run db:memory` | PASS |
+| `npm run db:h1a` | PASS |
+| `npm run db:integration` | PASS |
+| `npm run sandbox:integration` | PASS |
+| `npm run deployment:check` | PASS |
+
+Restore integration and H1-A database integration were rerun during canonicalization. Evidence artifacts remain generated/runtime evidence and are excluded from the source-control baseline unless explicitly classified for versioning.
+
+## Conflicting Old Status Found
+
+- The 2026-10-05 current-state report recorded `npm audit --omit=dev` as FAIL / 9 advisories.
+- The 2026-10-06 SEC-SUP-001 run reports `npm audit --omit=dev` as PASS / 0 vulnerabilities.
+- Current authoritative state is: `OPEN_ADVISORIES=0`, `SECURITY_READY=false`.
+
+## Next Approved Action
+
+Recommended next action: stop at the canonical baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration and SBOM/provenance/signature controls.
+
+Do not start Phase 3, voice, document/productivity workflows or Jev authority promotion without explicit approval.

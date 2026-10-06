@@ -13,12 +13,16 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@bunty/domain": ["packages/domain/src/index.ts"]
+    },
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true
   },
   "include": [
-    "apps/**/*.ts",
-    "apps/**/*.tsx",
+    "apps/api/**/*.ts",
+    "intelligence/**/*.ts",
     "packages/**/*.ts",
     "services/**/*.ts",
     "tests/**/*.ts",

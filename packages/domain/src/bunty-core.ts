@@ -19,6 +19,7 @@ export interface SubmitCommandInput {
   readonly command: string;
   readonly principal?: AuthenticatedPrincipal;
   readonly requestedProjectId?: BuntyId<"PRJ">;
+  readonly projectId?: BuntyId<"PRJ">;
   readonly userId?: string;
   readonly role?: string;
 }
@@ -57,7 +58,7 @@ export class BuntyCore {
       throw new Error("Authenticated principal is required to submit a command.");
     }
 
-    const projectId = input.requestedProjectId ?? principal.scope.projectIds[0];
+    const projectId = input.requestedProjectId ?? input.projectId ?? principal.scope.projectIds[0];
     if (!projectId) {
       throw new Error("Authenticated principal must have at least one project scope.");
     }

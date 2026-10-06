@@ -1,0 +1,600 @@
+{
+  "audit": {
+    "project": "BUNTY",
+    "mode": "reuse_discovery_only",
+    "production_code_changed": false,
+    "donor_projects_modified": false,
+    "donor_tests_executed": false,
+    "secret_files_read": false,
+    "created_documents": [
+      "00_DONOR_PROJECT_INVENTORY.md",
+      "01_COMPONENT_REUSE_MATRIX.md",
+      "02_RAG_REUSE_PLAN.md",
+      "03_CONTEXT_HARNESS_REUSE_PLAN.md",
+      "04_PROCESS_INTELLIGENCE_REUSE_PLAN.md",
+      "05_ADE_INVESTIGATION_REUSE_PLAN.md",
+      "06_SECURITY_AND_OBSERVABILITY_REUSE_PLAN.md",
+      "07_ARCHAEON_AUDIT.md",
+      "08_RAG_PROJECT_AUDIT.md",
+      "09_PROJECT_CONNECT_SPECIALIST_AUDIT.md",
+      "10_CONFLICT_AND_DUPLICATION_REPORT.md",
+      "11_RECOMMENDED_TRANSPLANT_SEQUENCE.md",
+      "12_TOKEN_AND_REBUILD_SAVINGS.md",
+      "DONOR_REGISTRY.json"
+    ]
+  },
+  "donors": [
+    {
+      "id": "DONOR-ARCH",
+      "name": "Archaeon",
+      "path": "C:\\New AI OS system\\New Projects\\Archaeon",
+      "primary_value": "Evidence RAG, scoped pgvector retrieval, stable citations, process archaeology patterns"
+    },
+    {
+      "id": "DONOR-ADE",
+      "name": "ADE / Discovery Engine",
+      "path": "C:\\New AI OS system\\New Projects\\Discovery Engine",
+      "primary_value": "Evidence validation, RRF retrieval, investigation packages, audit hash chain"
+    },
+    {
+      "id": "DONOR-SEO",
+      "name": "SEO Product",
+      "path": "C:\\New AI OS system\\New Projects\\SEO product",
+      "primary_value": "Trust-labeled context packs, execution envelope, tool ACLs, grounding tests"
+    },
+    {
+      "id": "DONOR-RAG",
+      "name": "RAG Project",
+      "path": "C:\\New AI OS system\\New Projects\\RAG Project",
+      "primary_value": "Hierarchical chunking, document lifecycle, citation and isolation eval patterns"
+    },
+    {
+      "id": "DONOR-PC",
+      "name": "Project Connect WhatsApp",
+      "path": "C:\\New AI OS system\\New Projects\\Project Connect wtsapp",
+      "primary_value": "Jev shadow lessons, context routing, response authority, process-instance model"
+    }
+  ],
+  "components": [
+    {
+      "component_id": "DONOR-ARCH-RAG-001",
+      "donor": "Archaeon",
+      "component": "Evidence RAG hybrid retrieval",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Phase 2 RAG retrieval",
+      "notes": "Use scoped pgvector, freshness, candidate limits, and stable citations as BUNTY-native patterns."
+    },
+    {
+      "component_id": "DONOR-ARCH-INGEST-001",
+      "donor": "Archaeon",
+      "component": "Ingest/chunk/embed provenance",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Phase 2 ingestion",
+      "notes": "Adapt content hash, provider, model, version, dimension, and current/all version scope."
+    },
+    {
+      "component_id": "DONOR-ARCH-CIT-001",
+      "donor": "Archaeon",
+      "component": "Stable chunk citations",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Evidence Bundle",
+      "notes": "Reconcile stable chunk public ids with BUNTY evidence ids."
+    },
+    {
+      "component_id": "DONOR-ARCH-PROC-001",
+      "donor": "Archaeon",
+      "component": "Process archaeology propose/accept flow",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "MEDIUM",
+      "compatibility": "LOW",
+      "bunty_target": "Process Intelligence",
+      "notes": "Useful evidence-gated inference pattern; donor schema is not portable."
+    },
+    {
+      "component_id": "DONOR-ADE-RAG-001",
+      "donor": "ADE / Discovery Engine",
+      "component": "RRF hybrid retrieval",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Phase 2 retrieval",
+      "notes": "Adapt vector plus full-text RRF and scoped retrieval checks."
+    },
+    {
+      "component_id": "DONOR-ADE-ASK-001",
+      "donor": "ADE / Discovery Engine",
+      "component": "Minimum-work ask router",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Context Harness",
+      "notes": "Use deterministic route selection to reduce unnecessary tools and retrieval."
+    },
+    {
+      "component_id": "DONOR-ADE-EVID-001",
+      "donor": "ADE / Discovery Engine",
+      "component": "Evidence validation and grounding",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "HIGH",
+      "bunty_target": "Verifier and Evidence Bundle",
+      "notes": "Reject citations outside current scoped retrieval and validate quotes against retrieved text."
+    },
+    {
+      "component_id": "DONOR-ADE-AUDIT-001",
+      "donor": "ADE / Discovery Engine",
+      "component": "Audit hash chain",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Audit events",
+      "notes": "Adapt canonical per-tenant tamper-detection pattern."
+    },
+    {
+      "component_id": "DONOR-ADE-PACKAGE-001",
+      "donor": "ADE / Discovery Engine",
+      "component": "Investigation package roundtrip",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "MEDIUM",
+      "compatibility": "LOW",
+      "bunty_target": "Future investigation workflows",
+      "notes": "Useful for provenance preservation; donor domain is not portable."
+    },
+    {
+      "component_id": "DONOR-SEO-CTX-001",
+      "donor": "SEO Product",
+      "component": "Trust-labeled context packs",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Context Compiler",
+      "notes": "Adapt trust labels and untrusted external wrappers."
+    },
+    {
+      "component_id": "DONOR-SEO-HARNESS-001",
+      "donor": "SEO Product",
+      "component": "Execution envelope and tool ACL",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Harness and Tool Gateway",
+      "notes": "Adapt budgets, retry limits, policy version, allowed tools, and audit refs."
+    },
+    {
+      "component_id": "DONOR-SEO-GROUND-001",
+      "donor": "SEO Product",
+      "component": "Risky-claim grounding filters",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "MEDIUM",
+      "compatibility": "LOW",
+      "bunty_target": "Verifier policies",
+      "notes": "Pattern for blocking unsupported regulated claims."
+    },
+    {
+      "component_id": "DONOR-SEO-PROC-001",
+      "donor": "SEO Product",
+      "component": "Process analytics over step logs",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "MEDIUM",
+      "compatibility": "LOW",
+      "bunty_target": "Process Intelligence",
+      "notes": "Pattern for analytics over existing events."
+    },
+    {
+      "component_id": "DONOR-RAG-CHUNK-001",
+      "donor": "RAG Project",
+      "component": "Hierarchical parent-child chunking",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Phase 2 ingestion",
+      "notes": "Adapt heading/section/subsection/paragraph tree and parent expansion."
+    },
+    {
+      "component_id": "DONOR-RAG-LIFECYCLE-001",
+      "donor": "RAG Project",
+      "component": "Document lifecycle",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Knowledge lifecycle",
+      "notes": "Adapt checksum dedupe, version supersede, archive/current, retention, and purge."
+    },
+    {
+      "component_id": "DONOR-RAG-CIT-001",
+      "donor": "RAG Project",
+      "component": "Citation grouping and eval scripts",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "MEDIUM",
+      "compatibility": "LOW",
+      "bunty_target": "RAG eval suite",
+      "notes": "Useful eval intent; implementation must be BUNTY-native."
+    },
+    {
+      "component_id": "DONOR-RAG-EMBED-001",
+      "donor": "RAG Project",
+      "component": "Null-on-fail embeddings",
+      "reuse_decision": "REJECT",
+      "reuse_value": "NEGATIVE",
+      "compatibility": "NONE",
+      "bunty_target": "N/A",
+      "notes": "BUNTY must fail closed on embedding provider failure."
+    },
+    {
+      "component_id": "DONOR-PC-JEV-001",
+      "donor": "Project Connect WhatsApp",
+      "component": "Jev shadow and controlled clarification boundary",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Decision Intelligence",
+      "notes": "Reinforces BUNTY rule that Jev judges meaning while BUNTY owns policy and action."
+    },
+    {
+      "component_id": "DONOR-PC-CTX-001",
+      "donor": "Project Connect WhatsApp",
+      "component": "L0-L5 deterministic context route",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Context Compiler",
+      "notes": "Adapt source permissions and route budgets without donor domain semantics."
+    },
+    {
+      "component_id": "DONOR-PC-RA-001",
+      "donor": "Project Connect WhatsApp",
+      "component": "Response authority arbiter",
+      "reuse_decision": "PATTERN_ONLY",
+      "reuse_value": "HIGH",
+      "compatibility": "LOW",
+      "bunty_target": "Verifier",
+      "notes": "Pattern for final outbound hardening."
+    },
+    {
+      "component_id": "DONOR-PC-PI-001",
+      "donor": "Project Connect WhatsApp",
+      "component": "Process definitions, versions, instances, events",
+      "reuse_decision": "ADAPT",
+      "reuse_value": "VERY_HIGH",
+      "compatibility": "MEDIUM",
+      "bunty_target": "Process Intelligence",
+      "notes": "Adapt immutable published versions, tenant isolation, idempotent starts, and atomicity tests."
+    },
+    {
+      "component_id": "DONOR-PC-SEND-001",
+      "donor": "Project Connect WhatsApp",
+      "component": "WhatsApp/Meta send gate",
+      "reuse_decision": "REJECT",
+      "reuse_value": "LOW",
+      "compatibility": "NONE",
+      "bunty_target": "N/A",
+      "notes": "Domain-specific communications implementation. Fresh-state idea may inform tests only."
+    }
+  ],
+  "phase2a_transplant": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Context and evidence safety baseline only",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "adapted_component_ids": [
+      "DONOR-SEO-CTX-001",
+      "DONOR-SEO-HARNESS-001",
+      "DONOR-ADE-EVID-001",
+      "DONOR-ADE-ASK-001",
+      "DONOR-PC-CTX-001",
+      "DONOR-PC-JEV-001"
+    ],
+    "bunty_files_created": [
+      "packages/evidence/src/index.ts",
+      "packages/context/src/index.ts",
+      "tests/phase2a-context-evidence.test.ts",
+      "docs/status/phase-2a-context-evidence.md",
+      "docs/reuse/13_PHASE_2A_TRANSPLANT_RECORD.md"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "portability_active_donor_references": "PASS",
+      "reparse_points": "PASS"
+    },
+    "phase_boundary": {
+      "full_rag": "NOT_IMPLEMENTED",
+      "memory": "NOT_IMPLEMENTED",
+      "technology_radar": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "phase2b_transplant": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Knowledge / RAG foundation only",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "adapted_component_ids": [
+      "DONOR-ARCH-RAG-001",
+      "DONOR-ARCH-INGEST-001",
+      "DONOR-ARCH-CIT-001",
+      "DONOR-ADE-RAG-001",
+      "DONOR-ADE-EVID-001",
+      "DONOR-RAG-CHUNK-001",
+      "DONOR-RAG-LIFECYCLE-001",
+      "DONOR-RAG-CIT-001"
+    ],
+    "bunty_files_created": [
+      "packages/rag/src/index.ts",
+      "packages/database/migrations/0002_phase2b_rag_foundation.sql",
+      "tests/phase2b-rag-foundation.test.ts",
+      "scripts/phase2b-rag-db-integration.mjs",
+      "docs/status/phase-2b-rag-foundation.md",
+      "docs/reuse/14_PHASE_2B_TRANSPLANT_RECORD.md",
+      "artifacts/phase2b/database/rag-db-evidence.json"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "packages/contracts/src/ids.ts",
+      "packages/database/src/schema.ts",
+      "packages/database/src/kysely-db.ts",
+      "docs/project/11_RAG_EMBEDDINGS_AND_KNOWLEDGE_ARCHITECTURE.md",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "phase2b_rag_db_integration": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "portability_active_donor_references": "PASS",
+      "reparse_points": "PASS"
+    },
+    "phase_boundary": {
+      "memory": "NOT_IMPLEMENTED",
+      "technology_radar": "NOT_IMPLEMENTED",
+      "autonomous_research": "NOT_IMPLEMENTED",
+      "graph_rag": "NOT_IMPLEMENTED",
+      "reranking_default": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "phase2c_transplant": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Memory + behavioral intelligence foundation only",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "adapted_component_ids": [
+      "DONOR-PC-JEV-001",
+      "DONOR-PC-CTX-001",
+      "DONOR-PC-RA-001",
+      "DONOR-SEO-CTX-001",
+      "DONOR-SEO-HARNESS-001",
+      "DONOR-ADE-EVID-001"
+    ],
+    "bunty_files_created": [
+      "packages/memory/src/index.ts",
+      "packages/database/migrations/0003_phase2c_memory_behavior.sql",
+      "tests/phase2c-memory-behavior.test.ts",
+      "scripts/phase2c-memory-db-integration.mjs",
+      "docs/status/phase-2c-memory-behavior.md",
+      "docs/reuse/15_PHASE_2C_TRANSPLANT_RECORD.md",
+      "artifacts/phase2c/database/memory-db-evidence.json"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "packages/database/src/schema.ts",
+      "packages/database/src/kysely-db.ts",
+      "docs/project/10_MEMORY_ARCHITECTURE.md",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "phase2c_memory_db_integration": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "portability_active_donor_references": "PASS",
+      "reparse_points": "PASS"
+    },
+    "phase_boundary": {
+      "technology_radar": "NOT_IMPLEMENTED",
+      "autonomous_research": "NOT_IMPLEMENTED",
+      "voice": "NOT_IMPLEMENTED",
+      "camera": "NOT_IMPLEMENTED",
+      "ambient_memory": "NOT_IMPLEMENTED",
+      "graph_rag": "NOT_IMPLEMENTED",
+      "physical_ai": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "phase2c_language_verification": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Advanced language intelligence verification and bounded foundation within Phase 2C",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "bunty_files_created": [
+      "packages/language/src/index.ts",
+      "tests/phase2c-language-intelligence.test.ts",
+      "docs/status/phase-2c-language-intelligence.md"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "docs/project/23_MULTILINGUAL_SEMANTIC_LANGUAGE_LAYER.md",
+      "docs/status/phase-2c-memory-behavior.md",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "phase2c_language_tests": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "portability_active_donor_references": "PASS",
+      "reparse_points": "PASS"
+    },
+    "phase_boundary": {
+      "voice": "CONTRACT_ONLY_NOT_IMPLEMENTED",
+      "technology_radar": "NOT_IMPLEMENTED",
+      "autonomous_research": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "phase2d_operational_resilience": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Operational resilience, backup/restore, cloud portability and MCP readiness only",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "bunty_files_created": [
+      "packages/operations/src/index.ts",
+      "tests/phase2d-operational-resilience.test.ts",
+      "scripts/backup-create.mjs",
+      "scripts/backup-verify.mjs",
+      "scripts/phase2d-postgres-restore-integration.mjs",
+      "scripts/portability-check.mjs",
+      "scripts/deployment-check.mjs",
+      "Dockerfile",
+      "docker-compose.yml",
+      ".dockerignore",
+      ".env.example",
+      "docs/status/phase-2d-operational-resilience.md",
+      "docs/operations/BACKUP_AND_RESTORE.md",
+      "docs/operations/DISASTER_RECOVERY.md",
+      "docs/operations/CLOUD_PORTABILITY.md",
+      "docs/operations/MCP_OPERATIONS.md",
+      "docs/operations/TRANSFER_TO_NEW_MACHINE.md"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "packages/contracts/src/ids.ts",
+      "docs/project/13_MCP_TOOL_GATEWAY_AND_CONNECTORS.md",
+      "docs/project/20_ERROR_RESILIENCE_AND_RECOVERY.md",
+      "docs/project/21_OBSERVABILITY_TELEMETRY_AND_AUDIT.md",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "backup_create": "PASS",
+      "backup_verify": "PASS",
+      "restore_verify": "PASS",
+      "portability_check": "PASS",
+      "deployment_check": "PASS"
+    },
+    "phase_boundary": {
+      "ui": "NOT_IMPLEMENTED",
+      "technology_radar": "NOT_IMPLEMENTED",
+      "autonomous_research": "NOT_IMPLEMENTED",
+      "voice": "NOT_IMPLEMENTED",
+      "camera": "NOT_IMPLEMENTED",
+      "ambient_memory": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "phase2e_command_center_ui": {
+    "status": "IMPLEMENTED_AND_VALIDATED",
+    "scope": "Command Center + live intelligence UI V1 only",
+    "self_contained_bunty": true,
+    "donor_repositories_modified": false,
+    "donor_runtime_dependencies": false,
+    "bunty_files_created": [
+      "packages/ui/src/command-center.ts",
+      "packages/ui/src/index.ts",
+      "apps/web/app/command-center.tsx",
+      "apps/web/next.config.mjs",
+      "tests/phase2e-command-center-ui.test.ts",
+      "scripts/phase2e-ui-validation.mjs",
+      "docs/status/phase-2e-command-center-ui.md",
+      "docs/ui/BUNTY_COMMAND_CENTER.md",
+      "docs/ui/BUNTY_GRAPH_MODEL.md",
+      "artifacts/phase2e/ui/phase2e-ui-validation.json",
+      "artifacts/phase2e/ui/desktop.png",
+      "artifacts/phase2e/ui/tablet.png",
+      "artifacts/phase2e/ui/mobile.png"
+    ],
+    "bunty_files_modified": [
+      "package.json",
+      "apps/api/src/app.service.ts",
+      "apps/api/src/app.controller.ts",
+      "apps/web/app/page.tsx",
+      "apps/web/app/globals.css",
+      "apps/web/app/layout.tsx",
+      "docs/project/22_UI_UX_AND_INFORMATION_ARCHITECTURE.md",
+      "docs/reuse/DONOR_REGISTRY.json"
+    ],
+    "validation": {
+      "typecheck": "PASS",
+      "tests": "PASS",
+      "security": "PASS",
+      "npm_audit_omit_dev": "PASS",
+      "web_build": "PASS",
+      "playwright_desktop": "PASS",
+      "playwright_tablet": "PASS",
+      "playwright_mobile": "PASS"
+    },
+    "phase_boundary": {
+      "technology_radar": "COMING_LATER_ONLY",
+      "autonomous_research": "COMING_LATER_ONLY",
+      "voice": "NOT_IMPLEMENTED",
+      "camera": "NOT_IMPLEMENTED",
+      "ambient_memory": "NOT_IMPLEMENTED",
+      "jev_authority": "UNCHANGED_NONE"
+    }
+  },
+  "summary": {
+    "reuse_as_is": [],
+    "adapt": [
+      "DONOR-ARCH-RAG-001",
+      "DONOR-ARCH-INGEST-001",
+      "DONOR-ARCH-CIT-001",
+      "DONOR-ADE-RAG-001",
+      "DONOR-ADE-ASK-001",
+      "DONOR-ADE-EVID-001",
+      "DONOR-ADE-AUDIT-001",
+      "DONOR-SEO-CTX-001",
+      "DONOR-SEO-HARNESS-001",
+      "DONOR-RAG-CHUNK-001",
+      "DONOR-RAG-LIFECYCLE-001",
+      "DONOR-PC-CTX-001",
+      "DONOR-PC-PI-001"
+    ],
+    "pattern_only": [
+      "DONOR-ARCH-PROC-001",
+      "DONOR-ADE-PACKAGE-001",
+      "DONOR-SEO-GROUND-001",
+      "DONOR-SEO-PROC-001",
+      "DONOR-RAG-CIT-001",
+      "DONOR-PC-JEV-001",
+      "DONOR-PC-RA-001"
+    ],
+    "reject": [
+      "DONOR-RAG-EMBED-001",
+      "DONOR-PC-SEND-001"
+    ],
+    "duplicate_of_bunty": [
+      "provider-neutral model layer",
+      "tool gateway",
+      "approval gates",
+      "run/task/trace identifiers",
+      "audit events",
+      "evidence bundle authority",
+      "sandbox and execution control",
+      "Jev provider integration boundary",
+      "generic workflow orchestration"
+    ]
+  }
+}
