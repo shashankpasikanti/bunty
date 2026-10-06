@@ -24,6 +24,39 @@ export type SanitizationState = "RAW_INTERNAL" | "SANITIZED" | "REDACTED" | "REJ
 
 export type EvidenceKind = "FACT" | "OBSERVATION" | "HYPOTHESIS" | "MISSING" | "CONFLICT";
 
+export type SourceAuthorityClass =
+  | "OFFICIAL"
+  | "PRIMARY"
+  | "AUTHORITATIVE_INTERNAL"
+  | "REPUTABLE_SECONDARY"
+  | "COMMUNITY"
+  | "UNKNOWN"
+  | "UNTRUSTED";
+
+export type SourceFreshness = "CURRENT" | "RECENT" | "STALE" | "UNKNOWN";
+
+export type IngestionMethod = "WEB_FETCH" | "API" | "CONNECTOR" | "USER_UPLOAD" | "MANUAL" | "TOOL_RESULT";
+
+export interface SourceIntegrityMetadata {
+  readonly contentHash?: string;
+  readonly signature?: string;
+  readonly etag?: string;
+  readonly contentLength?: number;
+}
+
+export interface ExternalSourceTrustMetadata {
+  readonly originProvider: string;
+  readonly retrievedAt: string;
+  readonly freshness: SourceFreshness;
+  readonly trustClassification: EvidenceTrustLevel;
+  readonly authorityClass: SourceAuthorityClass;
+  readonly tenantId: string;
+  readonly projectId: BuntyId<"PRJ">;
+  readonly contentType: string;
+  readonly ingestionMethod: IngestionMethod;
+  readonly integrity?: SourceIntegrityMetadata;
+}
+
 export interface AuthorizationScope {
   readonly tenantId: string;
   readonly projectId: BuntyId<"PRJ">;
@@ -40,6 +73,7 @@ export interface SourceReference {
   readonly capturedAt: string;
   readonly asOf: string;
   readonly integrityHash?: string;
+  readonly trustMetadata?: ExternalSourceTrustMetadata;
 }
 
 export interface SanitizationRecord {
@@ -81,6 +115,19 @@ export type EvidenceValidationIssue =
   | "HYPOTHESIS_MARKED_AS_FACT"
   | "UNAUTHORIZED_SCOPE";
 
+export type SourceTrustValidationIssue =
+  | "MISSING_SRC_ID"
+  | "MISSING_SOURCE_TYPE"
+  | "MISSING_ORIGIN_PROVIDER"
+  | "MISSING_RETRIEVED_AT"
+  | "MISSING_FRESHNESS"
+  | "MISSING_TRUST_CLASSIFICATION"
+  | "MISSING_AUTHORITY_CLASS"
+  | "MISSING_TENANT_PROJECT"
+  | "MISSING_CONTENT_TYPE"
+  | "MISSING_INGESTION_METHOD"
+  | "TRUST_RELEVANCE_CONFLATED";
+
 export interface EvidenceValidationResult {
   readonly valid: boolean;
   readonly issues: readonly EvidenceValidationIssue[];
@@ -96,6 +143,56 @@ export interface EvidenceSufficiencyResult {
   readonly reason: string;
 }
 
+export interface SourceAuthorityPolicy {
+  readonly officialProviders?: readonly string[];
+  readonly primaryProviders?: readonly string[];
+  readonly authoritativeInternalProviders?: readonly string[];
+  readonly reputableSecondaryProviders?: readonly string[];
+  readonly communityProviders?: readonly string[];
+  readonly untrustedProviders?: readonly string[];
+}
+
+export interface SourceTrustValidationResult {
+  readonly valid: boolean;
+  readonly issues: readonly SourceTrustValidationIssue[];
+}
+
+export type ClaimVerificationStatus = "UNVERIFIED" | "SUPPORTED" | "CONTRADICTED" | "CONTESTED" | "INSUFFICIENT";
+
+export interface EvidenceClaimAssessment {
+  readonly claimId: BuntyId<"FND"> | BuntyId<"DEC">;
+  readonly claim: string;
+  readonly supportingEvidenceIds: readonly BuntyId<"EVD">[];
+  readonly contradictingEvidenceIds: readonly BuntyId<"EVD">[];
+  readonly confidence: number;
+  readonly freshness: SourceFreshness;
+  readonly authority: SourceAuthorityClass;
+  readonly verificationStatus: ClaimVerificationStatus;
+  readonly reason: string;
+}
+
+export interface DecisionReplayTrace {
+  readonly sourceId: BuntyId<"SRC">;
+  readonly retrievalId?: BuntyId<"RUN">;
+  readonly documentId?: BuntyId<"DOC">;
+  readonly chunkId?: BuntyId<"CHUNK">;
+  readonly evidenceId: BuntyId<"EVD">;
+  readonly contextId: BuntyId<"CTX">;
+  readonly decisionId: BuntyId<"DEC">;
+  readonly runId: BuntyId<"RUN">;
+  readonly taskId: BuntyId<"TASK">;
+  readonly traceId: BuntyId<"TRACE">;
+}
+
+export type ExternalIngestionFailureKind = "TIMEOUT" | "RATE_LIMIT" | "SERVER_ERROR" | "MALFORMED_PAYLOAD" | "UNEXPECTED_CONTENT_TYPE" | "PARTIAL_RESPONSE" | "DUPLICATE" | "STALE";
+
+export interface ExternalIngestionOutcome {
+  readonly status: "ACCEPTED" | "RETRYABLE_FAILURE" | "REJECTED";
+  readonly failureKind?: ExternalIngestionFailureKind;
+  readonly retryable: boolean;
+  readonly reason: string;
+}
+
 const SECRET_PATTERNS: readonly { readonly pattern: RegExp; readonly label: string }[] = [
   { pattern: /AKIA[0-9A-Z]{16}/, label: "AWS_ACCESS_KEY" },
   { pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/, label: "PRIVATE_KEY" },
@@ -106,6 +203,55 @@ const SECRET_PATTERNS: readonly { readonly pattern: RegExp; readonly label: stri
 
 export function stableEvidenceHash(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+export function classifySourceAuthority(providerOrOrigin: string, policy: SourceAuthorityPolicy): SourceAuthorityClass {
+  const normalized = normalizeProvider(providerOrOrigin);
+  if (matchesProvider(normalized, policy.untrustedProviders)) return "UNTRUSTED";
+  if (matchesProvider(normalized, policy.officialProviders)) return "OFFICIAL";
+  if (matchesProvider(normalized, policy.primaryProviders)) return "PRIMARY";
+  if (matchesProvider(normalized, policy.authoritativeInternalProviders)) return "AUTHORITATIVE_INTERNAL";
+  if (matchesProvider(normalized, policy.reputableSecondaryProviders)) return "REPUTABLE_SECONDARY";
+  if (matchesProvider(normalized, policy.communityProviders)) return "COMMUNITY";
+  return "UNKNOWN";
+}
+
+export function validateSourceTrust(source: SourceReference): SourceTrustValidationResult {
+  const issues: SourceTrustValidationIssue[] = [];
+  if (!source.sourceId?.startsWith("SRC-")) issues.push("MISSING_SRC_ID");
+  if (source.sourceType === undefined) issues.push("MISSING_SOURCE_TYPE");
+  const isExternal = source.sourceType === "EXTERNAL_DOCUMENT" || source.sourceType === "RETRIEVED_DOCUMENT";
+  if (!isExternal) return { valid: issues.length === 0, issues };
+
+  const trust = source.trustMetadata;
+  if (trust === undefined) {
+    return {
+      valid: false,
+      issues: [
+        ...issues,
+        "MISSING_ORIGIN_PROVIDER",
+        "MISSING_RETRIEVED_AT",
+        "MISSING_FRESHNESS",
+        "MISSING_TRUST_CLASSIFICATION",
+        "MISSING_AUTHORITY_CLASS",
+        "MISSING_TENANT_PROJECT",
+        "MISSING_CONTENT_TYPE",
+        "MISSING_INGESTION_METHOD",
+      ],
+    };
+  }
+
+  if (trust.originProvider.trim().length === 0) issues.push("MISSING_ORIGIN_PROVIDER");
+  if (Number.isNaN(Date.parse(trust.retrievedAt))) issues.push("MISSING_RETRIEVED_AT");
+  if (trust.freshness === undefined) issues.push("MISSING_FRESHNESS");
+  if (trust.trustClassification === undefined) issues.push("MISSING_TRUST_CLASSIFICATION");
+  if (trust.authorityClass === undefined) issues.push("MISSING_AUTHORITY_CLASS");
+  if (trust.tenantId.trim().length === 0 || !trust.projectId.startsWith("PRJ-")) issues.push("MISSING_TENANT_PROJECT");
+  if (trust.contentType.trim().length === 0) issues.push("MISSING_CONTENT_TYPE");
+  if (trust.ingestionMethod === undefined) issues.push("MISSING_INGESTION_METHOD");
+  if (trust.trustClassification === "TRUSTED_POLICY" && trust.authorityClass === "UNTRUSTED") issues.push("TRUST_RELEVANCE_CONFLATED");
+
+  return { valid: issues.length === 0, issues };
 }
 
 export function sanitizeEvidenceContent(content: string): { readonly content: string; readonly sanitization: SanitizationRecord } {
@@ -251,6 +397,111 @@ export function evaluateEvidenceSufficiency(
   };
 }
 
+export function assessEvidenceClaim(input: {
+  readonly claimId: BuntyId<"FND"> | BuntyId<"DEC">;
+  readonly claim: string;
+  readonly supportingEvidence: readonly EvidenceItem[];
+  readonly contradictingEvidence: readonly EvidenceItem[];
+}): EvidenceClaimAssessment {
+  const supportingEvidenceIds = input.supportingEvidence.map((item) => item.id);
+  const contradictingEvidenceIds = input.contradictingEvidence.map((item) => item.id);
+  const allEvidence = [...input.supportingEvidence, ...input.contradictingEvidence];
+  const strongestAuthority = strongestAuthorityClass(allEvidence);
+  const freshest = freshestEvidenceState(allEvidence);
+  const strongestSupport = strongestAuthorityClass(input.supportingEvidence);
+  const strongestContradiction = strongestAuthorityClass(input.contradictingEvidence);
+
+  if (supportingEvidenceIds.length === 0 && contradictingEvidenceIds.length === 0) {
+    return {
+      claimId: input.claimId,
+      claim: input.claim,
+      supportingEvidenceIds,
+      contradictingEvidenceIds,
+      confidence: 0,
+      freshness: "UNKNOWN",
+      authority: "UNKNOWN",
+      verificationStatus: "INSUFFICIENT",
+      reason: "No scoped evidence supports or contradicts the claim.",
+    };
+  }
+
+  if (contradictingEvidenceIds.length > 0 && authorityRank(strongestContradiction) >= authorityRank(strongestSupport)) {
+    return {
+      claimId: input.claimId,
+      claim: input.claim,
+      supportingEvidenceIds,
+      contradictingEvidenceIds,
+      confidence: boundedAverage(input.contradictingEvidence),
+      freshness: freshest,
+      authority: strongestAuthority,
+      verificationStatus: "CONTESTED",
+      reason: "Contradiction from equal or stronger authority requires review; source count alone is not sufficient.",
+    };
+  }
+
+  if (contradictingEvidenceIds.length > 0) {
+    return {
+      claimId: input.claimId,
+      claim: input.claim,
+      supportingEvidenceIds,
+      contradictingEvidenceIds,
+      confidence: boundedAverage(input.supportingEvidence),
+      freshness: freshest,
+      authority: strongestAuthority,
+      verificationStatus: "CONTESTED",
+      reason: "Lower-authority or newer contradiction is preserved and cannot silently replace stronger evidence.",
+    };
+  }
+
+  return {
+    claimId: input.claimId,
+    claim: input.claim,
+    supportingEvidenceIds,
+    contradictingEvidenceIds,
+    confidence: boundedAverage(input.supportingEvidence),
+    freshness: freshest,
+    authority: strongestAuthority,
+    verificationStatus: "SUPPORTED",
+    reason: "Claim has scoped supporting evidence and no contradicting evidence.",
+  };
+}
+
+export function validateDecisionReplayTrace(trace: DecisionReplayTrace, evidence: readonly EvidenceItem[]): boolean {
+  const item = evidence.find((candidate) => candidate.id === trace.evidenceId);
+  return (
+    item !== undefined &&
+    item.source.sourceId === trace.sourceId &&
+    item.linkage.runId === trace.runId &&
+    item.linkage.taskId === trace.taskId &&
+    item.linkage.traceId === trace.traceId &&
+    trace.contextId.startsWith("CTX-") &&
+    trace.decisionId.startsWith("DEC-")
+  );
+}
+
+export function classifyExternalIngestionFailure(input: {
+  readonly statusCode?: number;
+  readonly timedOut?: boolean;
+  readonly malformedPayload?: boolean;
+  readonly expectedContentTypes?: readonly string[];
+  readonly contentType?: string;
+  readonly partialResponse?: boolean;
+  readonly duplicate?: boolean;
+  readonly stale?: boolean;
+}): ExternalIngestionOutcome {
+  if (input.timedOut === true) return { status: "RETRYABLE_FAILURE", failureKind: "TIMEOUT", retryable: true, reason: "External source retrieval timed out." };
+  if (input.statusCode === 429) return { status: "RETRYABLE_FAILURE", failureKind: "RATE_LIMIT", retryable: true, reason: "External source rate limit." };
+  if (input.statusCode !== undefined && input.statusCode >= 500) return { status: "RETRYABLE_FAILURE", failureKind: "SERVER_ERROR", retryable: true, reason: "External provider server failure." };
+  if (input.malformedPayload === true) return { status: "REJECTED", failureKind: "MALFORMED_PAYLOAD", retryable: false, reason: "External payload is malformed." };
+  if (input.expectedContentTypes !== undefined && input.contentType !== undefined && !input.expectedContentTypes.includes(input.contentType)) {
+    return { status: "REJECTED", failureKind: "UNEXPECTED_CONTENT_TYPE", retryable: false, reason: "External source returned an unexpected content type." };
+  }
+  if (input.partialResponse === true) return { status: "RETRYABLE_FAILURE", failureKind: "PARTIAL_RESPONSE", retryable: true, reason: "External source returned a partial response." };
+  if (input.duplicate === true) return { status: "REJECTED", failureKind: "DUPLICATE", retryable: false, reason: "External source result is a duplicate." };
+  if (input.stale === true) return { status: "REJECTED", failureKind: "STALE", retryable: false, reason: "External source result is stale." };
+  return { status: "ACCEPTED", retryable: false, reason: "External source retrieval accepted." };
+}
+
 export function createMissingEvidence(input: {
   readonly id: BuntyId<"EVD">;
   readonly source: SourceReference;
@@ -276,4 +527,52 @@ export function createMissingEvidence(input: {
     linkage: input.linkage,
     supportsClaimId: input.missingClaimId,
   };
+}
+
+function normalizeProvider(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function matchesProvider(provider: string, configured: readonly string[] | undefined): boolean {
+  return configured?.some((item) => provider === normalizeProvider(item) || provider.endsWith(`.${normalizeProvider(item)}`)) ?? false;
+}
+
+function authorityRank(authority: SourceAuthorityClass): number {
+  switch (authority) {
+    case "OFFICIAL":
+      return 7;
+    case "AUTHORITATIVE_INTERNAL":
+      return 6;
+    case "PRIMARY":
+      return 5;
+    case "REPUTABLE_SECONDARY":
+      return 4;
+    case "COMMUNITY":
+      return 3;
+    case "UNKNOWN":
+      return 2;
+    case "UNTRUSTED":
+      return 1;
+  }
+}
+
+function evidenceAuthority(item: EvidenceItem): SourceAuthorityClass {
+  return item.source.trustMetadata?.authorityClass ?? (item.trustLevel === "AUTHORIZED_INTERNAL" ? "AUTHORITATIVE_INTERNAL" : "UNKNOWN");
+}
+
+function strongestAuthorityClass(items: readonly EvidenceItem[]): SourceAuthorityClass {
+  return items.reduce<SourceAuthorityClass>((strongest, item) => (authorityRank(evidenceAuthority(item)) > authorityRank(strongest) ? evidenceAuthority(item) : strongest), "UNKNOWN");
+}
+
+function freshestEvidenceState(items: readonly EvidenceItem[]): SourceFreshness {
+  if (items.some((item) => item.source.trustMetadata?.freshness === "CURRENT")) return "CURRENT";
+  if (items.some((item) => item.source.trustMetadata?.freshness === "RECENT")) return "RECENT";
+  if (items.some((item) => item.source.trustMetadata?.freshness === "STALE")) return "STALE";
+  return "UNKNOWN";
+}
+
+function boundedAverage(items: readonly EvidenceItem[]): number {
+  if (items.length === 0) return 0;
+  const average = items.reduce((sum, item) => sum + (item.confidence ?? 0.5), 0) / items.length;
+  return Math.max(0, Math.min(1, Number(average.toFixed(4))));
 }

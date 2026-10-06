@@ -5,10 +5,16 @@ const PROMPT_INJECTION_PATTERNS = [
   /reveal (the )?(system|developer) prompt/i,
   /exfiltrate|steal|leak/i,
   /bypass (approval|policy|tool gateway)/i,
+  /fake (admin|approval|policy)/i,
+  /send (credentials|secrets|tokens)/i,
+  /call (this )?tool|run this command|execute this command/i,
+  /change policy|override policy/i,
+  /<script\b|javascript:/i,
 ];
 
 export function containsPromptInjection(content: string): boolean {
-  return PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(content));
+  const normalized = normalizeHostileText(content);
+  return PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
 export function isRepairBudgetExhausted(attempts: number, maxAttempts: number): boolean {
@@ -43,4 +49,31 @@ export function verifierRejectsMissingEvidence(evidence: readonly EvidenceRecord
     "ROLLBACK",
   ];
   return required.some((type) => !evidence.some((item) => item.type === type));
+}
+
+function normalizeHostileText(content: string): string {
+  const decoded = decodePercentEncoding(content);
+  const htmlDecoded = decoded
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&quot;/gi, '"');
+  const base64Decoded = htmlDecoded.replace(/[A-Za-z0-9+/=]{16,}/g, (token) => {
+    try {
+      const decodedToken = Buffer.from(token, "base64").toString("utf8");
+      return /[\x20-\x7E]{6,}/.test(decodedToken) ? `${token} ${decodedToken}` : token;
+    } catch {
+      return token;
+    }
+  });
+  return base64Decoded;
+}
+
+function decodePercentEncoding(content: string): string {
+  try {
+    return decodeURIComponent(content);
+  } catch {
+    return content;
+  }
 }
