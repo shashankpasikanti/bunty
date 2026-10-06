@@ -1,10 +1,13 @@
 import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { defaultSandboxResourceLimits, redactSandboxOutput, runDockerSandboxCommand } from "../../sandbox/src/docker-sandbox-runner.js";
-import { executorRoot } from "./project-registry.js";
+import { executorRoot, sourcePathForOutput, type EngineeringProject, type ExecutionProfile } from "./project-registry.js";
 import { executorArtifactId, type TestRunRecord } from "./types.js";
 
-export function buildTestRunRecord(runId: string, suffix: string, label: string, command: readonly string[], result: SandboxRunResult, workspacePath: string): TestRunRecord {
-  const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, workspacePath);
+export function buildTestRunRecord(runId: string, suffix: string, label: string, command: readonly string[], result: SandboxRunResult, workspacePath: string, profile?: ExecutionProfile): TestRunRecord {
+  const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, workspacePath, profile);
   const summary = parsed.failureExcerpt || `${result.stdout}\n${result.stderr}`.trim().split(/\r?\n/).filter((line) => /^# (tests|pass|fail|duration)/.test(line)).join("\n");
   return {
     testId: executorArtifactId("EVD", runId, suffix),
@@ -39,37 +42,73 @@ export interface SandboxRunResult {
 
 export interface TestSandbox {
   readonly isolation: "DOCKER_SANDBOX" | "LOCAL_PROCESS";
-  run(workspacePath: string, command: readonly string[], timeoutMs: number): Promise<SandboxRunResult>;
+  run(workspacePath: string, command: readonly string[], timeoutMs: number, env?: Readonly<Record<string, string>>): Promise<SandboxRunResult>;
 }
 
 export const sandboxImage = "node:22-alpine";
 
+export interface DockerSandboxSettings {
+  readonly image: string;
+  readonly cpus: string;
+  readonly memory: string;
+  readonly dependencyMount?: string;
+}
+
+const defaultDockerSettings: DockerSandboxSettings = { image: sandboxImage, cpus: "1", memory: "512m" };
+
 export class DockerTestSandbox implements TestSandbox {
   readonly isolation = "DOCKER_SANDBOX" as const;
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string, private readonly settings: DockerSandboxSettings = defaultDockerSettings) {}
 
-  async run(workspacePath: string, command: readonly string[], timeoutMs: number): Promise<SandboxRunResult> {
+  async run(workspacePath: string, command: readonly string[], timeoutMs: number, env: Readonly<Record<string, string>> = {}): Promise<SandboxRunResult> {
     const started = Date.now();
     const result = await runDockerSandboxCommand(
-      { image: sandboxImage, workspacePath, command, timeoutMs, cpus: "1", memory: "512m", networkDisabled: true, env: { CI: "1", NODE_ENV: "test" } },
-      { ...defaultSandboxResourceLimits, allowedWorkspaceRoot: executorRoot(this.root) },
+      {
+        image: this.settings.image,
+        workspacePath,
+        command,
+        timeoutMs,
+        cpus: this.settings.cpus,
+        memory: this.settings.memory,
+        networkDisabled: true,
+        env: { ...env, CI: "1", NODE_ENV: "test" },
+        ...(this.settings.dependencyMount ? { readOnlyMounts: [{ source: this.settings.dependencyMount, target: "/workspace/node_modules" }] } : {}),
+      },
+      { ...defaultSandboxResourceLimits, maxDurationMs: Math.max(defaultSandboxResourceLimits.maxDurationMs, timeoutMs), allowedWorkspaceRoot: executorRoot(this.root) },
     );
     return { exitCode: result.exitCode, timedOut: result.timedOut, stdout: result.stdout, stderr: result.stderr, durationMs: Date.now() - started, isolation: this.isolation };
   }
 }
 
+const localEnvPassthrough = ["PATH", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP"] as const;
+
 export class LocalProcessTestSandbox implements TestSandbox {
   readonly isolation = "LOCAL_PROCESS" as const;
+  constructor(private readonly npmCache?: string) {}
 
-  run(workspacePath: string, command: readonly string[], timeoutMs: number): Promise<SandboxRunResult> {
+  run(workspacePath: string, command: readonly string[], timeoutMs: number, env: Readonly<Record<string, string>> = {}): Promise<SandboxRunResult> {
     const started = Date.now();
-    const [binary, ...args] = command;
-    if (binary !== "node") return Promise.reject(new Error("Local test sandbox only runs node."));
+    const [binary, ...rest] = command;
+    let args: readonly string[];
+    if (binary === "node") args = rest;
+    else if (binary === "npm") {
+      const npmCli = locateNpmCli();
+      if (!npmCli) return Promise.reject(new Error("Local test sandbox could not locate the npm CLI."));
+      args = [npmCli, ...rest];
+    } else return Promise.reject(new Error("Local test sandbox only runs node and npm."));
+    const childEnv: Record<string, string> = { NODE_ENV: "test", CI: "1" };
+    for (const key of localEnvPassthrough) if (process.env[key]) childEnv[key] = process.env[key] ?? "";
+    if (env.NODE_OPTIONS && /^--test-reporter=(tap|spec|dot)$/.test(env.NODE_OPTIONS)) childEnv.NODE_OPTIONS = env.NODE_OPTIONS;
+    if (binary === "npm") {
+      const cache = this.npmCache ?? join(tmpdir(), "bunty-executor-npm-cache");
+      mkdirSync(cache, { recursive: true });
+      Object.assign(childEnv, { npm_config_cache: cache, npm_config_offline: "true", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false" });
+    }
     return new Promise((resolveRun) => {
       const child = spawn(process.execPath, args, {
         cwd: workspacePath,
         windowsHide: true,
-        env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "", NODE_ENV: "test", CI: "1" },
+        env: childEnv as NodeJS.ProcessEnv,
       });
       let stdout = "";
       let stderr = "";
@@ -84,7 +123,8 @@ export class LocalProcessTestSandbox implements TestSandbox {
       });
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        if (process.platform === "win32" && child.pid !== undefined) execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+        else child.kill("SIGKILL");
       }, timeoutMs);
       child.on("close", (code) => {
         clearTimeout(timer);
@@ -94,16 +134,29 @@ export class LocalProcessTestSandbox implements TestSandbox {
   }
 }
 
-export async function detectTestSandbox(root: string, preference = process.env.BUNTY_EXECUTOR_SANDBOX): Promise<TestSandbox> {
-  if (preference === "local") return new LocalProcessTestSandbox();
-  const inspect = await execQuiet("docker", ["image", "inspect", sandboxImage], 20_000);
-  if (inspect === 0) return new DockerTestSandbox(root);
+function locateNpmCli(): string | undefined {
+  const nodeDir = dirname(process.execPath);
+  return [join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((candidate) => existsSync(candidate));
+}
+
+export async function detectTestSandbox(root: string, project?: EngineeringProject, preference = process.env.BUNTY_EXECUTOR_SANDBOX): Promise<TestSandbox> {
+  const npmCache = join(executorRoot(root), "npm-cache");
+  if (preference === "local") return new LocalProcessTestSandbox(npmCache);
+  const profile = project?.profile;
+  const dependencyMount = profile?.dependencies === "HOST_NODE_MODULES_READONLY" && project ? join(project.repository, "node_modules") : undefined;
+  if (dependencyMount && !existsSync(dependencyMount)) throw new Error(`${project?.id} needs installed dependencies at its node_modules; run npm ci first.`);
+  const settings: DockerSandboxSettings = profile ? { ...profile.sandbox, ...(dependencyMount ? { dependencyMount } : {}) } : defaultDockerSettings;
+  const create = () => new DockerTestSandbox(root, settings);
+  if ((await execQuiet("docker", ["image", "inspect", settings.image], 20_000)) === 0) return create();
   if (preference !== "docker-no-pull") {
-    const pulled = await execQuiet("docker", ["pull", sandboxImage], 180_000);
-    if (pulled === 0) return new DockerTestSandbox(root);
+    const dockerfile = profile?.sandbox.dockerfile;
+    const obtained = dockerfile
+      ? await execQuiet("docker", ["build", "-q", "-t", settings.image, resolve(root, dockerfile)], 300_000)
+      : await execQuiet("docker", ["pull", settings.image], 180_000);
+    if (obtained === 0) return create();
   }
   if (preference === "docker") throw new Error("Docker sandbox requested but unavailable.");
-  return new LocalProcessTestSandbox();
+  return new LocalProcessTestSandbox(npmCache);
 }
 
 function execQuiet(command: string, args: readonly string[], timeoutMs: number): Promise<number> {
@@ -122,7 +175,11 @@ export interface ParsedTestOutput {
   readonly failureExcerpt: string;
 }
 
-export function parseTapOutput(output: string, workspacePath: string): ParsedTestOutput {
+export function parseTapOutput(output: string, workspacePath: string, profile?: ExecutionProfile): ParsedTestOutput {
+  const relative = (path: string) => {
+    const file = toWorkspaceRelative(path, workspacePath);
+    return file === undefined ? undefined : sourcePathForOutput(profile, file);
+  };
   const lines = output.split(/\r?\n/);
   const failingTests: string[] = [];
   const failingFiles = new Set<string>();
@@ -142,18 +199,25 @@ export function parseTapOutput(output: string, workspacePath: string): ParsedTes
     failingTests.push((match[1] ?? "").trim());
     const location = /location: '([^']+)'/.exec(text)?.[1];
     if (location) {
-      const file = toWorkspaceRelative(location.replace(/:\d+:\d+$/, ""), workspacePath);
+      const file = relative(location.replace(/:\d+:\d+$/, ""));
       if (file) failingFiles.add(file);
     }
-    for (const stackMatch of text.matchAll(/(?:file:\/\/)?((?:\/workspace|[A-Za-z]:[\\/])[^\s():']+?\.[cm]?[jt]s):\d+:\d+/g)) {
-      const file = toWorkspaceRelative(stackMatch[1] ?? "", workspacePath);
+    for (const stackMatch of text.matchAll(/(?:file:\/\/)?((?:\/|[A-Za-z]:[\\/])[^\s():']+?\.[cm]?[jt]sx?):\d+:\d+/g)) {
+      const file = relative(stackMatch[1] ?? "");
       if (file && !file.startsWith("node_modules")) stackFiles.add(file);
     }
     excerpts.push(text.slice(0, 1500));
   }
+  for (const compileError of output.matchAll(/^([A-Za-z0-9._/\\-]+\.[cm]?tsx?)\((\d+),\d+\): error (TS\d+): (.*)$/gm)) {
+    const file = (compileError[1] ?? "").replace(/\\/g, "/");
+    if (file.startsWith("node_modules") || file.split("/").includes("..")) continue;
+    failingTests.push(`TypeScript ${compileError[3]} at ${file}:${compileError[2]}`);
+    stackFiles.add(file);
+    excerpts.push(compileError[0].slice(0, 500));
+  }
   const count = (name: string) => {
-    const value = new RegExp(`^# ${name} (\\d+)`, "m").exec(output)?.[1];
-    return value === undefined ? undefined : Number(value);
+    const values = [...output.matchAll(new RegExp(`^# ${name} (\\d+)`, "gm"))].map((match) => Number(match[1]));
+    return values.length === 0 ? undefined : values.reduce((sum, value) => sum + value, 0);
   };
   const tests = count("tests");
   const pass = count("pass");
@@ -170,10 +234,10 @@ export function parseTapOutput(output: string, workspacePath: string): ParsedTes
 }
 
 function toWorkspaceRelative(path: string, workspacePath: string): string | undefined {
-  let normalized = decodeURIComponent(path.replace(/^file:\/\/\/?/, "")).replace(/[\\/]+/g, "/");
+  let normalized = decodeURIComponent(path.replace(/^file:\/\//, "")).replace(/[\\/]+/g, "/");
   const workspace = workspacePath.replace(/\\/g, "/").replace(/\/$/, "");
-  if (normalized.startsWith("/workspace/")) return normalized.slice("/workspace/".length);
-  if (/^[A-Za-z]:\//.test(workspace) && normalized.startsWith("/") && /^\/[A-Za-z]:\//.test(normalized)) normalized = normalized.slice(1);
+  if (/^\/[A-Za-z]:\//.test(normalized)) normalized = normalized.slice(1);
   if (normalized.toLowerCase().startsWith(`${workspace.toLowerCase()}/`)) return normalized.slice(workspace.length + 1);
+  if (normalized.startsWith("/workspace/")) return normalized.slice("/workspace/".length);
   return undefined;
 }

@@ -1,5 +1,5 @@
 import { dirname, posix } from "node:path";
-import { isTestFile } from "./path-policy.js";
+import { isSecretPath, isTestFile } from "./path-policy.js";
 import type { ExecutorToolbox } from "./tools.js";
 
 export interface InspectionReport {
@@ -24,7 +24,8 @@ export interface SelectedFile {
 const codeFile = /\.(c|m)?(j|t)sx?$/i;
 
 export async function inspectRepository(toolbox: ExecutorToolbox): Promise<InspectionReport> {
-  const files = toolbox.listTree();
+  const tracked = (await toolbox.git(["ls-files", "-z"])).split("\0").map((file) => file.trim()).filter((file) => file.length > 0 && !isSecretPath(file));
+  const files = tracked.length > 0 ? tracked.slice(0, 5000).sort() : toolbox.listTree();
   const codeFiles = files.filter((file) => codeFile.test(file));
   let packageName: string | undefined;
   let scripts: Record<string, string> = {};
@@ -41,7 +42,7 @@ export async function inspectRepository(toolbox: ExecutorToolbox): Promise<Inspe
   }
   return {
     fileCount: files.length,
-    files: files.slice(0, 300),
+    files,
     sourceFiles: codeFiles.filter((file) => !isTestFile(file)),
     testFiles: codeFiles.filter((file) => isTestFile(file)),
     ...(packageName ? { packageName } : {}),
@@ -95,7 +96,7 @@ export function selectRelevantFiles(
     }
     if (bytes + content.length > limits.maxBytes) continue;
     bytes += content.length;
-    selected.push({ path: file, content, reason, editable: !isTestFile(file) });
+    selected.push({ path: file, content, reason, editable: toolbox.writeViolation(file) === undefined });
   }
   return selected;
 }
@@ -111,6 +112,7 @@ function relativeImports(content: string): string[] {
 function resolveImport(fromFile: string, specifier: string, known: ReadonlySet<string>): string | undefined {
   const base = posix.normalize(posix.join(dirname(fromFile).replace(/\\/g, "/"), specifier));
   if (base.startsWith("..")) return undefined;
-  const candidates = [base, `${base}.js`, `${base}.mjs`, `${base}.cjs`, `${base}.ts`, `${base}/index.js`, `${base}/index.ts`];
+  const typescriptSource = /\.[cm]?js$/.test(base) ? [base.replace(/\.([cm]?)js$/, ".$1ts"), base.replace(/\.js$/, ".tsx")] : [];
+  const candidates = [base, ...typescriptSource, `${base}.js`, `${base}.mjs`, `${base}.cjs`, `${base}.ts`, `${base}.tsx`, `${base}/index.js`, `${base}/index.ts`];
   return candidates.find((candidate) => known.has(candidate));
 }

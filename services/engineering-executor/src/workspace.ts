@@ -45,9 +45,18 @@ export function fixtureHash(source: string): string {
   return hash.digest("hex").slice(0, 16);
 }
 
-export async function ensureProjectRepository(project: EngineeringProject): Promise<{ readonly repository: string; readonly headCommit: string }> {
-  if (!existsSync(project.fixtureSource)) throw new Error(`Fixture source for ${project.id} is missing.`);
-  const hash = fixtureHash(project.fixtureSource);
+export async function ensureProjectRepository(project: EngineeringProject): Promise<{ readonly repository: string; readonly headCommit: string; readonly uncommittedChanges: number }> {
+  if (project.source.kind === "LOCAL_REPOSITORY") {
+    const repo = project.repository;
+    if (!existsSync(join(repo, ".git"))) throw new Error(`${project.id} is not a Git repository.`);
+    const topLevel = resolve(await git(["rev-parse", "--show-toplevel"], repo));
+    if (topLevel.toLowerCase() !== resolve(repo).toLowerCase()) throw new Error(`${project.id} repository root does not match its registration.`);
+    const status = (await runGit(["status", "--porcelain"], repo)).stdout.split(/\r?\n/).filter(Boolean).length;
+    return { repository: repo, headCommit: await git(["rev-parse", "HEAD"], repo), uncommittedChanges: status };
+  }
+  const fixtureSource = project.source.fixtureSource;
+  if (!existsSync(fixtureSource)) throw new Error(`Fixture source for ${project.id} is missing.`);
+  const hash = fixtureHash(fixtureSource);
   const repo = project.repository;
   if (!existsSync(join(repo, ".git"))) {
     mkdirSync(repo, { recursive: true });
@@ -55,21 +64,24 @@ export async function ensureProjectRepository(project: EngineeringProject): Prom
   }
   const lastMessage = (await runGit(["log", "-1", "--format=%s"], repo)).stdout.trim();
   if (!lastMessage.includes(hash)) {
-    cpSync(project.fixtureSource, repo, { recursive: true, force: true });
+    cpSync(fixtureSource, repo, { recursive: true, force: true });
     await git(["add", "-A"], repo);
     const status = await git(["status", "--porcelain"], repo);
     if (status.length > 0 || lastMessage.length === 0) await git(["commit", "-q", "--allow-empty", "-m", `Seed ${project.id} fixture ${hash}`], repo);
   }
-  return { repository: repo, headCommit: await git(["rev-parse", "HEAD"], repo) };
+  return { repository: repo, headCommit: await git(["rev-parse", "HEAD"], repo), uncommittedChanges: 0 };
 }
 
 export function worktreePathFor(root: string, runId: BuntyId<"RUN">): string {
   return join(executorRoot(root), "worktrees", runId);
 }
 
-export async function createRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string): Promise<WorkspaceRecord> {
+export async function createRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string, baseCommit?: string): Promise<WorkspaceRecord> {
   if (!/^RUN-[A-Z0-9]{10,}$/.test(runId)) throw new Error("Invalid RUN-ID for worktree creation.");
-  const { repository, headCommit } = await ensureProjectRepository(project);
+  const ensured = await ensureProjectRepository(project);
+  const { repository, uncommittedChanges } = ensured;
+  if (baseCommit !== undefined && !/^[0-9a-f]{40}$/.test(baseCommit)) throw new Error("Base commit must be a full commit hash.");
+  const headCommit = baseCommit ? await git(["rev-parse", "--verify", `${baseCommit}^{commit}`], repository) : ensured.headCommit;
   const path = worktreePathFor(root, runId);
   if (existsSync(path)) throw new Error(`A worktree already exists for ${runId}; refusing to reuse it.`);
   mkdirSync(join(executorRoot(root), "worktrees"), { recursive: true });
@@ -77,7 +89,7 @@ export async function createRunWorktree(project: EngineeringProject, runId: Bunt
   await git(["worktree", "add", "-q", "-b", branch, path, headCommit], repository);
   const currentBranch = await git(["rev-parse", "--abbrev-ref", "HEAD"], path);
   if (currentBranch !== branch) throw new Error("Worktree is not on the isolated run branch.");
-  return { projectId: project.id, runId, sourceCommit: headCommit, branch, internalPath: resolve(path) };
+  return { projectId: project.id, runId, sourceCommit: headCommit, branch, internalPath: resolve(path), sourceKind: project.source.kind, uncommittedChangesExcluded: uncommittedChanges };
 }
 
 export async function removeRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string): Promise<void> {

@@ -148,6 +148,8 @@ export interface WorkspaceRecord {
   readonly sourceCommit: string;
   readonly branch: string;
   readonly internalPath: string;
+  readonly sourceKind?: "FIXTURE" | "LOCAL_REPOSITORY";
+  readonly uncommittedChangesExcluded?: number;
 }
 
 export interface ExecutorResult {

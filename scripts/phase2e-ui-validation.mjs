@@ -154,7 +154,7 @@ async function checkLinks(page, hrefs) {
   }
 }
 
-async function submitMission(page, command = goldenCommand, projectId = "PRJ-PHASE1000") {
+async function submitMission(page, command = goldenCommand, projectId = "PRJ-FIXTURECLEAN0") {
   await goto(page, "/");
   await page.locator(".composer-row select").selectOption(projectId);
   await page.getByRole("radio", { name: "Execute" }).click();
@@ -318,12 +318,12 @@ async function approvalConsistencyFlow(page) {
   await goto(page, "/ops/approvals");
   assert.ok((await page.locator("#approvals tr", { hasText: "CURRENT MISSION" }).innerText()).includes("GRANTED"));
   await goto(page, "/");
-  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 15000 });
+  await page.locator(".mission-primary-status").getByText("NO DEFECT FOUND").waitFor({ timeout: 180000 });
   assert.equal(await page.locator("#approval-card").getAttribute("data-approval-state"), "GRANTED");
   assert.equal(await page.locator("#approval-card").getByRole("button", { name: "Approve & Continue", exact: true }).count(), 0);
   await goto(page, runHref);
-  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 15000 });
-  assert.ok((await page.locator(".final-result").innerText()).includes("None — no code was changed"), "non-executor project must not claim a code change");
+  await page.locator(".mission-primary-status").getByText("NO DEFECT FOUND").waitFor({ timeout: 30000 });
+  assert.ok((await page.locator(".final-result").innerText()).includes("None — no code was changed"), "a clean project must not claim a code change");
   record("approval-state-consistent-across-surfaces", "PASS", "Ops approval reflected in Focus and Mission page");
 }
 
@@ -558,7 +558,7 @@ async function auditAllSurfaces(page) {
   }
   await goto(page, "/");
   await confirmAction(page, "Approve & Continue");
-  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 20000 });
+  await page.locator(".mission-primary-status").getByText("NO DEFECT FOUND").waitFor({ timeout: 180000 });
   hrefs.push(...(await auditSurface(page, "Focus (final result)")));
   for (const href of [...new Set(hrefs)].filter((item) => /^\/(runs|tasks|traces|evidence|goals|approvals|backups|memory|context|tools|mcp|documents|sources|chunks|files|findings)\//.test(item)).slice(0, 12)) {
     await goto(page, href);

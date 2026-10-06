@@ -64,9 +64,10 @@ const replayChecks = {
   noCodeChangeBeforeApproval: !pending.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"),
   approvalGranted: approved?.currentApproval?.state === "GRANTED" && approved.currentApproval.id === approval?.id,
   runtimeResumedSameRun: approved?.mission.runId === pending.mission.runId && approved?.mission.traceId === pending.mission.traceId,
-  resumeEventRecorded: Boolean(approved?.events.some((event) => event.type === "MISSION_APPROVED_AND_RESUMED")),
-  runtimePathVerified: approved?.mission.runtimePathVerified === true,
-  honestOutcomeNotVerified: approved?.mission.status === "EXECUTION_NOT_IMPLEMENTED" && approved?.mission.missionOutcomeVerified === false,
+  executorStartEventRecorded: Boolean(approved?.events.some((event) => event.type === "MISSION_APPROVED_EXECUTION_STARTED")),
+  buntyRepositoryIsExecutorProject: pending.understanding.project.executor === "ENGINEERING_EXECUTOR_V1",
+  executorStarted: approved?.mission.status === "EXECUTING" && Boolean(approved?.execution),
+  honestOutcomeNotVerified: approved?.mission.missionOutcomeVerified === false && approved?.mission.status !== "VERIFIED",
   noFixtureCodeChangeClaim: !approved?.snapshot.evidence.some((item) => item.type === "CODE_CHANGE" || item.type === "VERIFIER"),
 };
 const replayPath = join(evidenceDir, "mission-ux-v2-1-golden-mission.json");

@@ -7,7 +7,7 @@ import { BudgetExhaustedError, defaultBudgetLimits, MissionBudget, type BudgetLi
 import { inspectRepository, selectRelevantFiles, type InspectionReport, type SelectedFile } from "./inspector.js";
 import { applyEdits, parseModelProposal, type AppliedEdit, type ModelProposal } from "./patch-policy.js";
 import { PolicyViolation } from "./path-policy.js";
-import { executorRoot, resolveEngineeringProject } from "./project-registry.js";
+import { executorRoot, resolveEngineeringProject, type ExecutionProfile } from "./project-registry.js";
 import { buildTestRunRecord, detectTestSandbox, testRunPassed, type TestSandbox } from "./test-runner.js";
 import { ExecutorToolbox } from "./tools.js";
 import {
@@ -36,6 +36,7 @@ export interface ExecutorDeps {
   readonly budgetLimits?: BudgetLimits;
   readonly onEvent?: (event: ExecutorEvent) => void | Promise<void>;
   readonly writeEvidenceFile?: boolean;
+  readonly baseCommit?: string;
 }
 
 export class ExecutorAuthorizationError extends Error {
@@ -57,11 +58,19 @@ export function authorizeExecution(input: ExecutorInput): void {
     resource: { kind: "RUN", resourceId: input.runId, tenantId: principal.scope.tenantId, projectId: input.projectId, sensitivity: "INTERNAL" },
   });
   if (decision.decision !== "ALLOW") throw new ExecutorAuthorizationError(`Not authorized: ${decision.reason}`);
+  let project;
   try {
-    resolveEngineeringProject(input.projectId, principal, input.root);
+    project = resolveEngineeringProject(input.projectId, principal, input.root);
   } catch (error) {
     throw new ExecutorAuthorizationError((error as Error).message);
   }
+  if (project.source.kind === "LOCAL_REPOSITORY" && insideExecutorSandbox()) {
+    throw new ExecutorAuthorizationError(`Refusing nested self-execution of ${project.id} from inside an executor sandbox run.`);
+  }
+}
+
+function insideExecutorSandbox(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.CI === "1" && env.NODE_ENV === "test";
 }
 
 const systemPrompt = [
@@ -78,7 +87,9 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
   authorizeExecution(input);
   const project = resolveEngineeringProject(input.projectId, input.principal, input.root);
   const startedAt = new Date().toISOString();
-  const budget = new MissionBudget(deps.budgetLimits ?? defaultBudgetLimits);
+  const requestedLimits = deps.budgetLimits ?? defaultBudgetLimits;
+  const budget = new MissionBudget({ ...requestedLimits, maxRuntimeMs: Math.max(requestedLimits.maxRuntimeMs, project.profile.minimumRuntimeMs) });
+  const profile = project.profile;
   const runId = input.runId;
   let sequence = 0;
   let currentStage: ExecutorStageName = "INSPECTING_REPOSITORY";
@@ -141,7 +152,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       diff,
       testsRun,
       ...(verifier ? { verifier } : {}),
-      remainingRisk: remainingRisks(outcome, toolbox?.isolation, workspace, verifier),
+      remainingRisk: remainingRisks(outcome, toolbox?.isolation, workspace, verifier, profile),
       budget: budgetSnapshot,
       ...(model ? { model: { provider: model.provider, model: model.model } } : {}),
       ...(workspace ? { workspace } : {}),
@@ -159,23 +170,26 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
   let lastApplied: readonly AppliedEdit[] = [];
   try {
     await emit("INSPECTING_REPOSITORY", "RUNNING", `Creating isolated worktree for ${project.name}.`);
-    workspace = await createRunWorktree(project, runId, input.root);
-    const sandbox = deps.sandbox ?? (await detectTestSandbox(input.root));
-    toolbox = new ExecutorToolbox(input.principal, workspace, sandbox, project.testCommand);
+    workspace = await createRunWorktree(project, runId, input.root, deps.baseCommit);
+    const sandbox = deps.sandbox ?? (await detectTestSandbox(input.root, project));
+    toolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
     const report = await inspectRepository(toolbox);
+    const sourceNote = workspace.sourceKind === "LOCAL_REPOSITORY"
+      ? ` Source: committed HEAD of the registered repository${workspace.uncommittedChangesExcluded ? `; ${workspace.uncommittedChangesExcluded} uncommitted local change(s) are not included` : ""}.`
+      : "";
     const inspectionId = addEvidence({
       id: executorArtifactId("EVD", runId, "INSPECT"),
       type: "INSPECTION",
       title: "Repository inspection",
-      summary: `${report.fileCount} files (${report.sourceFiles.length} source, ${report.testFiles.length} test); scripts: ${Object.keys(report.scripts).join(", ") || "none"}; branch ${workspace.branch} from ${workspace.sourceCommit.slice(0, 10)}; status: ${report.gitStatus.split("\n").length > 1 ? "dirty" : "clean"}.`,
+      summary: `${report.fileCount} files (${report.sourceFiles.length} source, ${report.testFiles.length} test); scripts: ${Object.keys(report.scripts).slice(0, 12).join(", ") || "none"}; execution profile ${profile.id}; branch ${workspace.branch} from ${workspace.sourceCommit.slice(0, 10)}; status: ${report.gitStatus.split("\n").length > 1 ? "dirty" : "clean"}.${sourceNote}`,
       refs: [workspace.sourceCommit],
     });
-    await emit("INSPECTING_REPOSITORY", "PASSED", `Inspected ${report.fileCount} files (${report.sourceFiles.length} source, ${report.testFiles.length} test) on isolated branch ${workspace.branch}.`, [inspectionId]);
+    await emit("INSPECTING_REPOSITORY", "PASSED", `Inspected ${report.fileCount} files (${report.sourceFiles.length} source, ${report.testFiles.length} test) on isolated branch ${workspace.branch}.${sourceNote}`, [inspectionId]);
 
-    await emit("REPRODUCING_PROBLEM", "RUNNING", `Running ${project.testCommand.join(" ")} in ${sandbox.isolation === "DOCKER_SANDBOX" ? "the Docker sandbox" : "a local process"}.`);
+    await emit("REPRODUCING_PROBLEM", "RUNNING", `Running ${profile.fullSuite.join(" ")} in ${sandbox.isolation === "DOCKER_SANDBOX" ? "the Docker sandbox" : "a local process"}.`);
     budget.checkRuntime();
     const baseline = await toolbox.runTests([]);
-    reproduction = buildTestRunRecord(runId, "REPRO", "Reproduction: full test suite before any change", baseline.command, baseline.result, toolbox.root);
+    reproduction = buildTestRunRecord(runId, "REPRO", "Reproduction: full test suite before any change", baseline.command, baseline.result, toolbox.root, profile);
     const reproductionId = addEvidence({ id: reproduction.testId, type: "REPRODUCTION", title: "Reproduction run", summary: `${reproduction.command} exited ${reproduction.exitCode}; ${reproduction.tests ?? "?"} tests, ${reproduction.fail ?? "?"} failing${reproduction.failingTests.length ? `: ${reproduction.failingTests.join("; ")}` : ""}.`, refs: reproduction.failingFiles });
 
     if (testRunPassed(reproduction)) {
@@ -183,7 +197,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       await emit("REPRODUCING_PROBLEM", "PASSED", problemFound, [reproductionId]);
       for (const stage of ["ANALYZING_ROOT_CAUSE", "APPLYING_PATCH", "TESTING"] as const) await emit(stage, "SKIPPED", "Skipped: no defect was reproduced, so no change is made.");
       await emit("VERIFYING", "RUNNING", "Independently confirming no change was made and the suite passes.");
-      verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, project.testCommand);
+      verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
       const verification = await verifyMission({ toolbox: verifierToolbox, claim: "NO_DEFECT_NO_CHANGE" });
       verifier = verification.report;
       testsRun.push(...verification.tests);
@@ -243,13 +257,13 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       await emit("TESTING", "RUNNING", `Focused test run ${attempt}: ${reproduction.failingFiles.join(", ") || "full suite"}.`);
       budget.checkRuntime();
       const focusedRun = await toolbox.runTests(reproduction.failingFiles);
-      const focused = buildTestRunRecord(runId, `TESTFOC${attempt}`, `Focused reproduction test (attempt ${attempt})`, focusedRun.command, focusedRun.result, toolbox.root);
+      const focused = buildTestRunRecord(runId, `TESTFOC${attempt}`, `Focused reproduction test (attempt ${attempt})`, focusedRun.command, focusedRun.result, toolbox.root, profile);
       testsRun.push(focused);
       addEvidence({ id: focused.testId, type: "BUILD_TEST", title: focused.label, summary: summarizeTest(focused), refs: lastApplied.map((edit) => edit.path) });
       let failure: TestRunRecord | undefined = testRunPassed(focused) ? undefined : focused;
       if (!failure) {
         const regressionRun = await toolbox.runTests([]);
-        const regression = buildTestRunRecord(runId, `TESTREG${attempt}`, `Full regression (attempt ${attempt})`, regressionRun.command, regressionRun.result, toolbox.root);
+        const regression = buildTestRunRecord(runId, `TESTREG${attempt}`, `Full regression (attempt ${attempt})`, regressionRun.command, regressionRun.result, toolbox.root, profile);
         testsRun.push(regression);
         addEvidence({ id: regression.testId, type: "BUILD_TEST", title: regression.label, summary: summarizeTest(regression), refs: [] });
         if (!testRunPassed(regression)) failure = regression;
@@ -266,7 +280,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     }
 
     await emit("VERIFYING", "RUNNING", "Independent verifier re-running the reproduction and regression and checking the diff.");
-    verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, project.testCommand);
+    verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
     const verification = await verifyMission({ toolbox: verifierToolbox, claim: "DEFECT_FIXED", reproduction });
     verifier = verification.report;
     testsRun.push(...verification.tests);
@@ -332,8 +346,10 @@ function summarizeTest(test: TestRunRecord): string {
   return `${test.command} → exit ${test.exitCode}${test.timedOut ? " (timed out)" : ""}; ${test.tests ?? "?"} tests, ${test.pass ?? "?"} pass, ${test.fail ?? "?"} fail; ${test.durationMs} ms (${test.isolation})${test.failingTests.length ? `; failing: ${test.failingTests.join("; ")}` : ""}`;
 }
 
-function remainingRisks(outcome: ExecutorOutcome, isolation: string | undefined, workspace: WorkspaceRecord | undefined, verifier: VerifierReport | undefined): string[] {
+function remainingRisks(outcome: ExecutorOutcome, isolation: string | undefined, workspace: WorkspaceRecord | undefined, verifier: VerifierReport | undefined, profile: ExecutionProfile): string[] {
   const risks: string[] = [];
+  if (workspace?.sourceKind === "LOCAL_REPOSITORY" && workspace.uncommittedChangesExcluded) risks.push(`${workspace.uncommittedChangesExcluded} uncommitted local change(s) in the repository were not part of this run; only the committed HEAD ${workspace.sourceCommit.slice(0, 10)} was tested.`);
+  if (profile.dependencies === "HOST_NODE_MODULES_READONLY") risks.push("Tests used the repository's installed node_modules (mounted read-only in the sandbox); dependency changes are out of scope.");
   if (workspace && outcome === "VERIFIED") risks.push(`The fix lives on branch ${workspace.branch} in an isolated worktree; it is not merged into the project's authoritative branch.`);
   if (outcome === "VERIFIED") risks.push("Verification is bounded by the project's existing tests; behaviour not covered by tests is not proven.");
   if (isolation === "LOCAL_PROCESS") risks.push("Tests ran in a restricted local process because the Docker sandbox was unavailable.");

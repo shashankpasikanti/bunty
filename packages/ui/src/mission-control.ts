@@ -233,27 +233,21 @@ const recordRouteByPrefix: Readonly<Record<string, RecordRouteKind>> = {
 };
 
 export function getRegisteredProjects(root = process.cwd()): readonly RegisteredProject[] {
-  const workspace = resolve(root);
-  return [
-    {
-      id: "PRJ-PHASE1000",
-      name: "BUNTY Foundation Workspace",
-      workspace,
-      description: "Authorized local BUNTY repository for controlled Phase 1/H1 engineering missions.",
-      allowedOperations: ["read repository files", "plan local work", "run local tests", "execute scoped reversible code changes through Phase 1 controls"],
-      restrictedOperations: ["external communication", "desktop mouse control", "browser computer-use automation", "production deployment", "destructive filesystem changes"],
-      executor: "NOT_IMPLEMENTED",
-    },
-    ...engineeringProjects(root).map((project) => ({
-      id: project.id,
-      name: project.name,
-      workspace: project.repository,
-      description: project.description,
-      allowedOperations: ["inspect repository files", "run project tests in a sandbox", "modify source files in an isolated Git worktree", "independently verify the result"],
-      restrictedOperations: ["external communication", "production deployment", "security-policy or credential changes", "other project access", "editing the authoritative branch"],
-      executor: "ENGINEERING_EXECUTOR_V1" as const,
-    })),
-  ];
+  return engineeringProjects(root).map((project) => ({
+    id: project.id,
+    name: project.name,
+    workspace: project.repository,
+    description: project.description,
+    allowedOperations:
+      project.source.kind === "LOCAL_REPOSITORY"
+        ? ["inspect tracked repository files", `run ${project.profile.fullSuite.join(" ")} in a network-disabled sandbox`, "modify non-protected source files in an isolated Git worktree of the committed HEAD", "independently verify the result"]
+        : ["inspect repository files", "run project tests in a sandbox", "modify source files in an isolated Git worktree", "independently verify the result"],
+    restrictedOperations:
+      project.source.kind === "LOCAL_REPOSITORY"
+        ? ["external communication", "production deployment", "editing the authoritative branch", "modifying the executor, verifier, sandbox, approvals, auth, model routing, gate scripts, migrations, tests or secrets", "dependency or build-configuration changes"]
+        : ["external communication", "production deployment", "security-policy or credential changes", "other project access", "editing the authoritative branch"],
+    executor: "ENGINEERING_EXECUTOR_V1" as const,
+  }));
 }
 
 export function submitMissionCommand(

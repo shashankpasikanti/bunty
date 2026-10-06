@@ -152,7 +152,7 @@ test("mission ux v2: unsupported high-risk external action waits for approval in
   assert.equal(result.currentApproval?.policyDecision, "BLOCKED_UNSUPPORTED_CAPABILITY");
   assert.equal(result.mission.status, "WAITING_FOR_APPROVAL");
   assert.equal(result.stages.some((stage) => stage.state === "WAITING_FOR_APPROVAL"), true);
-  assert.equal(result.stages.find((stage) => stage.label === "Executing")?.state, "NOT_STARTED");
+  assert.equal(result.stages.find((stage) => stage.label === "Inspecting repository")?.state, "NOT_STARTED");
 });
 
 test("mission ux v2.1: approve reject and cancel update the real current approval", () => {
@@ -168,10 +168,11 @@ test("mission ux v2.1: approve reject and cancel update the real current approva
 
   const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE", projectId: "PRJ-PHASE1000" });
   assert.equal(approved.currentApproval?.state, "GRANTED");
-  assert.equal(approved.mission.status, "EXECUTION_NOT_IMPLEMENTED");
-  assert.equal(approved.mission.runtimePathVerified, true);
+  assert.equal(approved.mission.status, "EXECUTING");
+  assert.equal(approved.understanding.project.executor, "ENGINEERING_EXECUTOR_V1");
   assert.equal(approved.mission.missionOutcomeVerified, false);
-  assert.equal(approved.stages.find((stage) => stage.label === "Executing")?.state, "SKIPPED");
+  assert.ok(approved.execution);
+  assert.equal(approved.stages.find((stage) => stage.label === "Inspecting repository")?.state, "NOT_STARTED");
 
   const rejected = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "REJECT", projectId: "PRJ-PHASE1000" });
   assert.equal(rejected.currentApproval?.state, "DENIED");
@@ -219,20 +220,19 @@ test("mission ux v2.1: execution artifacts appear only after approval resumes th
   assert.equal(result.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false);
   assert.equal(result.records.some((record) => record.type === "EVIDENCE" && record.fields.some((field) => field.value === "CODE_CHANGE")), false);
   assert.deepEqual(result.stages.slice(0, 3).map((stage) => stage.state), ["PASSED", "PASSED", "WAITING_FOR_APPROVAL"]);
-  assert.equal(result.stages.find((stage) => stage.label === "Executing")?.state, "NOT_STARTED");
+  assert.equal(result.stages.find((stage) => stage.label === "Inspecting repository")?.state, "NOT_STARTED");
 
   const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" }, "2026-10-06T18:00:00.000Z");
-  assert.equal(approved.snapshot.run.state, "PASSED");
-  assert.equal(approved.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false, "no fixture code-change claim without real work");
-  assert.equal(approved.snapshot.evidence.some((item) => item.type === "VERIFIER"), false, "no fixture verifier claim without real work");
+  assert.equal(approved.mission.status, "EXECUTING");
+  assert.equal(approved.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false, "no code-change claim before the executor has run");
+  assert.equal(approved.snapshot.evidence.some((item) => item.type === "VERIFIER"), false, "no verifier claim before the executor has run");
   assert.equal(approved.mission.runId, result.mission.runId);
   assert.equal(approved.currentApproval?.decidedBy, "USR-DEVELOPMENT");
   assert.equal(approved.currentApproval?.decidedAt, "2026-10-06T18:00:00.000Z");
-  const resumed = approved.events.find((event) => event.type === "MISSION_APPROVED_AND_RESUMED");
-  assert.ok(resumed);
-  assert.match(resumed.detail, new RegExp(result.currentApproval.id));
-  assert.match(resumed.detail, /REVERSIBLE_WRITE on PRJ-PHASE1000/);
-  assert.equal(approved.events.some((event) => event.type === "MISSION_EXECUTING" && event.state === "SKIPPED"), true);
+  const started = approved.events.find((event) => event.type === "MISSION_APPROVED_EXECUTION_STARTED");
+  assert.ok(started);
+  assert.match(started.detail, new RegExp(result.currentApproval.id));
+  assert.match(started.detail, /REVERSIBLE_WRITE on PRJ-PHASE1000/);
   assert.equal(approved.events.some((event) => event.state === "VERIFIED"), false);
   assert.equal(approved.records.some((record) => record.id === result.currentApproval?.id && record.status === "GRANTED"), true);
 });

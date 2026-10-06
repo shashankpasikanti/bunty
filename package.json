@@ -28,6 +28,7 @@
     "db:up": "docker compose --env-file .env -f docker-compose.local.yml up -d --wait",
     "db:mission": "npm run build && node scripts/mission-persistence-integration.mjs",
     "mission:executor": "npm run build && node scripts/executor-golden-missions.mjs",
+    "mission:self": "npm run build && node scripts/executor-self-missions.mjs",
     "jev:experiment": "npm run build && node scripts/run-jev-experiment.mjs",
     "check": "npm run typecheck && npm run test && npm run security"
   },

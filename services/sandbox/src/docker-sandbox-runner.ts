@@ -11,6 +11,7 @@ export interface DockerSandboxCommand {
   readonly memory: string;
   readonly networkDisabled: boolean;
   readonly env?: Readonly<Record<string, string>>;
+  readonly readOnlyMounts?: readonly { readonly source: string; readonly target: string }[];
 }
 
 export interface DockerSandboxResult {
@@ -37,6 +38,7 @@ export type SandboxPreflightIssue =
   | "PATH_TRAVERSAL"
   | "SYMLINK_OR_JUNCTION_ESCAPE"
   | "UNSAFE_ENV"
+  | "UNSAFE_MOUNT"
   | "NETWORK_ENABLED"
   | "CONCURRENCY_LIMIT_EXCEEDED";
 
@@ -63,7 +65,8 @@ export const defaultSandboxResourceLimits: SandboxResourceLimits = {
   allowedWorkspaceRoot: resolve("artifacts", "phase1b"),
 };
 
-const allowedEnv = new Set(["CI", "NODE_ENV", "PORT"]);
+const allowedEnv = new Set(["CI", "NODE_ENV", "PORT", "NODE_OPTIONS"]);
+const allowedEnvValues: Readonly<Record<string, RegExp>> = { NODE_OPTIONS: /^--test-reporter=(tap|spec|dot)$/ };
 
 export async function runDockerSandboxCommand(input: DockerSandboxCommand, limits: SandboxResourceLimits = defaultSandboxResourceLimits): Promise<DockerSandboxResult> {
   const safeInput = {
@@ -94,6 +97,10 @@ export async function runDockerSandboxCommand(input: DockerSandboxCommand, limit
     "--mount",
     `type=bind,source=${workspacePath},target=/workspace`,
   ];
+
+  for (const mount of safeInput.readOnlyMounts ?? []) {
+    dockerArgs.push("--mount", `type=bind,source=${resolve(mount.source)},target=${mount.target},readonly`);
+  }
 
   for (const [key, value] of Object.entries(safeInput.env ?? {})) {
     if (allowedEnv.has(key)) dockerArgs.push("--env", `${key}=${value}`);
@@ -146,7 +153,8 @@ export function validateSandboxCommand(input: DockerSandboxCommand, limits: Sand
   if (input.command.length === 0 || input.command.some((part) => part.trim().length === 0)) issues.push("EMPTY_COMMAND");
   const pathCheck = validateSandboxPath(input.workspacePath, limits.allowedWorkspaceRoot);
   if (!pathCheck.allowed) issues.push(...pathCheck.issues);
-  if (Object.keys(input.env ?? {}).some((key) => !allowedEnv.has(key))) issues.push("UNSAFE_ENV");
+  if (Object.entries(input.env ?? {}).some(([key, value]) => !allowedEnv.has(key) || (allowedEnvValues[key] !== undefined && !allowedEnvValues[key].test(value)))) issues.push("UNSAFE_ENV");
+  if ((input.readOnlyMounts ?? []).some((mount) => !isSafeReadOnlyMount(mount))) issues.push("UNSAFE_MOUNT");
   if (!input.networkDisabled) issues.push("NETWORK_ENABLED");
   if (activeJobs >= limits.maxConcurrentJobs) issues.push("CONCURRENCY_LIMIT_EXCEEDED");
   return { allowed: issues.length === 0, issues };
@@ -208,5 +216,12 @@ function isInsidePath(path: string, root: string): boolean {
 }
 
 function filterAllowedEnv(env: Readonly<Record<string, string>> | undefined): Readonly<Record<string, string>> {
-  return Object.fromEntries(Object.entries(env ?? {}).filter(([key]) => allowedEnv.has(key)));
+  return Object.fromEntries(Object.entries(env ?? {}).filter(([key, value]) => allowedEnv.has(key) && (allowedEnvValues[key] === undefined || allowedEnvValues[key].test(value))));
+}
+
+function isSafeReadOnlyMount(mount: { readonly source: string; readonly target: string }): boolean {
+  if (!/^\/workspace\/node_modules$/.test(mount.target)) return false;
+  if (!existsSync(mount.source)) return false;
+  const stats = lstatSync(mount.source);
+  return stats.isDirectory() && !stats.isSymbolicLink() && /(^|[\\/])node_modules$/.test(resolve(mount.source));
 }

@@ -2,27 +2,120 @@ import { join, resolve } from "node:path";
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 
+export type ProjectSource =
+  | { readonly kind: "FIXTURE"; readonly fixtureSource: string }
+  | { readonly kind: "LOCAL_REPOSITORY" };
+
+export interface ProtectedPathRule {
+  readonly pattern: RegExp;
+  readonly reason: string;
+}
+
+export interface CompiledTestLayout {
+  readonly outDir: string;
+  readonly sourceExtension: string;
+  readonly compiledExtension: string;
+}
+
+export interface ExecutionProfile {
+  readonly id: "NODE_TEST_TAP" | "NPM_SCRIPTS_TAP";
+  readonly fullSuite: readonly string[];
+  readonly prepare: readonly (readonly string[])[];
+  readonly focusedPrefix: readonly string[];
+  readonly compiled?: CompiledTestLayout;
+  readonly allowedNpmScripts: readonly string[];
+  readonly dependencies: "NONE" | "HOST_NODE_MODULES_READONLY";
+  readonly sandbox: { readonly image: string; readonly dockerfile?: string; readonly cpus: string; readonly memory: string };
+  readonly commandTimeoutMs: number;
+  readonly minimumRuntimeMs: number;
+  readonly env: Readonly<Record<string, string>>;
+  readonly protectedPaths: readonly ProtectedPathRule[];
+}
+
 export interface EngineeringProject {
   readonly id: BuntyId<"PRJ">;
   readonly name: string;
   readonly description: string;
-  readonly fixtureSource: string;
+  readonly source: ProjectSource;
   readonly repository: string;
-  readonly testCommand: readonly string[];
+  readonly profile: ExecutionProfile;
+  readonly supervision: "HUMAN_APPROVAL_PER_RUN";
 }
 
-const projectSpecs: readonly { readonly id: BuntyId<"PRJ">; readonly name: string; readonly description: string; readonly fixture: string }[] = [
+const fixtureProfile: ExecutionProfile = {
+  id: "NODE_TEST_TAP",
+  fullSuite: ["node", "--test", "--test-reporter=tap"],
+  prepare: [],
+  focusedPrefix: ["node", "--test", "--test-reporter=tap"],
+  allowedNpmScripts: [],
+  dependencies: "NONE",
+  sandbox: { image: "node:22-alpine", cpus: "1", memory: "512m" },
+  commandTimeoutMs: 90_000,
+  minimumRuntimeMs: 0,
+  env: {},
+  protectedPaths: [],
+};
+
+const selfProtectedPaths: readonly ProtectedPathRule[] = [
+  { pattern: /^services\/engineering-executor\//i, reason: "the executor, verifier and write policy never modify themselves" },
+  { pattern: /^services\/sandbox\//i, reason: "sandbox isolation is out of scope for self-modification" },
+  { pattern: /^packages\/contracts\/src\/(auth|tool-contracts)\.ts$/i, reason: "authorization and tool contracts are out of scope" },
+  { pattern: /^packages\/domain\/src\/bunty-core\.ts$/i, reason: "principal scopes and the core runtime are out of scope" },
+  { pattern: /^packages\/ui\/src\/mission-control\.ts$/i, reason: "the approval workflow is out of scope" },
+  { pattern: /^apps\/web\/app\/api\//i, reason: "approval and execution endpoints are out of scope" },
+  { pattern: /^intelligence\/models\//i, reason: "model routing and provider credentials are out of scope" },
+  { pattern: /^packages\/database\/migrations\//i, reason: "database migrations are out of scope for a bounded defect fix" },
+  { pattern: /^scripts\//i, reason: "validation and security gate scripts are out of scope" },
+  { pattern: /^test-fixtures\//i, reason: "executor fixtures are evidence and are not modified" },
+  { pattern: /(^|\/)[^/]*jev[^/]*$/i, reason: "Jev stays SHADOW_ONLY with authority NONE" },
+  { pattern: /(^|\/)tsconfig[^/]*\.json$|(^|\/)next\.config\.[cm]?js$/i, reason: "build configuration is out of scope" },
+  { pattern: /(^|\/)(agents|claude)\.md$|(^|\/)\.cursor\//i, reason: "agent instruction files are out of scope" },
+  { pattern: /^SRPAILABS_/i, reason: "the engineering pack and its credentials are out of scope" },
+];
+
+const buntyProfile: ExecutionProfile = {
+  id: "NPM_SCRIPTS_TAP",
+  fullSuite: ["npm", "test"],
+  prepare: [["npm", "run", "build"]],
+  focusedPrefix: ["node", "--test", "--test-reporter=tap"],
+  compiled: { outDir: "dist", sourceExtension: ".ts", compiledExtension: ".js" },
+  allowedNpmScripts: ["test", "build"],
+  dependencies: "HOST_NODE_MODULES_READONLY",
+  sandbox: { image: "bunty-executor-node22:1", dockerfile: "services/engineering-executor/sandbox", cpus: "2", memory: "2g" },
+  commandTimeoutMs: 10 * 60 * 1000,
+  minimumRuntimeMs: 30 * 60 * 1000,
+  env: { NODE_OPTIONS: "--test-reporter=tap" },
+  protectedPaths: selfProtectedPaths,
+};
+
+interface ProjectSpec {
+  readonly id: BuntyId<"PRJ">;
+  readonly name: string;
+  readonly description: string;
+  readonly fixture?: string;
+  readonly profile: ExecutionProfile;
+}
+
+const projectSpecs: readonly ProjectSpec[] = [
+  {
+    id: "PRJ-PHASE1000",
+    name: "BUNTY Repository",
+    description: "BUNTY's own Git repository: supervised missions run its npm test suite in a sandboxed worktree of the committed HEAD.",
+    profile: buntyProfile,
+  },
   {
     id: "PRJ-FIXTUREDEFECT",
     name: "Storefront Utilities (fixture A)",
     description: "Controlled local Git fixture project for real engineering missions.",
     fixture: "defect-project",
+    profile: fixtureProfile,
   },
   {
     id: "PRJ-FIXTURECLEAN0",
     name: "Storefront Utilities (fixture B)",
     description: "Controlled local Git fixture project for real engineering missions.",
     fixture: "clean-project",
+    profile: fixtureProfile,
   },
 ];
 
@@ -35,9 +128,10 @@ export function engineeringProjects(root = process.cwd()): readonly EngineeringP
     id: spec.id,
     name: spec.name,
     description: spec.description,
-    fixtureSource: resolve(root, "test-fixtures", "engineering", spec.fixture),
-    repository: join(executorRoot(root), "repos", spec.fixture),
-    testCommand: ["node", "--test", "--test-reporter=tap"],
+    source: spec.fixture ? { kind: "FIXTURE", fixtureSource: resolve(root, "test-fixtures", "engineering", spec.fixture) } : { kind: "LOCAL_REPOSITORY" },
+    repository: spec.fixture ? join(executorRoot(root), "repos", spec.fixture) : resolve(root),
+    profile: spec.profile,
+    supervision: "HUMAN_APPROVAL_PER_RUN",
   }));
 }
 
@@ -50,4 +144,35 @@ export function resolveEngineeringProject(projectId: string, principal: Authenti
   if (!project) throw new Error("Project is not registered for the engineering executor.");
   if (!principal.scope.projectIds.includes(project.id)) throw new Error("Principal is not authorized for this project.");
   return project;
+}
+
+export function profileCommandViolation(profile: ExecutionProfile, command: readonly string[]): string | undefined {
+  const [binary, ...args] = command;
+  const same = (allowed: readonly string[]) => allowed.length === command.length && allowed.every((part, index) => part === command[index]);
+  if (same(profile.fullSuite) || profile.prepare.some(same)) {
+    if (binary === "npm") {
+      const script = args[0] === "run" ? args[1] : args[0];
+      if (!script || !profile.allowedNpmScripts.includes(script)) return `npm script ${script ?? "(none)"} is not allowed by the ${profile.id} profile`;
+    }
+    return undefined;
+  }
+  const prefix = profile.focusedPrefix;
+  if (command.length > prefix.length && prefix.every((part, index) => part === command[index])) {
+    const files = command.slice(prefix.length);
+    const bad = files.find((file) => file.startsWith("-") || !/^[A-Za-z0-9._/-]+\.[cm]?js$/.test(file) || file.split("/").includes(".."));
+    return bad ? `focused test argument ${bad} is not a workspace-relative test file` : undefined;
+  }
+  return `command ${command.join(" ")} is not in the ${profile.id} execution profile`;
+}
+
+export function runnableTestPath(profile: ExecutionProfile, sourcePath: string): string {
+  const layout = profile.compiled;
+  if (!layout || !sourcePath.endsWith(layout.sourceExtension)) return sourcePath;
+  return `${layout.outDir}/${sourcePath.slice(0, -layout.sourceExtension.length)}${layout.compiledExtension}`;
+}
+
+export function sourcePathForOutput(profile: ExecutionProfile | undefined, path: string): string {
+  const layout = profile?.compiled;
+  if (!layout || !path.startsWith(`${layout.outDir}/`) || !path.endsWith(layout.compiledExtension)) return path;
+  return `${path.slice(layout.outDir.length + 1, -layout.compiledExtension.length)}${layout.sourceExtension}`;
 }

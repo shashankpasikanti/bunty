@@ -1,4 +1,4 @@
-import { PolicyViolation, resolveInWorkspace, writeViolation } from "./path-policy.js";
+import { PolicyViolation, resolveInWorkspace, writeViolation, type WritePolicyOptions } from "./path-policy.js";
 import type { ExecutorToolbox } from "./tools.js";
 
 export interface ProposedEdit {
@@ -65,7 +65,7 @@ export function parseModelProposal(text: string): ModelProposal {
   };
 }
 
-export function validateEdits(edits: readonly ProposedEdit[], workspaceRoot: string, options: { readonly allowTestEdits?: boolean } = {}): void {
+export function validateEdits(edits: readonly ProposedEdit[], workspaceRoot: string, options: WritePolicyOptions = {}): void {
   let changedLines = 0;
   for (const edit of edits) {
     const resolved = resolveInWorkspace(workspaceRoot, edit.file);
@@ -77,7 +77,7 @@ export function validateEdits(edits: readonly ProposedEdit[], workspaceRoot: str
 }
 
 export function applyEdits(toolbox: ExecutorToolbox, edits: readonly ProposedEdit[]): readonly AppliedEdit[] {
-  validateEdits(edits, toolbox.root);
+  validateEdits(edits, toolbox.root, toolbox.writePolicy);
   const staged = new Map<string, string>();
   for (const edit of edits) {
     const path = resolveInWorkspace(toolbox.root, edit.file).relative;

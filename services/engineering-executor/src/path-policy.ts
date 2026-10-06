@@ -44,10 +44,15 @@ export function isTestFile(relativePath: string): boolean {
   return testFilePatterns.some((pattern) => pattern.test(posix));
 }
 
-export function writeViolation(relativePath: string, options: { readonly allowTestEdits?: boolean } = {}): string | undefined {
+export interface WritePolicyOptions {
+  readonly allowTestEdits?: boolean;
+  readonly extraProtected?: readonly { readonly pattern: RegExp; readonly reason: string }[];
+}
+
+export function writeViolation(relativePath: string, options: WritePolicyOptions = {}): string | undefined {
   const posix = toPosix(relativePath);
   if (isSecretPath(posix)) return "credential or secret files are never modified";
-  const protectedMatch = protectedWritePatterns.find((item) => item.pattern.test(posix));
+  const protectedMatch = [...protectedWritePatterns, ...(options.extraProtected ?? [])].find((item) => item.pattern.test(posix));
   if (protectedMatch) return protectedMatch.reason;
   if (!options.allowTestEdits && isTestFile(posix)) return "tests are evidence and are not modified by a bounded defect fix";
   return undefined;

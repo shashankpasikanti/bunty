@@ -4,7 +4,8 @@ import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 import type { ToolActionClass, ToolContract } from "../../../packages/contracts/src/tool-contracts.js";
 import { ToolGatewayExecutor, type ToolExecutionAudit } from "../../../packages/security/src/tool-gateway-executor.js";
-import { isSecretPath, PolicyViolation, resolveInWorkspace, toPosix, writeViolation } from "./path-policy.js";
+import { isSecretPath, PolicyViolation, resolveInWorkspace, toPosix, writeViolation, type WritePolicyOptions } from "./path-policy.js";
+import { profileCommandViolation, runnableTestPath, type ExecutionProfile } from "./project-registry.js";
 import type { SandboxRunResult, TestSandbox } from "./test-runner.js";
 import type { ToolInvocationRecord, WorkspaceRecord } from "./types.js";
 import { listFiles, runGit } from "./workspace.js";
@@ -18,13 +19,13 @@ export const executorToolIds = {
 
 const forbidden = ["host:*", "prod:*", "deploy:*", "network:*", "secrets:*", "workspace:*:secrets"];
 
-export function createExecutorToolContracts(runId: BuntyId<"RUN">): readonly ToolContract[] {
+export function createExecutorToolContracts(runId: BuntyId<"RUN">, testTimeoutMs = 120000): readonly ToolContract[] {
   const workspaceScope = `workspace:${runId}`;
   return [
     { toolId: executorToolIds.fsRead, version: "1.0.0", name: "workspace-file-read", purpose: "Read non-secret files inside the run worktree.", actionClass: "READ", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 5000, approvalRequired: false, auditEventName: "executor.file.read" },
     { toolId: executorToolIds.fsWrite, version: "1.0.0", name: "workspace-file-write", purpose: "Modify existing source files inside the run worktree after approval.", actionClass: "REVERSIBLE_WRITE", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 5000, approvalRequired: false, auditEventName: "executor.file.write" },
     { toolId: executorToolIds.git, version: "1.0.0", name: "workspace-git-read", purpose: "Read Git status, log and diff for the run worktree.", actionClass: "READ", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 30000, approvalRequired: false, auditEventName: "executor.git.read" },
-    { toolId: executorToolIds.testRun, version: "1.0.0", name: "sandbox-test-run", purpose: "Run project tests in a network-disabled sandbox against the run worktree.", actionClass: "REVERSIBLE_WRITE", allowedScopes: [`sandbox:${workspaceScope}`], forbiddenScopes: forbidden, timeoutMs: 120000, approvalRequired: false, auditEventName: "executor.test.run" },
+    { toolId: executorToolIds.testRun, version: "1.0.0", name: "sandbox-test-run", purpose: "Run project tests in a network-disabled sandbox against the run worktree.", actionClass: "REVERSIBLE_WRITE", allowedScopes: [`sandbox:${workspaceScope}`], forbiddenScopes: forbidden, timeoutMs: testTimeoutMs, approvalRequired: false, auditEventName: "executor.test.run" },
   ];
 }
 
@@ -38,14 +39,22 @@ export class ExecutorToolbox {
     private readonly principal: AuthenticatedPrincipal,
     readonly workspace: WorkspaceRecord,
     private readonly sandbox: TestSandbox,
-    private readonly testCommand: readonly string[],
+    readonly profile: ExecutionProfile,
     private readonly now: () => string = () => new Date().toISOString(),
   ) {
-    this.gateway = new ToolGatewayExecutor(createExecutorToolContracts(workspace.runId));
+    this.gateway = new ToolGatewayExecutor(createExecutorToolContracts(workspace.runId, profile.commandTimeoutMs));
   }
 
   get root(): string {
     return this.workspace.internalPath;
+  }
+
+  get writePolicy(): WritePolicyOptions {
+    return { extraProtected: this.profile.protectedPaths };
+  }
+
+  writeViolation(path: string): string | undefined {
+    return writeViolation(path, this.writePolicy);
   }
 
   get isolation(): TestSandbox["isolation"] {
@@ -121,7 +130,7 @@ export class ExecutorToolbox {
     } catch (error) {
       return this.deny(executorToolIds.fsWrite, scope, error instanceof PolicyViolation ? error.code : "INVALID_PATH", (error as Error).message, `write ${path}`);
     }
-    const violation = writeViolation(resolved.relative, options);
+    const violation = writeViolation(resolved.relative, { ...options, ...this.writePolicy });
     if (violation) return this.deny(executorToolIds.fsWrite, scope, "PROTECTED_PATH", `Refusing to modify ${resolved.relative}: ${violation}.`, `write ${resolved.relative}`);
     if (!existsSync(resolved.absolute)) return this.deny(executorToolIds.fsWrite, scope, "NEW_FILE", `Refusing to create new file ${resolved.relative}; V1 patches modify existing source only.`, `write ${resolved.relative}`);
     this.require(executorToolIds.fsWrite, "REVERSIBLE_WRITE", { path: resolved.relative, bytes: content.length }, `write ${resolved.relative}`);
@@ -139,11 +148,26 @@ export class ExecutorToolbox {
     return result.stdout;
   }
 
-  async runTests(testFiles: readonly string[] = [], timeoutMs = 90_000): Promise<{ readonly command: readonly string[]; readonly result: SandboxRunResult }> {
-    const files = testFiles.map((file) => resolveInWorkspace(this.root, file).relative);
-    const command = [...this.testCommand, ...files];
-    this.require(executorToolIds.testRun, "REVERSIBLE_WRITE", { command }, `run ${command.join(" ")} (${this.sandbox.isolation})`, `sandbox:workspace:${this.workspace.runId}`);
-    const result = await this.sandbox.run(this.root, command, timeoutMs);
-    return { command, result };
+  async runTests(testFiles: readonly string[] = []): Promise<{ readonly command: readonly string[]; readonly result: SandboxRunResult }> {
+    const files = testFiles.map((file) => runnableTestPath(this.profile, resolveInWorkspace(this.root, file).relative));
+    const commands: readonly (readonly string[])[] = files.length === 0 ? [this.profile.fullSuite] : [...this.profile.prepare, [...this.profile.focusedPrefix, ...files]];
+    const scope = `sandbox:workspace:${this.workspace.runId}`;
+    for (const command of commands) {
+      const violation = profileCommandViolation(this.profile, command);
+      if (violation) this.deny(executorToolIds.testRun, scope, "COMMAND_DENIED", `Refusing to run ${command.join(" ")}: ${violation}.`, `run ${command.join(" ")}`);
+    }
+    const executed: string[] = [];
+    let combined: SandboxRunResult | undefined;
+    for (const command of commands) {
+      this.require(executorToolIds.testRun, "REVERSIBLE_WRITE", { command: [...command] }, `run ${command.join(" ")} (${this.sandbox.isolation})`, scope);
+      const result = await this.sandbox.run(this.root, command, this.profile.commandTimeoutMs, this.profile.env);
+      executed.push(...(executed.length > 0 ? ["&&"] : []), ...command);
+      combined = combined
+        ? { ...result, stdout: `${combined.stdout}\n${result.stdout}`, stderr: `${combined.stderr}\n${result.stderr}`, durationMs: combined.durationMs + result.durationMs, timedOut: combined.timedOut || result.timedOut }
+        : result;
+      if (result.exitCode !== 0 || result.timedOut) break;
+    }
+    if (!combined) throw new PolicyViolation("COMMAND_DENIED", "No test command was resolved from the execution profile.");
+    return { command: executed, result: combined };
   }
 }

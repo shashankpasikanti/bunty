@@ -1,4 +1,3 @@
-import { writeViolation } from "./path-policy.js";
 import { buildTestRunRecord, testRunPassed } from "./test-runner.js";
 import type { ExecutorToolbox } from "./tools.js";
 import { executorArtifactId, type TestRunRecord, type VerifierReport, type VerifierVerdict } from "./types.js";
@@ -26,7 +25,7 @@ export async function verifyMission(input: VerifierInput): Promise<VerifierOutpu
   const changedFiles = [...new Set([...tracked, ...untracked])];
 
   const full = await toolbox.runTests([]);
-  const regression = buildTestRunRecord(runId, "VERIFYREG", "Verifier: full regression re-run", full.command, full.result, toolbox.root);
+  const regression = buildTestRunRecord(runId, "VERIFYREG", "Verifier: full regression re-run", full.command, full.result, toolbox.root, toolbox.profile);
   tests.push(regression);
 
   if (claim === "NO_DEFECT_NO_CHANGE") {
@@ -41,17 +40,21 @@ export async function verifyMission(input: VerifierInput): Promise<VerifierOutpu
 
   checks.push({ name: "Source diff present", passed: tracked.length > 0, detail: tracked.length > 0 ? `Changed: ${tracked.join(", ")}` : "No tracked file changed." });
   checks.push({ name: "No new untracked files", passed: untracked.length === 0, detail: untracked.length === 0 ? "None." : untracked.join(", ") });
-  const violations = changedFiles.map((file) => ({ file, violation: writeViolation(file) })).filter((item) => item.violation);
+  const violations = changedFiles.map((file) => ({ file, violation: toolbox.writeViolation(file) })).filter((item) => item.violation);
   checks.push({ name: "Diff respects write policy", passed: violations.length === 0, detail: violations.length === 0 ? "No tests, secrets, security policy, deployment or dependency files changed." : violations.map((item) => `${item.file}: ${item.violation}`).join("; ") });
 
   let focusedPassed = false;
   if (reproduction && reproduction.failingFiles.length > 0) {
     const focused = await toolbox.runTests(reproduction.failingFiles);
-    const focusedRecord = buildTestRunRecord(runId, "VERIFYFOC", "Verifier: original reproduction re-run", focused.command, focused.result, toolbox.root);
+    const focusedRecord = buildTestRunRecord(runId, "VERIFYFOC", "Verifier: original reproduction re-run", focused.command, focused.result, toolbox.root, toolbox.profile);
     tests.unshift(focusedRecord);
     const stillFailing = reproduction.failingTests.filter((name) => focusedRecord.failingTests.includes(name));
     focusedPassed = testRunPassed(focusedRecord) && stillFailing.length === 0;
     checks.push({ name: "Original failing tests now pass", passed: focusedPassed, detail: `${summarize(focusedRecord)}${stillFailing.length ? `; still failing: ${stillFailing.join("; ")}` : ""}` });
+  } else if (reproduction && reproduction.failingTests.length > 0) {
+    const stillFailing = reproduction.failingTests.filter((name) => regression.failingTests.includes(name));
+    focusedPassed = testRunPassed(regression) && stillFailing.length === 0;
+    checks.push({ name: "Original failures are gone", passed: focusedPassed, detail: `Re-checked through the full suite (the failures were not tied to a test file): ${summarize(regression)}${stillFailing.length ? `; still failing: ${stillFailing.join("; ")}` : ""}` });
   } else {
     checks.push({ name: "Original failing tests now pass", passed: false, detail: "Reproduction did not identify a failing test file to re-run." });
   }

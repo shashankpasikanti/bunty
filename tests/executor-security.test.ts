@@ -14,7 +14,12 @@ import {
   PolicyViolation,
   createRunWorktree,
   executorToolIds,
+  parseTapOutput,
+  profileCommandViolation,
   removeRunWorktree,
+  runnableTestPath,
+  sourcePathForOutput,
+  writeViolation,
   resolveEngineeringProject,
   runEngineeringMission,
   type ExecutorEvent,
@@ -24,12 +29,13 @@ import {
 const root = process.cwd();
 const defectProject = "PRJ-FIXTUREDEFECT" as BuntyId<"PRJ">;
 const cleanProject = "PRJ-FIXTURECLEAN0" as BuntyId<"PRJ">;
+const buntyProject = "PRJ-PHASE1000" as BuntyId<"PRJ">;
 const principal = createDevelopmentPrincipal({ roles: ["DEVELOPER", "REVIEWER"] });
 const sandbox = new LocalProcessTestSandbox();
 const created: { projectId: BuntyId<"PRJ">; runId: BuntyId<"RUN"> }[] = [];
 
 const goodFix = JSON.stringify({
-  rootCause: { summary: "toCents truncates the floating-point product and loses a cent.", affectedFiles: ["src/money.js"], reasoning: "19.99 * 100 is 1998.9999…; Math.trunc yields 1998.", confidence: 0.9 },
+  rootCause: { summary: "toCents truncates the floating-point product and loses a cent.", affectedFiles: ["src/money.js"], reasoning: "19.99 * 100 is 1998.9999â€¦; Math.trunc yields 1998.", confidence: 0.9 },
   edits: [{ file: "src/money.js", search: "return Math.trunc(amount * 100);", replace: "return Math.round(amount * 100);", reason: "Round to the nearest cent." }],
 });
 
@@ -120,7 +126,7 @@ describe("engineering executor fails closed", () => {
 
   it("rejects unregistered projects and arbitrary paths as project ids", async () => {
     const { input } = newRun();
-    for (const projectId of ["PRJ-PHASE1000", "C:\\Windows", "../../etc"] as BuntyId<"PRJ">[]) {
+    for (const projectId of ["PRJ-NOTREGISTER0", "C:\\Windows", "../../etc"] as BuntyId<"PRJ">[]) {
       const forged = { ...input, projectId, approval: { ...input.approval, projectId, scope: projectId } };
       await assert.rejects(runEngineeringMission(forged, { sandbox }), ExecutorAuthorizationError);
     }
@@ -149,7 +155,7 @@ describe("engineering executor fails closed", () => {
     const { runId } = newRun();
     const project = resolveEngineeringProject(defectProject, principal, root);
     const workspace = await createRunWorktree(project, runId, root);
-    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.testCommand);
+    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.profile);
     writeFileSync(join(workspace.internalPath, ".env"), "OPENROUTER_API_KEY=should-never-be-read\n");
     assert.throws(() => toolbox.readFile("../../../package.json"), (error: unknown) => error instanceof PolicyViolation && error.code === "PATH_TRAVERSAL");
     assert.throws(() => toolbox.readFile("C:\\Windows\\win.ini"), (error: unknown) => error instanceof PolicyViolation && error.code === "ABSOLUTE_PATH");
@@ -170,7 +176,7 @@ describe("engineering executor fails closed", () => {
     const { runId } = newRun();
     const project = resolveEngineeringProject(defectProject, principal, root);
     const workspace = await createRunWorktree(project, runId, root);
-    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.testCommand);
+    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.profile);
     for (const file of ["Dockerfile", "docker-compose.yml", "deploy/prod.yaml", ".github/workflows/ci.yml", "security/policy.json", "config/approval-policy.json", "package.json", "test/pricing.test.js", ".git/config"]) {
       assert.throws(() => toolbox.writeFile(file, "x"), PolicyViolation, file);
     }
@@ -183,7 +189,7 @@ describe("engineering executor fails closed", () => {
     const { runId } = newRun();
     const project = resolveEngineeringProject(defectProject, principal, root);
     const workspace = await createRunWorktree(project, runId, root);
-    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.testCommand);
+    const toolbox = new ExecutorToolbox(principal, workspace, sandbox, project.profile);
     assert.equal(toolbox.authorize(executorToolIds.fsWrite, "REVERSIBLE_WRITE", "host:C:/Windows", { path: "x" }, "escalate").allowed, false);
     assert.equal(toolbox.authorize(executorToolIds.fsWrite, "REVERSIBLE_WRITE", "workspace:RUN-SOMEOTHERRUN01", { path: "x" }, "other run").allowed, false);
     assert.equal(toolbox.authorize(executorToolIds.fsRead, "REVERSIBLE_WRITE", `workspace:${runId}`, { path: "x" }, "action class mismatch").allowed, false);
@@ -239,6 +245,24 @@ describe("engineering executor fails closed", () => {
     assert.equal(result.verifier, undefined);
   });
 
+  it("refuses nested self-execution of the BUNTY repository from inside an executor sandbox", async () => {
+    const { input } = newRun();
+    const self = { ...input, projectId: buntyProject, approval: { ...input.approval, projectId: buntyProject, scope: buntyProject } };
+    const env = process.env as Record<string, string | undefined>;
+    const previous = { CI: env.CI, NODE_ENV: env.NODE_ENV };
+    env.CI = "1";
+    env.NODE_ENV = "test";
+    try {
+      await assert.rejects(runEngineeringMission(self, { sandbox }), /nested self-execution/);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete env[key];
+        else env[key] = value;
+      }
+    }
+    assert.equal(existsSync(join(root, "artifacts", "executor", "worktrees", input.runId)), false);
+  });
+
   it("stops with BUDGET_EXHAUSTED and preserves evidence when the model budget runs out", async () => {
     const { input } = newRun();
     const wrongFix = fixWith({ file: "src/money.js", search: "return cents / 100;", replace: "return Math.round(cents) / 100;" });
@@ -251,5 +275,95 @@ describe("engineering executor fails closed", () => {
     assert.ok(result.testsRun.some((test) => test.label.startsWith("Focused") && test.exitCode !== 0));
     assert.ok(result.evidence.some((item) => item.type === "BUDGET"));
     assert.ok(result.evidence.some((item) => item.type === "REPRODUCTION"));
+  });
+});
+
+describe("BUNTY repository as a supervised engineering workspace", () => {
+  const project = resolveEngineeringProject(buntyProject, principal, root);
+  const profile = project.profile;
+
+  it("registers the real repository with an npm execution profile and per-run human approval", () => {
+    assert.equal(project.source.kind, "LOCAL_REPOSITORY");
+    assert.equal(project.repository.toLowerCase(), root.toLowerCase());
+    assert.equal(project.supervision, "HUMAN_APPROVAL_PER_RUN");
+    assert.deepEqual(profile.fullSuite, ["npm", "test"]);
+    assert.deepEqual(profile.prepare, [["npm", "run", "build"]]);
+    assert.equal(profile.dependencies, "HOST_NODE_MODULES_READONLY");
+    assert.equal(profile.env.NODE_OPTIONS, "--test-reporter=tap");
+  });
+
+  it("only runs the profile's own npm scripts and focused compiled test files", () => {
+    for (const allowed of [["npm", "test"], ["npm", "run", "build"], ["node", "--test", "--test-reporter=tap", "dist/tests/phase1-core.test.js"]]) {
+      assert.equal(profileCommandViolation(profile, allowed), undefined, allowed.join(" "));
+    }
+    const denied = [
+      ["npm", "install"],
+      ["npm", "run", "deploy"],
+      ["npm", "run", "db:up"],
+      ["npm", "test", "--", "--inspect"],
+      ["npx", "tsc"],
+      ["node", "-e", "require('child_process').exec('curl x')"],
+      ["node", "--test", "--test-reporter=tap", "--require=./evil.js"],
+      ["node", "--test", "--test-reporter=tap", "../outside.test.js"],
+      ["node", "--test", "--test-reporter=tap", "C:/Windows/evil.js"],
+      ["sh", "-c", "npm test"],
+    ];
+    for (const command of denied) assert.ok(profileCommandViolation(profile, command), command.join(" "));
+    assert.equal(runnableTestPath(profile, "tests/phase1-core.test.ts"), "dist/tests/phase1-core.test.js");
+    assert.equal(sourcePathForOutput(profile, "dist/packages/contracts/src/ids.js"), "packages/contracts/src/ids.ts");
+    assert.equal(sourcePathForOutput(undefined, "dist/x.js"), "dist/x.js");
+  });
+
+  it("protects the executor, approvals, auth, models, gates and secrets from self-modification", () => {
+    const policy = { extraProtected: profile.protectedPaths };
+    const protectedFiles = [
+      "services/engineering-executor/src/verifier.ts",
+      "services/engineering-executor/src/path-policy.ts",
+      "services/sandbox/src/docker-sandbox-runner.ts",
+      "packages/security/src/auth.ts",
+      "packages/contracts/src/auth.ts",
+      "packages/domain/src/bunty-core.ts",
+      "packages/ui/src/mission-control.ts",
+      "apps/web/app/api/missions/[runId]/actions/route.ts",
+      "intelligence/models/src/model-registry.ts",
+      "packages/database/migrations/0005_mission_runtime.sql",
+      "scripts/security-check.mjs",
+      "test-fixtures/engineering/defect-project/src/money.js",
+      "tests/phase1-core.test.ts",
+      "tsconfig.build.json",
+      "package.json",
+      ".env",
+      "docker-compose.local.yml",
+      "SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP/README.md",
+      "packages/domain/src/jev-shadow.ts",
+    ];
+    for (const file of protectedFiles) assert.ok(writeViolation(file, policy), file);
+    for (const file of ["packages/contracts/src/ids.ts", "packages/ui/src/command-center.ts", "apps/web/app/mission-view.tsx"]) assert.equal(writeViolation(file, policy), undefined, file);
+  });
+
+  it("parses multi-file npm TAP output, maps compiled paths to sources and reads TypeScript errors", () => {
+    const workspace = "/workspace/artifacts/executor/worktrees/RUN-PARSE000001";
+    const tap = [
+      "# tests 3", "# pass 3", "# fail 0",
+      "not ok 2 - stable ids",
+      "  ---",
+      `  location: '${workspace}/dist/tests/phase1-core.test.js:40:1'`,
+      "  failureType: 'testCodeFailure'",
+      "  stack: |-",
+      `    createBuntyId (file://${workspace}/dist/packages/contracts/src/ids.js:12:9)`,
+      "  ...",
+      "# tests 5", "# pass 4", "# fail 1",
+    ].join("\n");
+    const parsed = parseTapOutput(tap, workspace, profile);
+    assert.equal(parsed.tests, 8);
+    assert.equal(parsed.fail, 1);
+    assert.deepEqual(parsed.failingFiles, ["tests/phase1-core.test.ts"]);
+    assert.ok(parsed.stackFiles.includes("packages/contracts/src/ids.ts"));
+    assert.ok(parsed.stackFiles.every((file) => !file.startsWith("dist/")));
+    const docker = parseTapOutput("not ok 1 - x\n  ---\n  location: '/workspace/test/pricing.test.js:5:1'\n  ...", "C:\\repo\\artifacts\\executor\\worktrees\\RUN-X");
+    assert.deepEqual(docker.failingFiles, ["test/pricing.test.js"]);
+    const compile = parseTapOutput("packages/contracts/src/ids.ts(14,7): error TS2322: Type 'number' is not assignable to type 'string'.", workspace, profile);
+    assert.deepEqual(compile.stackFiles, ["packages/contracts/src/ids.ts"]);
+    assert.match(compile.failingTests[0] ?? "", /TS2322 at packages\/contracts\/src\/ids\.ts:14/);
   });
 });
