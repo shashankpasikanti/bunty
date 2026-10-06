@@ -153,6 +153,16 @@ export interface MemorySelection {
   readonly tokenCount: number;
 }
 
+export interface MemorySelectionBaseline {
+  readonly datasetSize: number;
+  readonly consideredCount: number;
+  readonly includedCount: number;
+  readonly excludedCount: number;
+  readonly tokenCount: number;
+  readonly durationMs: number;
+  readonly deterministicIncludedIds: readonly BuntyId<"MEM">[];
+}
+
 export interface MemoryWriteResult {
   readonly decision: "WRITTEN" | "REJECTED";
   readonly reason: MemoryWriteDecisionReason;
@@ -317,6 +327,28 @@ export class BuntyMemoryEngine {
       included,
       excluded,
       tokenCount,
+    };
+  }
+
+  measureSelectionBaseline(input: {
+    readonly query: string;
+    readonly authorizationScope: AuthorizationScope;
+    readonly projectId: BuntyId<"PRJ">;
+    readonly tokenBudget: number;
+    readonly now: string;
+    readonly minimumConfidence?: number;
+  }): MemorySelectionBaseline {
+    const started = performance.now();
+    const selection = this.selectRelevantMemory(input);
+    const durationMs = Number((performance.now() - started).toFixed(4));
+    return {
+      datasetSize: this.memories.size,
+      consideredCount: selection.consideredMemoryIds.length,
+      includedCount: selection.included.length,
+      excludedCount: selection.excluded.length,
+      tokenCount: selection.tokenCount,
+      durationMs,
+      deterministicIncludedIds: selection.included.map((memory) => memory.id),
     };
   }
 

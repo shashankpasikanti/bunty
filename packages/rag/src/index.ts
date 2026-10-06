@@ -13,7 +13,7 @@ import {
 import { type ContextCandidate, assembleContextPackage } from "../../context/src/index.js";
 import { containsPromptInjection } from "../../security/src/index.js";
 
-export type DocumentStatus = "INGESTED" | "PARTIAL" | "FAILED" | "REJECTED" | "ARCHIVED";
+export type DocumentStatus = "INGESTED" | "PARTIAL" | "FAILED" | "REJECTED" | "ARCHIVED" | "DELETED";
 export type SourceKind = "PROJECT_DOCUMENT" | "EXTERNAL_DOCUMENT" | "TOOL_RESULT" | "POLICY";
 export type ChunkKind = "DOCUMENT" | "HEADING" | "SECTION" | "PARAGRAPH" | "TABLE";
 
@@ -34,6 +34,9 @@ export interface RagDocumentInput {
   readonly content: string;
   readonly mimeType: "text/markdown" | "text/plain";
   readonly version: string;
+  readonly parserVersion?: string;
+  readonly chunkingVersion?: string;
+  readonly metadataVersion?: string;
   readonly capturedAt: string;
   readonly asOf: string;
 }
@@ -46,6 +49,13 @@ export interface RagDocumentRecord {
   readonly status: DocumentStatus;
   readonly mimeType: string;
   readonly contentHash: string;
+  readonly parserVersion: string;
+  readonly chunkingVersion: string;
+  readonly metadataVersion: string;
+  readonly metadataHash: string;
+  readonly previousDocumentId?: BuntyId<"DOC">;
+  readonly archivedAt?: string;
+  readonly deletedAt?: string;
   readonly capturedAt: string;
   readonly asOf: string;
   readonly parseFailures: readonly string[];
@@ -64,6 +74,9 @@ export interface RagChunkRecord {
   readonly contentHash: string;
   readonly tokenCount: number;
   readonly location: string;
+  readonly parserVersion: string;
+  readonly chunkingVersion: string;
+  readonly indexVersion: string;
   readonly authorizationScope: AuthorizationScope;
   readonly trustLevel: EvidenceTrustLevel;
   readonly sensitivity: EvidenceSensitivity;
@@ -88,6 +101,8 @@ export interface RagIndexRecord {
 export interface EmbeddedChunk {
   readonly chunkId: BuntyId<"CHUNK">;
   readonly indexId: BuntyId<"INDEX">;
+  readonly model: EmbeddingModelRef;
+  readonly generatedAt: string;
   readonly embedding: readonly number[];
 }
 
@@ -134,11 +149,29 @@ export interface RetrievalTelemetry {
   readonly returnedCount: number;
   readonly excludedUnauthorizedCount: number;
   readonly indexId: BuntyId<"INDEX">;
+  readonly exactIdHitCount: number;
 }
 
 export interface RetrievalResponse {
   readonly results: readonly RetrievalResult[];
   readonly telemetry: RetrievalTelemetry;
+}
+
+export type VectorValidationIssue = "MISSING_EMBEDDING" | "DIMENSION_MISMATCH" | "NULL_VECTOR" | "CORRUPTED_VECTOR" | "STALE_INDEX_VERSION" | "DUPLICATE_VECTOR";
+
+export interface VectorValidationResult {
+  readonly valid: boolean;
+  readonly issues: readonly VectorValidationIssue[];
+}
+
+export interface ReindexInput {
+  readonly documentId: BuntyId<"DOC">;
+  readonly version: string;
+  readonly parserVersion?: string;
+  readonly chunkingVersion?: string;
+  readonly metadataVersion?: string;
+  readonly capturedAt: string;
+  readonly asOf: string;
 }
 
 export interface GoldenEvalCase {
@@ -196,6 +229,7 @@ export class BuntyRagFoundation {
   private readonly documents = new Map<BuntyId<"DOC">, RagDocumentRecord>();
   private readonly chunks = new Map<BuntyId<"CHUNK">, RagChunkRecord>();
   private readonly embeddedChunks = new Map<BuntyId<"CHUNK">, EmbeddedChunk>();
+  private readonly documentContents = new Map<BuntyId<"DOC">, string>();
 
   constructor(private readonly embeddingProvider: EmbeddingProvider, indexVersion = "rag-phase2b-v1") {
     this.index = {
@@ -220,24 +254,25 @@ export class BuntyRagFoundation {
       this.registerSource(input.source);
     }
 
+    const parserVersion = input.parserVersion ?? "parser-v1";
+    const chunkingVersion = input.chunkingVersion ?? "chunking-v1";
+    const metadataVersion = input.metadataVersion ?? "metadata-v1";
     const contentHash = stableEvidenceHash(input.content);
-    const documentId = createBuntyId("DOC", `${contentHash.slice(0, 12)}-${input.source.id}-${input.version}`);
+    const metadataHash = stableEvidenceHash(`${input.title}:${input.mimeType}:${parserVersion}:${chunkingVersion}:${metadataVersion}:${input.asOf}`);
+    const documentId = createBuntyId("DOC", stableEvidenceHash(`${contentHash}:${input.source.id}:${input.version}:${parserVersion}:${chunkingVersion}:${metadataVersion}`));
     const parseFailures = validateDocumentInput(input);
     const status: DocumentStatus =
       parseFailures.some((failure) => failure.startsWith("REJECTED")) ? "REJECTED" : parseFailures.length > 0 ? "PARTIAL" : "INGESTED";
 
+    let previousDocumentId: BuntyId<"DOC"> | undefined;
     for (const existing of this.documents.values()) {
       if (existing.sourceId === input.source.id && existing.title === input.title && existing.current) {
-        this.documents.set(existing.id, { ...existing, current: false, status: "ARCHIVED" });
-        for (const chunk of this.chunks.values()) {
-          if (chunk.documentId === existing.id) {
-            this.chunks.set(chunk.id, { ...chunk, current: false });
-          }
-        }
+        previousDocumentId = existing.id;
+        this.archiveDocument(existing.id);
       }
     }
 
-    const document: RagDocumentRecord = {
+    const documentBase: Omit<RagDocumentRecord, "previousDocumentId"> = {
       id: documentId,
       sourceId: input.source.id,
       title: input.title,
@@ -245,18 +280,27 @@ export class BuntyRagFoundation {
       status,
       mimeType: input.mimeType,
       contentHash,
+      parserVersion,
+      chunkingVersion,
+      metadataVersion,
+      metadataHash,
       capturedAt: input.capturedAt,
       asOf: input.asOf,
       parseFailures,
       current: status !== "REJECTED",
     };
+    const document: RagDocumentRecord = {
+      ...documentBase,
+      ...(previousDocumentId === undefined ? {} : { previousDocumentId }),
+    };
     this.documents.set(document.id, document);
+    this.documentContents.set(document.id, input.content);
 
     if (status === "REJECTED") {
       return { document, chunks: [] };
     }
 
-    const chunks = chunkDocument(document, input.source, input.content);
+    const chunks = chunkDocument(document, input.source, input.content, this.index.version);
     for (const chunk of chunks) {
       this.chunks.set(chunk.id, chunk);
       const embedding = this.embeddingProvider.embed(chunk.content);
@@ -266,6 +310,8 @@ export class BuntyRagFoundation {
       this.embeddedChunks.set(chunk.id, {
         chunkId: chunk.id,
         indexId: this.index.id,
+        model: this.index.embedding,
+        generatedAt: this.index.createdAt,
         embedding,
       });
     }
@@ -273,11 +319,82 @@ export class BuntyRagFoundation {
     return { document, chunks };
   }
 
+  updateDocument(input: RagDocumentInput): { readonly document: RagDocumentRecord; readonly chunks: readonly RagChunkRecord[] } {
+    return this.ingestDocument(input);
+  }
+
+  reindexDocument(input: ReindexInput): { readonly document: RagDocumentRecord; readonly chunks: readonly RagChunkRecord[] } {
+    const prior = this.documents.get(input.documentId);
+    const content = this.documentContents.get(input.documentId);
+    if (prior === undefined || content === undefined) {
+      throw new Error("Cannot reindex missing document.");
+    }
+    const source = this.sources.get(prior.sourceId);
+    if (source === undefined) {
+      throw new Error("Cannot reindex document with missing source.");
+    }
+    return this.ingestDocument({
+      source,
+      title: prior.title,
+      content,
+      mimeType: prior.mimeType === "text/markdown" ? "text/markdown" : "text/plain",
+      version: input.version,
+      parserVersion: input.parserVersion ?? prior.parserVersion,
+      chunkingVersion: input.chunkingVersion ?? prior.chunkingVersion,
+      metadataVersion: input.metadataVersion ?? prior.metadataVersion,
+      capturedAt: input.capturedAt,
+      asOf: input.asOf,
+    });
+  }
+
+  archiveDocument(documentId: BuntyId<"DOC">): void {
+    const document = this.documents.get(documentId);
+    if (document === undefined || document.status === "DELETED") return;
+    this.documents.set(documentId, { ...document, current: false, status: "ARCHIVED", archivedAt: "2026-10-06T00:00:00.000Z" });
+    for (const chunk of this.chunks.values()) {
+      if (chunk.documentId === documentId) {
+        this.chunks.set(chunk.id, { ...chunk, current: false });
+      }
+    }
+  }
+
+  deleteDocument(documentId: BuntyId<"DOC">): void {
+    const document = this.documents.get(documentId);
+    if (document === undefined) return;
+    this.documents.set(documentId, { ...document, current: false, status: "DELETED", deletedAt: "2026-10-06T00:00:00.000Z" });
+    this.documentContents.delete(documentId);
+    for (const chunk of this.chunks.values()) {
+      if (chunk.documentId === documentId) {
+        this.chunks.set(chunk.id, { ...chunk, current: false });
+        this.embeddedChunks.delete(chunk.id);
+      }
+    }
+  }
+
   retrieve(query: RetrievalQuery): RetrievalResponse {
     const queryEmbedding = this.embeddingProvider.embed(query.query);
     const tokens = tokenize(query.query);
     const candidates = [...this.chunks.values()].filter((chunk) => this.isCandidateAllowed(chunk, query));
     const excludedUnauthorizedCount = [...this.chunks.values()].filter((chunk) => !isScopeAuthorized(chunk.authorizationScope, query.authorizationScope)).length;
+    const exactIdHits = this.findExactIdHits(query.query, candidates);
+
+    if (exactIdHits.length > 0) {
+      const results = exactIdHits.slice(0, query.topK).map((chunk, index) => this.toResult(chunk, 100 - index, 1, 100 - index, index + 1, index + 1));
+      return {
+        results,
+        telemetry: {
+          queryHash: stableEvidenceHash(query.query),
+          candidateCount: this.chunks.size,
+          authorizedCandidateCount: candidates.length,
+          lexicalHitCount: results.length,
+          denseHitCount: results.length,
+          returnedCount: results.length,
+          excludedUnauthorizedCount,
+          indexId: this.index.id,
+          exactIdHitCount: results.length,
+        },
+      };
+    }
 
     const lexicalRanked = rankLexical(candidates, tokens);
     const denseRanked = rankDense(candidates, queryEmbedding, this.embeddedChunks);
@@ -296,6 +413,7 @@ export class BuntyRagFoundation {
         returnedCount: results.length,
         excludedUnauthorizedCount,
         indexId: this.index.id,
+        exactIdHitCount: 0,
       },
     };
   }
@@ -426,6 +544,35 @@ export class BuntyRagFoundation {
     return [...this.chunks.values()];
   }
 
+  listEmbeddedChunks(): readonly EmbeddedChunk[] {
+    return [...this.embeddedChunks.values()];
+  }
+
+  setChunkEmbeddingForValidation(chunkId: BuntyId<"CHUNK">, embedding: readonly number[], indexId = this.index.id): void {
+    this.embeddedChunks.set(chunkId, {
+      chunkId,
+      indexId,
+      model: this.index.embedding,
+      generatedAt: this.index.createdAt,
+      embedding,
+    });
+  }
+
+  validateVectorState(chunkId: BuntyId<"CHUNK">): VectorValidationResult {
+    const issues: VectorValidationIssue[] = [];
+    const embedded = this.embeddedChunks.get(chunkId);
+    if (embedded === undefined) return { valid: false, issues: ["MISSING_EMBEDDING"] };
+    if (embedded.indexId !== this.index.id) issues.push("STALE_INDEX_VERSION");
+    if (embedded.embedding.length !== this.index.embedding.dimensions) issues.push("DIMENSION_MISMATCH");
+    if (embedded.embedding.length === 0 || embedded.embedding.every((value) => value === 0)) issues.push("NULL_VECTOR");
+    if (embedded.embedding.some((value) => !Number.isFinite(value))) issues.push("CORRUPTED_VECTOR");
+    const duplicate = [...this.embeddedChunks.values()].some(
+      (candidate) => candidate.chunkId !== chunkId && candidate.indexId === embedded.indexId && vectorsEqual(candidate.embedding, embedded.embedding),
+    );
+    if (duplicate) issues.push("DUPLICATE_VECTOR");
+    return { valid: issues.length === 0, issues };
+  }
+
   private isCandidateAllowed(chunk: RagChunkRecord, query: RetrievalQuery): boolean {
     if (!isScopeAuthorized(chunk.authorizationScope, query.authorizationScope)) return false;
     if (query.filters?.currentOnly !== false && !chunk.current) return false;
@@ -433,6 +580,12 @@ export class BuntyRagFoundation {
     if (query.filters?.documentIds !== undefined && !query.filters.documentIds.includes(chunk.documentId)) return false;
     if (query.filters?.sensitivity !== undefined && !query.filters.sensitivity.includes(chunk.sensitivity)) return false;
     return true;
+  }
+
+  private findExactIdHits(query: string, candidates: readonly RagChunkRecord[]): readonly RagChunkRecord[] {
+    const ids = new Set(extractBuntyIds(query));
+    if (ids.size === 0) return [];
+    return candidates.filter((chunk) => ids.has(chunk.id) || ids.has(chunk.documentId) || ids.has(chunk.sourceId));
   }
 
   private toResult(
@@ -483,7 +636,7 @@ function validateDocumentInput(input: RagDocumentInput): readonly string[] {
   return failures;
 }
 
-function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, content: string): readonly RagChunkRecord[] {
+function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, content: string, indexVersion: string): readonly RagChunkRecord[] {
   const normalized = content.replace(/\r\n/g, "\n").replace(/\u0000/g, "");
   const chunks: RagChunkRecord[] = [];
   let order = 0;
@@ -498,6 +651,7 @@ function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, con
     chunks.push(createChunk({
       document,
       source,
+      indexVersion,
       ...(currentParent === undefined ? {} : { parentChunkId: currentParent }),
       order: order++,
       kind: paragraph.includes("|") ? "TABLE" : "PARAGRAPH",
@@ -518,6 +672,7 @@ function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, con
       const headingChunk = createChunk({
         document,
         source,
+        indexVersion,
         order: order++,
         kind: level === 1 ? "HEADING" : "SECTION",
         headingPath: currentHeadings,
@@ -542,6 +697,7 @@ function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, con
     chunks.push(createChunk({
       document,
       source,
+      indexVersion,
       order: 0,
       kind: "DOCUMENT",
       headingPath: [],
@@ -556,6 +712,7 @@ function chunkDocument(document: RagDocumentRecord, source: RagSourceRecord, con
 function createChunk(input: {
   readonly document: RagDocumentRecord;
   readonly source: RagSourceRecord;
+  readonly indexVersion: string;
   readonly parentChunkId?: BuntyId<"CHUNK">;
   readonly order: number;
   readonly kind: ChunkKind;
@@ -575,6 +732,9 @@ function createChunk(input: {
     contentHash,
     tokenCount: estimateTokens(input.content),
     location: input.location,
+    parserVersion: input.document.parserVersion,
+    chunkingVersion: input.document.chunkingVersion,
+    indexVersion: input.indexVersion,
     authorizationScope: input.source.authorizationScope,
     trustLevel: input.source.trustLevel,
     sensitivity: input.source.sensitivity,
@@ -609,6 +769,15 @@ function rankDense(
       const embedded = embeddedChunks.get(chunk.id);
       if (embedded === undefined) {
         throw new Error("Embedding missing for chunk; retrieval fails closed.");
+      }
+      if (embedded.embedding.length !== queryEmbedding.length) {
+        throw new Error("Embedding dimension mismatch; retrieval fails closed.");
+      }
+      if (embedded.embedding.length === 0 || embedded.embedding.every((value) => value === 0)) {
+        throw new Error("Embedding null vector; retrieval fails closed.");
+      }
+      if (embedded.embedding.some((value) => !Number.isFinite(value))) {
+        throw new Error("Embedding corrupted vector; retrieval fails closed.");
       }
       return { chunk, score: cosineSimilarity(queryEmbedding, embedded.embedding) };
     })
@@ -679,6 +848,14 @@ function cosineSimilarity(left: readonly number[], right: readonly number[]): nu
   }
   if (leftNorm === 0 || rightNorm === 0) return 0;
   return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+}
+
+function vectorsEqual(left: readonly number[], right: readonly number[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function extractBuntyIds(text: string): readonly string[] {
+  return text.match(/\b[A-Z]+-[A-Z0-9]{10,}\b/g) ?? [];
 }
 
 function normalizeVector(vector: readonly number[]): readonly number[] {
