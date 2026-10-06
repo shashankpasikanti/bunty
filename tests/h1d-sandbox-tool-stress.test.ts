@@ -101,7 +101,7 @@ test("h1d: sandbox result classification distinguishes timeout failure interrupt
 });
 
 test("h1d: sandbox and tool outputs redact secrets", () => {
-  const redacted = redactSandboxOutput("OPENAI_API_KEY=PLACEHOLDER_TEST_SECRET token=abc123 sk-123456789012345678901234");
+  const redacted = redactSandboxOutput("OPENAI_API_KEY=PLACEHOLDER_TEST_SECRET token=abc123 secret-key-canary-12345678901234567890");
   assert.equal(redacted.includes("PLACEHOLDER_TEST_SECRET"), false);
   assert.equal(redacted.includes("abc123"), false);
   assert.equal(redacted.includes("[REDACTED:API_KEY]"), true);

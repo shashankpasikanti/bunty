@@ -1,17 +1,17 @@
 # BUNTY Foundation Deepening Audit
 
-Date: 2026-10-05
-Mode: Audit and gap analysis only
-Scope: Phase 1 through Phase 2E
+Date: 2026-10-06
+Mode: H1 final audit and gap analysis
+Scope: Phase 1 through Phase 2E plus H1-A through H1-E hardening
 Phase 3A status: Not started by this audit
 
 ## Executive Finding
 
-BUNTY's foundation is coherent, self-contained and substantially implemented for controlled Phase 1 through Phase 2E scenarios. The project has stronger-than-scaffold evidence for sandbox execution, PostgreSQL migrations, pgvector integration, memory persistence, restore verification and responsive UI validation.
+BUNTY's foundation is coherent, self-contained and hardened for controlled Phase 1 through Phase 2E plus H1-A through H1-E scenarios. The project now has stronger-than-scaffold evidence for authentication/authorization foundations, external source trust, hostile evidence isolation, RAG and memory lifecycle, sandbox/tool stress controls, PostgreSQL migrations, pgvector integration, memory persistence, restore verification, local performance baselines, structured observability and responsive UI validation.
 
 The foundation is not yet production-deep. The strongest parts are deterministic contracts, evidence lineage, context safety, local RAG/memory/backup proofs and phase-boundary governance. The shallowest parts are scale, live authorization/RBAC, real-world document ingestion, long-running operations, production observability, backup scheduling, real MCP interoperability and large UI/runtime workloads.
 
-No P0 finding blocks the repository from continuing planning. Several P1 findings should be resolved or accepted before Phase 3 Technology Radar ingestion, because Phase 3 will introduce external sources, claims, contradictions, source trust and higher operational load.
+No P0 finding blocks the H1 baseline. Several P1 findings should still be resolved or explicitly risk-accepted before Phase 3 Technology Radar implementation, because Phase 3 will introduce live external sources, claims, contradictions, source trust and higher operational load.
 
 ## Reviewed Evidence
 
@@ -20,7 +20,8 @@ No P0 finding blocks the repository from continuing planning. Several P1 finding
 - Phase status documents: `docs/status/phase-1-final-validation.md`, `docs/status/phase-2a-context-evidence.md`, `docs/status/phase-2b-rag-foundation.md`, `docs/status/phase-2c-memory-behavior.md`, `docs/status/phase-2c-language-intelligence.md`, `docs/status/phase-2d-operational-resilience.md`, `docs/status/phase-2e-command-center-ui.md`.
 - Runtime evidence: `artifacts/phase1b/*`, `artifacts/phase2b/database/rag-db-evidence.json`, `artifacts/phase2c/database/memory-db-evidence.json`, `artifacts/phase2d/restore/restore-evidence.json`, `artifacts/phase2e/ui/phase2e-ui-validation.json`.
 - Source packages: `packages/domain`, `packages/context`, `packages/evidence`, `packages/rag`, `packages/memory`, `packages/language`, `packages/operations`, `packages/ui`.
-- Database migrations: `packages/database/migrations/0001_phase1_core.sql`, `0002_phase2b_rag_foundation.sql`, `0003_phase2c_memory_behavior.sql`.
+- H1 hardening tests and scripts: `tests/h1a-auth-rbac.test.ts`, `tests/h1b-source-trust-hostile-evidence.test.ts`, `tests/h1c-rag-memory-lifecycle.test.ts`, `tests/h1d-sandbox-tool-stress.test.ts`, `tests/h1e-resilience-performance-observability.test.ts`, `scripts/h1e-performance-baseline.mjs`, `scripts/h1e-portability-simulation.mjs`.
+- Database migrations: `packages/database/migrations/0001_phase1_core.sql`, `0002_phase2b_rag_foundation.sql`, `0003_phase2c_memory_behavior.sql`, `0004_h1a_auth_rbac.sql`.
 
 ## Phase Depth Assessment
 
@@ -28,31 +29,31 @@ No P0 finding blocks the repository from continuing planning. Several P1 finding
 |---|---|---|---|
 | Phase 1 Core | Medium-high | Real fixture mission, sandbox Docker execution, worktree diff, Playwright desktop/tablet/mobile evidence, DB integration | Mission is a controlled fixture, not broad autonomous engineering across arbitrary repos. |
 | Phase 2A Context/Evidence | High for deterministic foundation | Context hierarchy, trust classes, scope exclusion, prompt-injection wrapping, malformed/missing/conflict evidence tests | Not load-tested, no live multi-user auth provider, no hostile web-scale ingestion yet. |
-| Phase 2B RAG | Medium-high foundation | Parser/chunker, deterministic embedding, hybrid retrieval, citations, pgvector integration | Limited document formats, deterministic embeddings, no reindex/delete lifecycle at scale, no real provider benchmarking. |
-| Phase 2C Memory | Medium-high foundation | Memory types/statuses, correction/suspend/resume mission, PostgreSQL memory integration | Small deterministic scenarios, limited conflict chains, no privacy UX for user memory review/revocation. |
+| Phase 2B/H1-C RAG | Medium-high hardened foundation | Parser/chunker, deterministic embedding, hybrid retrieval, citations, pgvector integration, exact-ID retrieval, archive/delete/reindex lifecycle and vector validation | Limited document formats, deterministic embeddings, no real provider benchmarking or large-corpus lifecycle drill. |
+| Phase 2C/H1-C Memory | Medium-high hardened foundation | Memory types/statuses, correction/suspend/resume mission, PostgreSQL memory integration, selection baseline, supersession/expiry/revocation exclusion | Small deterministic scenarios, limited conflict chains, no privacy UX for user memory review/revocation. |
 | Language Intelligence | Medium foundation | Raw preservation, protected spans, noisy normalization, code-switch fixtures, language observations | Bounded dictionaries only; not full multilingual translation/parsing or native-script depth. |
-| Phase 2D Operations | Medium | Backup manifests, checksum verification, pg_dump/pg_restore with pgvector, portability/deployment checks, MCP gateway tests | No scheduled backups, cloud destination proof, RPO/RTO drill, secrets-manager integration or real MCP server matrix. |
+| Phase 2D/H1-E Operations | Medium-high local foundation | Backup manifests, checksum verification, negative backup verification, pg_dump/pg_restore with pgvector, temporary-copy portability simulation, deployment checks, MCP gateway tests | No scheduled backups, cloud destination proof, production RPO/RTO drill, secrets-manager integration or real MCP server matrix. |
 | Phase 2E UI | Medium | Command Center read model, API route, responsive Playwright screenshots, no fake healthy states | Mostly deterministic snapshot/read model; no live subscriptions, RBAC/redaction, large graph performance or deep accessibility audit. |
 
 ## Detailed Capability Audit Notes
 
 ### Phase 1 Autonomous Engineering Core
 
-Phase 1 is materially stronger than the earlier scaffold-only state because Phase 1B added real controlled mission evidence: a disposable fixture repo, git worktree, Docker sandbox commands, build/test execution, Playwright pre/post screenshots and a verifier result. The implementation proves the narrow mission shape: one scoped layout issue in one fixture web project.
+Phase 1 is materially stronger than the earlier scaffold-only state because Phase 1B added real controlled mission evidence and H1-D added sandbox/tool stress controls: a disposable fixture repo, git worktree, Docker sandbox commands, build/test execution, Playwright pre/post screenshots, verifier result, resource/network/path checks, output redaction, Tool Gateway audit correlation and cleanup validation.
 
 Depth limits remain clear. The "agents" are deterministic responsibility boundaries, not independent autonomous workers. Multi-file changes, large repositories, conflicting requirements, partial tool failures, interrupted runs, concurrent runs and long-running repair loops are not deeply exercised. The verifier catches missing evidence in tests, but it runs inside the same codebase/process boundary rather than as a separately isolated reviewer. Rollback and cleanup evidence is present for containers/worktrees, but production rollback semantics are not proven.
 
 ### Phase 2A Context and Evidence
 
-Context hierarchy, trust classification, ACL exclusion, token budgeting, missing evidence, conflicting evidence and lower-trust prompt-injection handling are strong for a deterministic foundation. The evidence model correctly avoids treating hypotheses as facts and requires RUN/TASK/TRACE linkage.
+Context hierarchy, trust classification, ACL exclusion, token budgeting, missing evidence, conflicting evidence and lower-trust prompt-injection handling are strong for a deterministic foundation. H1-B adds source authority/freshness/ingestion metadata, external ingestion failure classification, replay traces and hostile-content handling. The evidence model correctly avoids treating hypotheses as facts and requires RUN/TASK/TRACE linkage.
 
 Depth gaps are large-context behavior, compression loss, duplicate evidence, confidence calibration, authority conflicts and cross-user/multi-tenant runtime enforcement. Current tests prove selected negative paths, but not high-volume or hostile external ingestion.
 
 ### Phase 2B RAG and Knowledge
 
-The RAG foundation includes source registration, document lifecycle states, deterministic structure-aware chunking, lexical/dense/hybrid retrieval, RRF fusion, citation metadata, retrieval telemetry, evidence conversion and pgvector integration. This is a solid BUNTY-native knowledge base foundation.
+The RAG foundation includes source registration, document lifecycle states, deterministic structure-aware chunking, lexical/dense/hybrid retrieval, RRF fusion, citation metadata, retrieval telemetry, evidence conversion and pgvector integration. H1-C adds parser/chunking/metadata lineage, exact-ID retrieval, document update/reindex/archive/delete handling and vector state validation. This is a solid BUNTY-native knowledge base foundation.
 
-It is not yet a production knowledge platform. Parsing is limited to markdown/plain text. There is no real PDF/OCR/HTML/Office ingestion proof, no million-chunk performance evidence, no embedding provider migration, no vector dimension migration, no corrupted-vector handling, no delete/reindex lifecycle and no benchmark proving reranker need. Exact ID/error-code retrieval and multilingual retrieval are not deeply measured.
+It is not yet a production knowledge platform. Parsing is limited to markdown/plain text. There is no real PDF/OCR/HTML/Office ingestion proof, no million-chunk performance evidence, no embedding provider migration, no vector dimension migration at production scale and no benchmark proving reranker need. Multilingual retrieval is not deeply measured.
 
 ### Phase 2C Memory and Behavioral Intelligence
 
@@ -70,7 +71,13 @@ The implementation must be described as bounded. Native-script Hindi/Telugu/Tami
 
 Phase 2D has credible local operational evidence: backup manifests, checksums, PostgreSQL `pg_dump`/`pg_restore`, pgvector restore compatibility, portability checks, deployment config checks and MCP gateway safety tests.
 
-The limits are production operations: no scheduled backup, remote encrypted destination, key rotation, corrupt archive drill, partial backup recovery, older-schema restore, large DB restore timing, clean-machine transfer, real VPS/cloud deployment or RPO/RTO evidence. MCP is gateway-ready but not compatibility-tested across real servers/transports or malicious server behavior.
+The limits are production operations: no scheduled backup, remote encrypted destination, key rotation, older-schema restore, large DB restore timing, physical second-machine transfer, real VPS/cloud deployment or production RPO/RTO evidence. MCP is gateway-ready but not compatibility-tested across real servers/transports or malicious server behavior.
+
+### H1-E Resilience, Performance and Observability
+
+H1-E adds error taxonomy, sanitized operational errors, structured observation events, correlation validation, local backup corruption/missing-file/migration checks, remote-backup adapter validation without raw credentials, local RPO/RTO baseline modeling, local synthetic performance measurements and temporary-copy portability simulation.
+
+Depth remains bounded. These are local controlled measurements, not production SLOs or capacity guarantees. Central telemetry, alerting, immutable audit storage and cloud backup execution remain future work.
 
 ### Phase 2E Command Center UI
 
@@ -90,12 +97,12 @@ Its depth is still V1. It does not prove large run graph behavior, hundreds/thou
 
 ## Shallowest Capabilities
 
-- Production identity, RBAC, tenant isolation and UI/API authorization are not proven end-to-end.
+- Production identity, MFA, tenant isolation and UI/API/database authorization are not proven end-to-end with a live IdP.
 - Phase 1 "agents" are logical/deterministic responsibilities, not autonomous multi-agent workers with broad repo reasoning.
 - RAG ingestion is format-limited and not tested against real noisy PDFs, OCR, HTML, Office files, large corpora or reindex/delete events.
 - Memory does not yet have user-facing inspection, consent, revocation workflow depth or long-conversation scale tests.
 - Language intelligence is a bounded deterministic foundation, not comprehensive multilingual understanding.
-- Backup/recovery is strong locally but lacks scheduled, encrypted, remote, cross-machine and RPO/RTO evidence.
+- Backup/recovery is strong locally but lacks scheduled, encrypted, remote, second-machine and production RPO/RTO evidence.
 - MCP readiness is mostly gateway/registry simulation rather than compatibility against multiple real MCP servers.
 - UI is useful but not yet a live operational console under concurrent updates, large graphs or user-specific permissions.
 
@@ -106,14 +113,14 @@ None found for this audit mode. No completed phase needs to be reopened as inval
 ## P1 Findings
 
 1. Production authorization and multi-tenancy are not proven end-to-end across API, UI, database access and evidence filtering.
-2. Phase 3 external ingestion should not start until Technology Radar has explicit source trust, hostile content isolation, contradiction handling, rate limits, provenance capture and replay tests grounded in Phase 2A/2B.
+2. Phase 3 external ingestion should not start until Technology Radar has live-source trust policy, hostile content isolation, contradiction handling, rate limits, provenance capture and replay tests grounded in H1-B/H1-C.
 3. Backup/recovery lacks scheduled remote encrypted backups, restore drills with RPO/RTO targets and cross-machine recovery evidence.
-4. Sandbox/tool execution needs broader hostile-repo, timeout, concurrency, cleanup, resource-limit and secret-leak validation before being described as production-grade.
-5. RAG and memory need lifecycle hardening for delete, revoke, reindex, supersede chains, stale vectors, corrupted rows and migration/model-version drift.
+4. Sandbox/tool execution needs broader hostile-repo and large-repo validation before being described as production-grade, even though H1-D covers local resource, path, output and concurrency stress fixtures.
+5. RAG and memory lifecycle are locally hardened; production-scale delete/reindex/provider-migration/retention enforcement remains unproven.
 
 ## P2 Findings
 
-- Add performance and capacity tests for context assembly, retrieval, memory selection, backup verification and Command Center rendering.
+- Add production performance and capacity thresholds for context assembly, retrieval, memory selection, backup verification and Command Center rendering.
 - Add realistic document ingestion fixtures beyond markdown/plain text.
 - Add stronger audit retention and tamper-evidence semantics.
 - Add operational telemetry export strategy beyond local evidence JSON and in-memory events.
@@ -178,8 +185,8 @@ None found for this audit mode. No completed phase needs to be reopened as inval
 |---|---|---|
 | Security | Tool Gateway, redaction, prompt-injection handling and npm audit exist. | Live auth, RBAC, RLS, SBOM, provenance and secrets-manager proof missing. |
 | Resilience | Bounded repair, fail-closed embeddings, safe MCP denials and restore proof exist. | Chaos/fault injection, partial failures, interrupted runs and replay are shallow. |
-| Performance | Token counts and bounded rows exist in selected paths. | No formal SLOs, benchmark suite or capacity trend evidence. |
-| Observability | RUN/TASK/TRACE/EVD IDs and process/audit events exist. | No telemetry backend, alerting, metrics export or retention policy enforcement. |
+| Performance | H1-E local synthetic measurements exist. | No formal production SLOs, benchmark thresholds or capacity trend evidence. |
+| Observability | RUN/TASK/TRACE/EVD IDs, process/audit events and structured local observation events exist. | No telemetry backend, alerting, metrics export or retention policy enforcement. |
 | Cost/token efficiency | Context token budgeting exists. | No model/provider cost tracking or regression thresholds. |
 | Portability | Docker/deployment config and path checks exist. | No clean-machine restore/deploy drill. |
 | Data retention | Retention classes and memory statuses exist. | No scheduled enforcement, deletion evidence or user-facing controls. |

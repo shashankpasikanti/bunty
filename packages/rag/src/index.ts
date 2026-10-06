@@ -583,7 +583,7 @@ export class BuntyRagFoundation {
   }
 
   private findExactIdHits(query: string, candidates: readonly RagChunkRecord[]): readonly RagChunkRecord[] {
-    const ids = new Set(extractBuntyIds(query));
+    const ids = new Set(query.match(/\b[A-Z]+-[A-Z0-9]{10,}\b/g) ?? []);
     if (ids.size === 0) return [];
     return candidates.filter((chunk) => ids.has(chunk.id) || ids.has(chunk.documentId) || ids.has(chunk.sourceId));
   }
@@ -852,10 +852,6 @@ function cosineSimilarity(left: readonly number[], right: readonly number[]): nu
 
 function vectorsEqual(left: readonly number[], right: readonly number[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-function extractBuntyIds(text: string): readonly string[] {
-  return text.match(/\b[A-Z]+-[A-Z0-9]{10,}\b/g) ?? [];
 }
 
 function normalizeVector(vector: readonly number[]): readonly number[] {

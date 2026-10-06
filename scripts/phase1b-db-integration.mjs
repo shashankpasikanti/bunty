@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "kysely";
-import { BuntyCore } from "../dist/packages/domain/src/index.js";
+import { BuntyCore, createDevelopmentPrincipal } from "../dist/packages/domain/src/index.js";
 import {
   closePhase1Db,
   createPhase1Db,
@@ -101,7 +101,11 @@ async function main() {
 
       const snapshot = new BuntyCore().submitCommand({
         command: "Fix one scoped issue in the Phase 1B fixture and prove desktop tablet mobile evidence",
-        projectId: "PRJ-PHASE1B",
+        requestedProjectId: "PRJ-PHASE1B",
+        principal: createDevelopmentPrincipal({
+          userId: "USR-PHASE1B",
+          scope: { tenantId: "ORG-DEVELOPMENT", projectIds: ["PRJ-PHASE1B"] },
+        }),
       });
       await persistPhase1Snapshot(db, snapshot);
       evidence.checks.push({ name: "snapshot-crud-create", status: "PASS", runId: snapshot.run.id });

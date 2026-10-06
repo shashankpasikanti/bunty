@@ -4,11 +4,11 @@
   "repository": {
     "name": "bunty-phase-1",
     "version": "0.1.0",
-    "commit": "GIT_REPOSITORY_ESTABLISHED_SEE_GIT_LOG",
+    "commit": "H1_FINAL_COMMIT_SEE_GIT_LOG",
     "root": "C:\\New AI OS system\\New Projects\\Bunty AI"
   },
-  "last_verified_at": "2026-10-06T12:13:47+08:00",
-  "current_phase": "CONTROLLED_FOUNDATION_COMPLETE/HARDENING_IN_PROGRESS/NOT_PRODUCTION_PROVEN",
+  "last_verified_at": "2026-10-06T17:20:52+08:00",
+  "current_phase": "H1_HARDENED_FOUNDATION_COMPLETE/NOT_PRODUCTION_PROVEN",
   "security_ready": false,
   "phase3_state": "NOT_STARTED",
   "status_precedence": [
@@ -22,12 +22,17 @@
     {
       "command": "npm run typecheck",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run test",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
+    },
+    {
+      "command": "npm run check",
+      "result": "PASS",
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run security",
@@ -35,13 +40,13 @@
       "evidence_refs": [
         "artifacts/security/security-check-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm audit --omit=dev",
       "result": "PASS",
       "summary": "0 vulnerabilities",
-      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "last_verified_at": "2026-10-06T17:20:52+08:00",
       "evidence_refs": [
         "artifacts/security/sec-sup-001-remediation/audit-after.json"
       ]
@@ -49,7 +54,7 @@
     {
       "command": "npm run web:build",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run ui:validate",
@@ -57,7 +62,7 @@
       "evidence_refs": [
         "artifacts/phase2e/ui/phase2e-ui-validation.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run portability:check",
@@ -65,7 +70,31 @@
       "evidence_refs": [
         "artifacts/phase2d/portability/portability-check-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
+    },
+    {
+      "command": "npm run h1e:performance",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/h1e/performance/h1e-performance-baseline.json"
+      ],
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
+    },
+    {
+      "command": "npm run h1e:portability",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/h1e/portability-simulation.json"
+      ],
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
+    },
+    {
+      "command": "npm run backup:create",
+      "result": "PASS",
+      "evidence_refs": [
+        "artifacts/phase2d/backups"
+      ],
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run backup:verify",
@@ -73,7 +102,7 @@
       "evidence_refs": [
         "artifacts/phase2d/backups/BKP-PHASE2DRESTORE01/backup-verify-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run restore:verify",
@@ -81,7 +110,8 @@
       "evidence_refs": [
         "artifacts/phase2d/restore/restore-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T12:13:47+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00",
+      "note": "First final-regression attempt hit transient Docker/PostgreSQL connection closure during pg_restore; rerun passed and wrote current evidence."
     },
     {
       "command": "npm ci",
@@ -89,7 +119,7 @@
       "evidence_refs": [
         "artifacts/security/sec-sup-001-remediation/baseline-package-lock.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run db:rag",
@@ -97,7 +127,7 @@
       "evidence_refs": [
         "artifacts/phase2b/database/rag-db-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run db:memory",
@@ -105,7 +135,7 @@
       "evidence_refs": [
         "artifacts/phase2c/database/memory-db-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T07:14:32+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run db:h1a",
@@ -113,12 +143,12 @@
       "evidence_refs": [
         "artifacts/h1a/database/h1a-db-evidence.json"
       ],
-      "last_verified_at": "2026-10-06T12:13:47+08:00"
+      "last_verified_at": "2026-10-06T17:20:52+08:00"
     },
     {
       "command": "npm run db:integration",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "last_verified_at": "2026-10-06T17:20:52+08:00",
       "evidence_refs": [
         "artifacts/phase1b/database/db-evidence.json"
       ]
@@ -126,7 +156,7 @@
     {
       "command": "npm run sandbox:integration",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T07:14:32+08:00",
+      "last_verified_at": "2026-10-06T17:20:52+08:00",
       "evidence_refs": [
         "artifacts/phase1b/sandbox/sandbox-evidence.json"
       ]
@@ -686,6 +716,6 @@
       "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
     }
   ],
-  "recommended_next_action": "Stop at the canonical baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration and SBOM/provenance/signature controls.",
+  "recommended_next_action": "Stop at the H1 hardened foundation baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration, SBOM/provenance/signature controls and production telemetry planning.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

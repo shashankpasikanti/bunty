@@ -1,7 +1,7 @@
 # BUNTY Authoritative Current State
 
 Status: AUTHORITATIVE_CURRENT_STATE  
-Date: 2026-10-06T12:13:47+08:00  
+Date: 2026-10-06T17:20:52+08:00
 Repository version: `bunty-phase-1@0.1.0`  
 Repository root: `C:\New AI OS system\New Projects\Bunty AI`  
 Commit: `GIT_REPOSITORY_ESTABLISHED_SEE_GIT_LOG`
@@ -26,9 +26,9 @@ Historical reports must never silently override newer runtime, test, source or c
 
 ## Current Phase
 
-`CONTROLLED_FOUNDATION_COMPLETE / HARDENING_IN_PROGRESS / NOT_PRODUCTION_PROVEN`
+`H1_HARDENED_FOUNDATION_COMPLETE / NOT_PRODUCTION_PROVEN`
 
-Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and must not be started from this state reconciliation.
+Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and must not be started from this H1 baseline.
 
 ## Completed Controlled Foundations
 
@@ -43,7 +43,13 @@ Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and m
 
 ## Current Deepening / Hardening Work
 
-Current hardening is focused on canonical repository control, H1-A authentication/authorization foundations, security truthfulness, evidence reconciliation, secure headers/API validation, production readiness gaps, and current-state reporting.
+H1 foundation hardening is complete for local controlled scope:
+
+- H1-A: authentication and authorization foundation.
+- H1-B: external source trust and hostile evidence handling.
+- H1-C: RAG and memory lifecycle hardening.
+- H1-D: sandbox, Tool Gateway and autonomous engineering stress hardening.
+- H1-E: resilience, performance baseline, error taxonomy and observability hardening.
 
 `SECURITY_READY` is `NO`.
 
@@ -105,9 +111,11 @@ Relevant packages remain installed and monitored:
 
 Backup and restore foundation is `TESTED / RUNTIME_VALIDATED_LOCAL / NOT_PRODUCTION_PROVEN`.
 
-Current safe rerun:
+Current safe reruns:
 
+- `npm run backup:create`: PASS
 - `npm run backup:verify`: PASS
+- `npm run restore:verify`: PASS after one transient Docker/PostgreSQL connection failure was rerun successfully.
 
 Current restore evidence:
 
@@ -138,24 +146,26 @@ Authentication and authorization contracts, session lifecycle behavior, fail-clo
 
 ## Performance State
 
-`MISSING_BASELINES`
+`LOCAL_SYNTHETIC_BASELINES_PRESENT / NOT_PRODUCTION_SCALE`
 
-No dedicated benchmark suite or threshold evidence exists for large graph rendering, context assembly, retrieval, memory selection, backup verification or UI scale.
+H1-E adds local synthetic timing baselines for authorization policy, RAG retrieval, memory selection, evidence sufficiency, Tool Gateway policy, Command Center read model and backup manifest verification. Evidence: `artifacts/h1e/performance/h1e-performance-baseline.json`.
+
+No production SLOs, capacity thresholds or large real-corpus/load-test evidence exist yet.
 
 ## Observability State
 
-`PARTIAL`
+`STRUCTURED_LOCAL_EVENTS / NOT_PRODUCTION_TELEMETRY`
 
-Run/task/tool/evidence IDs and activity streams exist. Central log sink, alerts, immutable audit storage and production telemetry are not implemented.
+Run/task/tool/evidence IDs, activity streams, structured local observation events, correlation validation and redaction are implemented. Central log sink, alerts, immutable audit storage and production telemetry are not implemented.
 
 ## Known Blockers
 
 - Live IdP/MFA integration not implemented.
 - SBOM/provenance/signature controls not implemented.
 - Automated recurring dependency advisory review not implemented.
-- Performance baseline missing.
+- Production performance/capacity thresholds missing.
 - Production observability missing.
-- Cross-machine restore and clean-machine portability not proven.
+- Cross-machine restore not proven; local temporary-copy portability simulation passes.
 - Real external MCP server compatibility not proven.
 - Phase 3 capabilities not started.
 
@@ -173,11 +183,15 @@ Run/task/tool/evidence IDs and activity streams exist. Central log sink, alerts,
 |---|---|
 | `npm run typecheck` | PASS |
 | `npm run test` | PASS |
+| `npm run check` | PASS |
 | `npm run security` | PASS |
 | `npm audit --omit=dev` | PASS; 0 vulnerabilities |
 | `npm run web:build` | PASS |
 | `npm run ui:validate` | PASS |
 | `npm run portability:check` | PASS |
+| `npm run h1e:performance` | PASS |
+| `npm run h1e:portability` | PASS |
+| `npm run backup:create` | PASS |
 | `npm run backup:verify` | PASS |
 | `npm run restore:verify` | PASS |
 | `npm run db:rag` | PASS |
@@ -187,7 +201,7 @@ Run/task/tool/evidence IDs and activity streams exist. Central log sink, alerts,
 | `npm run sandbox:integration` | PASS |
 | `npm run deployment:check` | PASS |
 
-Restore integration and H1-A database integration were rerun during canonicalization. Evidence artifacts remain generated/runtime evidence and are excluded from the source-control baseline unless explicitly classified for versioning.
+All commands in this baseline table were rerun during H1 final regression on 2026-10-06. Evidence artifacts remain generated/runtime evidence and are excluded from the source-control baseline unless explicitly classified for versioning.
 
 ## Conflicting Old Status Found
 
@@ -197,6 +211,6 @@ Restore integration and H1-A database integration were rerun during canonicaliza
 
 ## Next Approved Action
 
-Recommended next action: stop at the canonical baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration and SBOM/provenance/signature controls.
+Recommended next action: stop at the H1 hardened foundation baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration, SBOM/provenance/signature controls and production telemetry planning.
 
 Do not start Phase 3, voice, document/productivity workflows or Jev authority promotion without explicit approval.

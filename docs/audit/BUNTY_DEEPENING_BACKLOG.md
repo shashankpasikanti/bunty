@@ -1,8 +1,8 @@
 # BUNTY Deepening Backlog
 
 Date: 2026-10-06
-Scope: Phase 1 through Phase 2E foundation hardening
-Mode: Planning only
+Scope: Phase 1 through Phase 2E plus H1-A through H1-E
+Mode: Post-H1 planning only
 
 ## Priority Definitions
 
@@ -15,14 +15,14 @@ Mode: Planning only
 
 | ID | Priority | Area | Gap | Acceptance target | Recommended timing |
 |---|---|---|---|---|---|
-| BDB-001 | P1 | Phase 3 readiness | External ingestion trust and evidence contract missing | Document and test source trust, claim IDs, contradictions, credibility, as-of dates, replay and prompt-injection isolation | Before Phase 3 |
-| BDB-002 | P1 | Authorization | API/UI/database auth not proven end-to-end | Add auth/RBAC tests showing tenant/project/user scope enforcement across API route, UI read model and data access | Before Phase 3 |
-| BDB-003 | P1 | RAG lifecycle | No delete/reindex/model-version drift proof | Add tests for reindex, archived chunks, stale vectors, deleted docs, citation integrity and provider-version migration | Before Phase 3 |
-| BDB-004 | P1 | Backup/recovery | Local-only backup baseline | Add scheduled remote encrypted backup proof or explicit risk acceptance; include restore drill evidence and RPO/RTO targets | Before Phase 3 or production |
-| BDB-005 | P1 | Sandbox/tool execution | Controlled fixture only | Add hostile-repo, large-repo, timeout, crash, cleanup, network-denial and secret-leak tests | Before Phase 3 external actions |
-| BDB-006 | P1 | Hostile evidence | Phase 3 will ingest adversarial web content | Add red-team fixtures for instruction-bearing pages, poisoned docs, hidden prompt text and contradictory sources | Before Phase 3 |
-| BDB-007 | P2 | Performance | No baselines | Add benchmark scripts for context assembly, retrieval, memory selection, Command Center rendering and backup verification with thresholds | Before production |
-| BDB-008 | P2 | Observability | No production telemetry export | Add structured logs/traces/metrics export plan and tests for trace propagation across run/task/tool/evidence flows | Before production |
+| BDB-001 | P1 | Phase 3 readiness | Live external ingestion gate still missing | Add Phase 3 go/no-go document covering source trust, claim IDs, contradictions, credibility, as-of dates, replay, prompt-injection isolation and rate limits | Before Phase 3 |
+| BDB-002 | P1 | Authorization | Live API/UI/database auth not proven end-to-end | Add auth/RBAC tests showing tenant/project/user scope enforcement across API route, UI read model and data access with production IdP/MFA assumptions | Before Phase 3 |
+| BDB-003 | P1 | RAG lifecycle | Local lifecycle exists, provider/model drift proof remains shallow | Add provider-version migration, large-corpus reindex, citation integrity and rollback tests | Before Phase 3 |
+| BDB-004 | P1 | Backup/recovery | Local-only backup baseline | Add scheduled remote encrypted backup proof or explicit risk acceptance; include restore drill evidence and production RPO/RTO targets | Before Phase 3 or production |
+| BDB-005 | P1 | Sandbox/tool execution | H1-D local stress exists, broad hostile-repo coverage missing | Add hostile-repo, large-repo, crash, cleanup, network-denial and secret-leak tests | Before Phase 3 external actions |
+| BDB-006 | P1 | Hostile evidence | H1-B fixtures exist, live web-scale adversarial coverage missing | Add red-team fixtures for instruction-bearing pages, poisoned docs, hidden prompt text and contradictory sources | Before Phase 3 |
+| BDB-007 | P2 | Performance | Local synthetic baselines exist, no SLO thresholds | Add benchmark thresholds for context assembly, retrieval, memory selection, Command Center rendering and backup verification | Before production |
+| BDB-008 | P2 | Observability | Structured local events exist, no production telemetry export | Add structured logs/traces/metrics export plan and tests for trace propagation across run/task/tool/evidence flows | Before production |
 | BDB-009 | P2 | MCP | No real server compatibility matrix | Test at least two safe read-only MCP servers behind BUNTY gateway with timeout/schema/output validation evidence | Before MCP expansion |
 | BDB-010 | P2 | UI | No RBAC/redaction/live-state testing | Add UI tests for role-specific redaction, disconnected states, large graph, table scale and keyboard flow | Before production UI |
 | BDB-011 | P2 | Accessibility | Limited validation | Add axe or equivalent automated checks plus keyboard navigation and screen-reader label checks | Before production UI |
@@ -51,14 +51,14 @@ Mode: Planning only
 3. Add RAG reindex/delete/model-version lifecycle tests.
 4. Add hostile external evidence red-team fixtures.
 5. Add scheduled remote encrypted backup proof or explicitly document local-only risk acceptance.
-6. Add retrieval/context/UI performance baselines.
-7. Add sandbox hostile-repo and cleanup stress tests.
+6. Promote H1-E local performance baselines into thresholded production-style benchmarks.
+7. Add sandbox hostile-repo and large-repo stress tests.
 8. Add SBOM/provenance/signature controls now that SEC-SUP-001 dependency audit is clean.
 9. Add real MCP read-only compatibility tests behind Tool Gateway.
 10. Add release evidence index across all completed phases.
 
 ## Phase 3 Go/No-Go Recommendation
 
-Phase 3 should not start as production implementation until BDB-001, BDB-002, BDB-003 and BDB-006 are at least designed with acceptance tests. BDB-004 and BDB-005 should be resolved or explicitly risk-accepted before Phase 3 connects to real external sources or tools.
+Phase 3 should not start as production implementation until BDB-001, BDB-002 and BDB-006 are designed with acceptance tests. BDB-003, BDB-004 and BDB-005 should be resolved or explicitly risk-accepted before Phase 3 connects to real external sources or tools.
 
 Technology Radar can be planned next, but implementation should begin only after a separate Phase 3 readiness document states which P1 hardening items are complete, deferred or consciously accepted.
