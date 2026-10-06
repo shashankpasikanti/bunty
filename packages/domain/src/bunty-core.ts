@@ -22,6 +22,7 @@ export interface SubmitCommandInput {
   readonly projectId?: BuntyId<"PRJ">;
   readonly userId?: string;
   readonly role?: string;
+  readonly seed?: string;
 }
 
 const phase1Requirements: readonly RequirementRef[] = [
@@ -63,7 +64,7 @@ export class BuntyCore {
       throw new Error("Authenticated principal must have at least one project scope.");
     }
 
-    const seed = input.command;
+    const seed = input.seed ?? input.command;
     const commandResource = resourceScope("COMMAND", principal, projectId, "INTERNAL", "command-submit");
     const commandAuthorization = this.authz.evaluate(principal, {
       action: "COMMAND_SUBMIT",
@@ -257,7 +258,7 @@ export function createDevelopmentPrincipal(overrides: Partial<AuthenticatedPrinc
     roles: ["DEVELOPER"],
     scope: {
       tenantId: "ORG-DEVELOPMENT",
-      projectIds: ["PRJ-PHASE1000"],
+      projectIds: ["PRJ-PHASE1000", "PRJ-FIXTUREDEFECT", "PRJ-FIXTURECLEAN0"],
     },
     deviceId: "DEV-DEVELOPMENT",
   };

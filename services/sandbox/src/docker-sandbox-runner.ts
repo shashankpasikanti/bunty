@@ -65,12 +65,12 @@ export const defaultSandboxResourceLimits: SandboxResourceLimits = {
 
 const allowedEnv = new Set(["CI", "NODE_ENV", "PORT"]);
 
-export async function runDockerSandboxCommand(input: DockerSandboxCommand): Promise<DockerSandboxResult> {
+export async function runDockerSandboxCommand(input: DockerSandboxCommand, limits: SandboxResourceLimits = defaultSandboxResourceLimits): Promise<DockerSandboxResult> {
   const safeInput = {
     ...input,
     env: filterAllowedEnv(input.env),
   };
-  const preflight = validateSandboxCommand(safeInput, defaultSandboxResourceLimits, 0);
+  const preflight = validateSandboxCommand(safeInput, limits, 0);
   if (!preflight.allowed) {
     throw new Error(`Sandbox preflight failed: ${preflight.issues.join(",")}`);
   }
@@ -112,10 +112,10 @@ export async function runDockerSandboxCommand(input: DockerSandboxCommand): Prom
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
-    stdout = appendBoundedOutput(stdout, chunk, input.timeoutMs, defaultSandboxResourceLimits.maxOutputBytes);
+    stdout = appendBoundedOutput(stdout, chunk, input.timeoutMs, limits.maxOutputBytes);
   });
   child.stderr.on("data", (chunk: string) => {
-    stderr = appendBoundedOutput(stderr, chunk, input.timeoutMs, defaultSandboxResourceLimits.maxOutputBytes);
+    stderr = appendBoundedOutput(stderr, chunk, input.timeoutMs, limits.maxOutputBytes);
   });
 
   const timer = setTimeout(() => {

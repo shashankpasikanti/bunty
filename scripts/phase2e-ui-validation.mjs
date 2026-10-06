@@ -62,7 +62,7 @@ async function goto(page, path) {
 }
 
 async function shot(page, name, fullPage = false) {
-  await page.screenshot({ path: join(screenshotDir, `${name}.png`), fullPage });
+  await page.screenshot({ path: join(screenshotDir, `${name}.png`), fullPage, caret: "initial" });
 }
 
 async function assertZoom100(page, name) {
@@ -154,8 +154,9 @@ async function checkLinks(page, hrefs) {
   }
 }
 
-async function submitMission(page, command = goldenCommand) {
+async function submitMission(page, command = goldenCommand, projectId = "PRJ-PHASE1000") {
   await goto(page, "/");
+  await page.locator(".composer-row select").selectOption(projectId);
   await page.getByRole("radio", { name: "Execute" }).click();
   await page.getByLabel("Command for BUNTY").fill(command);
   await page.getByRole("button", { name: "Send command" }).click();
@@ -184,8 +185,8 @@ async function userGoldenFlow(page) {
     }
     return "each mode becomes aria-checked";
   });
-  await interact(page, { surface: "Focus", label: "Focus command + Send command", elementType: "textarea + button", expectedAction: "submit EXECUTE mission", dependency: "POST /api/commands" }, async () => {
-    await submitMission(page);
+  await interact(page, { surface: "Focus", label: "Focus command + Send command", elementType: "textarea + button", expectedAction: "submit EXECUTE mission on an executor project", dependency: "POST /api/commands" }, async () => {
+    await submitMission(page, goldenCommand, "PRJ-FIXTURECLEAN0");
     return "mission WAITING_FOR_APPROVAL";
   });
   step("Submit EXECUTE mission from Home", "POST /api/commands accepted");
@@ -220,18 +221,22 @@ async function userGoldenFlow(page) {
   }
   step("User sees exact permission and restrictions", "REVERSIBLE_WRITE + 4 restrictions");
 
-  await interact(page, { surface: "Focus", label: "Approve & Continue", elementType: "button + confirm", expectedAction: "grant current APP-ID, resume runtime", dependency: "POST /api/missions/:runId/actions" }, async () => {
+  await interact(page, { surface: "Focus", label: "Approve & Continue", elementType: "button + confirm", expectedAction: "grant current APP-ID, start engineering executor", dependency: "POST /api/missions/:runId/actions" }, async () => {
     await confirmAction(page, "Approve & Continue");
-    await page.locator(".mission-primary-status").getByText("VERIFIED").waitFor({ timeout: 20000 });
-    return "mission VERIFIED after resume";
+    await page.locator(".mission-primary-status").getByText(/EXECUTING|NO DEFECT FOUND/).first().waitFor({ timeout: 30000 });
+    return "executor started after approval";
   });
   step("User clicks Approve & Continue", "confirmed");
-  await expectText(page, "Mission executed after approval");
-  const executing = await page.locator(".timeline-step", { hasText: "Executing" }).first().innerText();
-  assert.ok(executing.includes("Passed"), "Executing stage should be Passed after approval");
-  step("Mission resumes", "Executing stage Passed");
-  step("User watches real execution state", "timeline + resumed events");
   await shot(page, "desktop-focus-running");
+  await page.locator(".mission-primary-status").getByText("NO DEFECT FOUND").waitFor({ timeout: 180000 });
+  step("User watches real execution state", "live SSE stages refreshed until a terminal state");
+  await expectText(page, "No reproducible defect found. No code was changed.");
+  const stageState = async (label) => (await page.locator(".timeline-step", { hasText: label }).first().innerText());
+  assert.ok((await stageState("Inspecting repository")).includes("Passed"), "Inspecting repository should be Passed");
+  assert.ok((await stageState("Reproducing problem")).includes("Passed"), "Reproducing problem should be Passed");
+  assert.ok((await stageState("Applying patch")).includes("Skipped"), "Applying patch should be Skipped on a clean project");
+  assert.ok((await stageState("Verifying")).includes("Passed"), "Verifying should be Passed");
+  step("Mission completes honestly", "NO_DEFECT_FOUND with real stage results; no patch applied");
 
   await interact(page, { surface: "Focus", label: "Open Ops", elementType: "link", expectedAction: "navigate /ops", dependency: "route" }, async () => {
     await page.locator(".focus-topbar").getByRole("link", { name: "Open Ops" }).click();
@@ -270,9 +275,13 @@ async function userGoldenFlow(page) {
   });
   await expectText(page, "Final result");
   const finalText = await page.locator(".final-result").innerText();
-  assert.ok(finalText.includes("VERIFIED"));
+  for (const expected of ["NO DEFECT FOUND", "None — no code was changed", "8 tests, 8 pass, 0 fail", "VERIFIED", "no defect no change"]) {
+    assert.ok(finalText.includes(expected), `final result missing "${expected}"`);
+  }
+  assert.ok(!finalText.includes("NOT_MEASURED"), "final result must show real test counts");
   step("User returns to Focus", "/");
-  step("Final result is clear", "Final result panel VERIFIED with real-or-NOT_REPORTED values");
+  step("Final result is clear", "real test counts, verifier verdict and no-change outcome");
+  await shot(page, "desktop-focus-final-result", true);
 
   await writeFile(join(evidenceDir, "mission-ux-v2-1-user-golden-flow.json"), JSON.stringify({ status: "PASS", requiresUrlEditing: false, requiresInternalIds: false, steps }, null, 2), "utf8");
   record("user-golden-flow", "PASS", `${steps.length} steps`);
@@ -309,11 +318,12 @@ async function approvalConsistencyFlow(page) {
   await goto(page, "/ops/approvals");
   assert.ok((await page.locator("#approvals tr", { hasText: "CURRENT MISSION" }).innerText()).includes("GRANTED"));
   await goto(page, "/");
-  await page.locator(".mission-primary-status").getByText("VERIFIED").waitFor({ timeout: 15000 });
+  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 15000 });
   assert.equal(await page.locator("#approval-card").getAttribute("data-approval-state"), "GRANTED");
   assert.equal(await page.locator("#approval-card").getByRole("button", { name: "Approve & Continue", exact: true }).count(), 0);
   await goto(page, runHref);
-  await page.locator(".mission-primary-status").getByText("VERIFIED").waitFor({ timeout: 15000 });
+  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 15000 });
+  assert.ok((await page.locator(".final-result").innerText()).includes("None — no code was changed"), "non-executor project must not claim a code change");
   record("approval-state-consistent-across-surfaces", "PASS", "Ops approval reflected in Focus and Mission page");
 }
 
@@ -452,19 +462,41 @@ async function opsInteractions(page) {
 
   await goto(page, "/ops/evidence");
   await interact(page, { surface: "Ops → Evidence", label: "Table search", elementType: "input", expectedAction: "filter rows", dependency: "client filter" }, async () => {
-    await page.locator("#evidence input").fill("ROLLBACK");
-    const rows = await page.locator("#evidence tbody tr").count();
-    assert.equal(rows, 1);
+    await page.locator("#evidence input").fill("TASK_GRAPH");
+    const rowTexts = await page.locator("#evidence tbody tr").allInnerTexts();
+    assert.ok(rowTexts.length >= 1, "TASK_GRAPH evidence should match");
+    assert.ok(rowTexts.every((text) => text.includes("TASK_GRAPH")), "filtered rows must all match the query");
+    await page.locator("#evidence input").fill("NO-SUCH-EVIDENCE-QUERY");
+    assert.equal(await page.locator("#evidence tbody tr").count(), 0);
     await page.locator("#evidence input").fill("");
-    return "1 row for ROLLBACK";
+    return `${rowTexts.length} row(s) for TASK_GRAPH, 0 for nonsense`;
   });
-  await interact(page, { surface: "Ops → Evidence", label: "Show more", elementType: "button", expectedAction: "reveal more rows", dependency: "client pagination" }, async () => {
-    const before = await page.locator("#evidence tbody tr").count();
-    await page.locator("#evidence").getByRole("button", { name: /Show more/ }).click();
-    const after = await page.locator("#evidence tbody tr").count();
-    assert.ok(after > before);
-    return `${before} -> ${after}`;
+  await interact(page, { surface: "Ops tables", label: "Show more", elementType: "button", expectedAction: "reveal more rows when a table exceeds its page size", dependency: "client pagination" }, async () => {
+    for (const route of ["/ops/evidence", "/ops/rag", "/ops/memory", "/ops/context", "/ops/health", "/ops/tools"]) {
+      await goto(page, route);
+      const button = page.locator(".data-panel .load-more").first();
+      if ((await button.count()) === 0) continue;
+      const panelId = await page.evaluate(() => document.querySelector(".data-panel .load-more")?.closest(".data-panel")?.id ?? "");
+      if (!panelId) continue;
+      const panel = page.locator(`[id="${panelId}"]`);
+      const before = await panel.locator("tbody tr").count();
+      let after = before;
+      for (let attempt = 0; attempt < 2 && after <= before; attempt += 1) {
+        if ((await panel.locator(".load-more").count()) === 0) break;
+        await panel.locator(".load-more").click();
+        await page.waitForFunction(({ id, count }) => (document.getElementById(id)?.querySelectorAll("tbody tr").length ?? 0) > count, { id: panelId, count: before }, { timeout: 5000 }).catch(() => undefined);
+        after = await panel.locator("tbody tr").count();
+      }
+      assert.ok(after > before, `${route}: Show more should reveal rows (${before} -> ${after})`);
+      return `${route}: ${before} -> ${after}`;
+    }
+    await goto(page, "/ops/evidence");
+    const meta = await page.locator("#evidence .section-title span").first().innerText();
+    const total = Number.parseInt(meta, 10);
+    assert.equal(await page.locator("#evidence tbody tr").count(), total, "without pagination every row must be visible");
+    return `no table exceeds its page size; evidence shows all ${total} rows`;
   });
+  await goto(page, "/ops/evidence");
   await interact(page, { surface: "Ops → Evidence", label: "Row select (preview)", elementType: "button", expectedAction: "preview record", dependency: "record read model" }, async () => {
     await page.locator("#evidence .row-select").first().click();
     await page.locator("#evidence .row-preview").waitFor();
@@ -526,9 +558,9 @@ async function auditAllSurfaces(page) {
   }
   await goto(page, "/");
   await confirmAction(page, "Approve & Continue");
-  await page.locator(".mission-primary-status").getByText("VERIFIED").waitFor({ timeout: 20000 });
+  await page.locator(".mission-primary-status").getByText("EXECUTION NOT IMPLEMENTED").waitFor({ timeout: 20000 });
   hrefs.push(...(await auditSurface(page, "Focus (final result)")));
-  for (const href of [...new Set(hrefs)].filter((item) => /^\/(runs|tasks|traces|evidence|goals|approvals|backups|memory|context|tools|mcp|documents|sources|chunks)\//.test(item)).slice(0, 12)) {
+  for (const href of [...new Set(hrefs)].filter((item) => /^\/(runs|tasks|traces|evidence|goals|approvals|backups|memory|context|tools|mcp|documents|sources|chunks|files|findings)\//.test(item)).slice(0, 12)) {
     await goto(page, href);
     hrefs.push(...(await auditSurface(page, `Record ${href.split("/")[1]}`)));
   }

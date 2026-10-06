@@ -1,0 +1,22 @@
+name: bunty-local
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bunty}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-bunty}
+    ports:
+      - "127.0.0.1:${BUNTY_DB_PORT:-55440}:5432"
+    volumes:
+      - bunty-local-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-bunty} -d $${POSTGRES_DB:-bunty}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  bunty-local-postgres-data:

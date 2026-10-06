@@ -1,0 +1,149 @@
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { relative } from "node:path";
+import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
+import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
+import type { ToolActionClass, ToolContract } from "../../../packages/contracts/src/tool-contracts.js";
+import { ToolGatewayExecutor, type ToolExecutionAudit } from "../../../packages/security/src/tool-gateway-executor.js";
+import { isSecretPath, PolicyViolation, resolveInWorkspace, toPosix, writeViolation } from "./path-policy.js";
+import type { SandboxRunResult, TestSandbox } from "./test-runner.js";
+import type { ToolInvocationRecord, WorkspaceRecord } from "./types.js";
+import { listFiles, runGit } from "./workspace.js";
+
+export const executorToolIds = {
+  fsRead: "TOOL-FSREAD0001",
+  fsWrite: "TOOL-FSWRITE001",
+  git: "TOOL-GIT000001",
+  testRun: "TOOL-TESTRUN01",
+} as const satisfies Record<string, BuntyId<"TOOL">>;
+
+const forbidden = ["host:*", "prod:*", "deploy:*", "network:*", "secrets:*", "workspace:*:secrets"];
+
+export function createExecutorToolContracts(runId: BuntyId<"RUN">): readonly ToolContract[] {
+  const workspaceScope = `workspace:${runId}`;
+  return [
+    { toolId: executorToolIds.fsRead, version: "1.0.0", name: "workspace-file-read", purpose: "Read non-secret files inside the run worktree.", actionClass: "READ", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 5000, approvalRequired: false, auditEventName: "executor.file.read" },
+    { toolId: executorToolIds.fsWrite, version: "1.0.0", name: "workspace-file-write", purpose: "Modify existing source files inside the run worktree after approval.", actionClass: "REVERSIBLE_WRITE", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 5000, approvalRequired: false, auditEventName: "executor.file.write" },
+    { toolId: executorToolIds.git, version: "1.0.0", name: "workspace-git-read", purpose: "Read Git status, log and diff for the run worktree.", actionClass: "READ", allowedScopes: [workspaceScope], forbiddenScopes: forbidden, timeoutMs: 30000, approvalRequired: false, auditEventName: "executor.git.read" },
+    { toolId: executorToolIds.testRun, version: "1.0.0", name: "sandbox-test-run", purpose: "Run project tests in a network-disabled sandbox against the run worktree.", actionClass: "REVERSIBLE_WRITE", allowedScopes: [`sandbox:${workspaceScope}`], forbiddenScopes: forbidden, timeoutMs: 120000, approvalRequired: false, auditEventName: "executor.test.run" },
+  ];
+}
+
+const allowedGitSubcommands = new Set(["status", "diff", "log", "rev-parse", "show", "ls-files"]);
+
+export class ExecutorToolbox {
+  readonly invocations: ToolInvocationRecord[] = [];
+  private readonly gateway: ToolGatewayExecutor;
+
+  constructor(
+    private readonly principal: AuthenticatedPrincipal,
+    readonly workspace: WorkspaceRecord,
+    private readonly sandbox: TestSandbox,
+    private readonly testCommand: readonly string[],
+    private readonly now: () => string = () => new Date().toISOString(),
+  ) {
+    this.gateway = new ToolGatewayExecutor(createExecutorToolContracts(workspace.runId));
+  }
+
+  get root(): string {
+    return this.workspace.internalPath;
+  }
+
+  get isolation(): TestSandbox["isolation"] {
+    return this.sandbox.isolation;
+  }
+
+  authorize(toolId: BuntyId<"TOOL">, actionClass: ToolActionClass, scope: string, input: Readonly<Record<string, unknown>>, summary: string): ToolExecutionAudit {
+    const audit = this.gateway.evaluate({
+      toolId,
+      requestedScope: scope,
+      actionClass,
+      input,
+      principal: this.principal,
+      resource: { kind: "TOOL", resourceId: toolId, tenantId: this.principal.scope.tenantId, projectId: this.workspace.projectId, sensitivity: "INTERNAL" },
+      delegatedAgent: {
+        agentId: createBuntyId("AGT", "engineering executor"),
+        missionId: this.workspace.runId,
+        principalUserId: this.principal.userId,
+        allowedActions: ["TOOL_EXECUTE"],
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      },
+      schema: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, Array.isArray(value) ? "array" : typeof value === "object" ? "object" : (typeof value as "string" | "number" | "boolean")])),
+    });
+    this.invocations.push({ toolId, scope, allowed: audit.allowed, reason: audit.reason, summary, at: this.now() });
+    return audit;
+  }
+
+  private require(toolId: BuntyId<"TOOL">, actionClass: ToolActionClass, input: Readonly<Record<string, unknown>>, summary: string, scope = `workspace:${this.workspace.runId}`): void {
+    const audit = this.authorize(toolId, actionClass, scope, input, summary);
+    if (!audit.allowed) throw new PolicyViolation("TOOL_DENIED", `Tool Gateway denied ${toolId}: ${audit.reason}`);
+  }
+
+  private deny(toolId: BuntyId<"TOOL">, scope: string, code: string, message: string, summary: string): never {
+    this.invocations.push({ toolId, scope, allowed: false, reason: message, summary, at: this.now() });
+    throw new PolicyViolation(code, message);
+  }
+
+  listTree(limit = 400): string[] {
+    this.require(executorToolIds.fsRead, "READ", { path: "." }, "list file tree");
+    return listFiles(this.root, limit)
+      .map((file) => toPosix(relative(this.root, file)))
+      .filter((file) => !isSecretPath(file));
+  }
+
+  readFile(path: string, maxBytes = 64_000): string {
+    const scope = `workspace:${this.workspace.runId}`;
+    let resolved: { absolute: string; relative: string };
+    try {
+      resolved = resolveInWorkspace(this.root, path);
+    } catch (error) {
+      return this.deny(executorToolIds.fsRead, scope, error instanceof PolicyViolation ? error.code : "INVALID_PATH", (error as Error).message, `read ${path}`);
+    }
+    if (isSecretPath(resolved.relative)) return this.deny(executorToolIds.fsRead, scope, "SECRET_FILE", "Secret and credential files are never read by the executor.", `read ${resolved.relative}`);
+    this.require(executorToolIds.fsRead, "READ", { path: resolved.relative }, `read ${resolved.relative}`);
+    if (!existsSync(resolved.absolute)) throw new PolicyViolation("NOT_FOUND", `File not found in workspace: ${resolved.relative}`);
+    return readFileSync(resolved.absolute, "utf8").slice(0, maxBytes);
+  }
+
+  fileExists(path: string): boolean {
+    try {
+      const resolved = resolveInWorkspace(this.root, path);
+      return existsSync(resolved.absolute) && !isSecretPath(resolved.relative);
+    } catch {
+      return false;
+    }
+  }
+
+  writeFile(path: string, content: string, options: { readonly allowTestEdits?: boolean } = {}): void {
+    const scope = `workspace:${this.workspace.runId}`;
+    let resolved: { absolute: string; relative: string };
+    try {
+      resolved = resolveInWorkspace(this.root, path);
+    } catch (error) {
+      return this.deny(executorToolIds.fsWrite, scope, error instanceof PolicyViolation ? error.code : "INVALID_PATH", (error as Error).message, `write ${path}`);
+    }
+    const violation = writeViolation(resolved.relative, options);
+    if (violation) return this.deny(executorToolIds.fsWrite, scope, "PROTECTED_PATH", `Refusing to modify ${resolved.relative}: ${violation}.`, `write ${resolved.relative}`);
+    if (!existsSync(resolved.absolute)) return this.deny(executorToolIds.fsWrite, scope, "NEW_FILE", `Refusing to create new file ${resolved.relative}; V1 patches modify existing source only.`, `write ${resolved.relative}`);
+    this.require(executorToolIds.fsWrite, "REVERSIBLE_WRITE", { path: resolved.relative, bytes: content.length }, `write ${resolved.relative}`);
+    writeFileSync(resolved.absolute, content, "utf8");
+  }
+
+  async git(args: readonly string[]): Promise<string> {
+    const subcommand = args[0] ?? "";
+    if (!allowedGitSubcommands.has(subcommand) || args.some((arg) => /^--(exec|upload-pack|output)/.test(arg) || arg.startsWith("-c"))) {
+      return this.deny(executorToolIds.git, `workspace:${this.workspace.runId}`, "GIT_COMMAND_DENIED", `git ${subcommand} is not allowed for the executor.`, `git ${args.join(" ")}`);
+    }
+    this.require(executorToolIds.git, "READ", { args: [...args] }, `git ${args.join(" ")}`);
+    const result = await runGit(args, this.root);
+    if (result.exitCode !== 0) throw new Error(`git ${subcommand} failed: ${result.stderr.trim().slice(0, 200)}`);
+    return result.stdout;
+  }
+
+  async runTests(testFiles: readonly string[] = [], timeoutMs = 90_000): Promise<{ readonly command: readonly string[]; readonly result: SandboxRunResult }> {
+    const files = testFiles.map((file) => resolveInWorkspace(this.root, file).relative);
+    const command = [...this.testCommand, ...files];
+    this.require(executorToolIds.testRun, "REVERSIBLE_WRITE", { command }, `run ${command.join(" ")} (${this.sandbox.isolation})`, `sandbox:workspace:${this.workspace.runId}`);
+    const result = await this.sandbox.run(this.root, command, timeoutMs);
+    return { command, result };
+  }
+}

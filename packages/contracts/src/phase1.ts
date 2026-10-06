@@ -100,7 +100,11 @@ export interface EvidenceRecord {
     | "CONSOLE_NETWORK"
     | "SECURITY"
     | "VERIFIER"
-    | "ROLLBACK";
+    | "ROLLBACK"
+    | "INSPECTION"
+    | "REPRODUCTION"
+    | "ROOT_CAUSE"
+    | "BUDGET";
   readonly title: string;
   readonly summary: string;
   readonly refs: readonly string[];

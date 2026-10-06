@@ -2,7 +2,7 @@ import { buildCommandCenterModel } from "../../../packages/ui/src/index";
 import { readLatestMission } from "./api/mission-store";
 import { CommandCenter } from "./command-center";
 
-export default function Page() {
-  const model = buildCommandCenterModel(undefined, readLatestMission());
+export default async function Page() {
+  const model = buildCommandCenterModel(undefined, await readLatestMission());
   return <CommandCenter model={model} />;
 }

@@ -1,0 +1,10 @@
+{
+  "name": "storefront-utils",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Small storefront helpers: money, pricing, inventory and formatting.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

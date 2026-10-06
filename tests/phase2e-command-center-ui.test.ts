@@ -6,10 +6,14 @@ import { AuthorizationEngine } from "../packages/security/src/index.js";
 import {
   applyMissionAction,
   buildCommandCenterModel,
+  completeMissionExecution,
   inferCommandMode,
+  recordExecutorEvent,
   recordPath,
+  recoverInterruptedMission,
   submitMissionCommand,
 } from "../packages/ui/src/index.js";
+import { executorTaskId, type ExecutorResult } from "../services/engineering-executor/src/types.js";
 
 test("phase2e: command center read model uses real BUNTY IDs and phase data", () => {
   const model = buildCommandCenterModel();
@@ -164,8 +168,10 @@ test("mission ux v2.1: approve reject and cancel update the real current approva
 
   const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE", projectId: "PRJ-PHASE1000" });
   assert.equal(approved.currentApproval?.state, "GRANTED");
-  assert.equal(approved.mission.status, "VERIFIED");
-  assert.equal(approved.stages.find((stage) => stage.label === "Executing")?.state, "PASSED");
+  assert.equal(approved.mission.status, "EXECUTION_NOT_IMPLEMENTED");
+  assert.equal(approved.mission.runtimePathVerified, true);
+  assert.equal(approved.mission.missionOutcomeVerified, false);
+  assert.equal(approved.stages.find((stage) => stage.label === "Executing")?.state, "SKIPPED");
 
   const rejected = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "REJECT", projectId: "PRJ-PHASE1000" });
   assert.equal(rejected.currentApproval?.state, "DENIED");
@@ -217,7 +223,8 @@ test("mission ux v2.1: execution artifacts appear only after approval resumes th
 
   const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" }, "2026-10-06T18:00:00.000Z");
   assert.equal(approved.snapshot.run.state, "PASSED");
-  assert.equal(approved.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), true);
+  assert.equal(approved.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false, "no fixture code-change claim without real work");
+  assert.equal(approved.snapshot.evidence.some((item) => item.type === "VERIFIER"), false, "no fixture verifier claim without real work");
   assert.equal(approved.mission.runId, result.mission.runId);
   assert.equal(approved.currentApproval?.decidedBy, "USR-DEVELOPMENT");
   assert.equal(approved.currentApproval?.decidedAt, "2026-10-06T18:00:00.000Z");
@@ -225,9 +232,101 @@ test("mission ux v2.1: execution artifacts appear only after approval resumes th
   assert.ok(resumed);
   assert.match(resumed.detail, new RegExp(result.currentApproval.id));
   assert.match(resumed.detail, /REVERSIBLE_WRITE on PRJ-PHASE1000/);
-  assert.equal(approved.events.some((event) => event.type === "MISSION_EXECUTING" && event.state === "PASSED"), true);
+  assert.equal(approved.events.some((event) => event.type === "MISSION_EXECUTING" && event.state === "SKIPPED"), true);
+  assert.equal(approved.events.some((event) => event.state === "VERIFIED"), false);
   assert.equal(approved.records.some((record) => record.id === result.currentApproval?.id && record.status === "GRANTED"), true);
 });
+
+test("real executor v1: read-only and historical missions never report VERIFIED", () => {
+  const asked = submitMissionCommand({ command: "Explain the latest verified result for this workspace.", projectId: "PRJ-PHASE1000", requestedMode: "ASK" });
+  assert.equal(asked.mission.status, "EXECUTION_NOT_IMPLEMENTED");
+  assert.equal(asked.mission.missionOutcomeVerified, false);
+  const historical = buildCommandCenterModel();
+  assert.notEqual(historical.mission.status, "VERIFIED");
+});
+
+test("real executor v1: executor missions start EXECUTING and only a verifier VERIFIED sets the outcome flag", () => {
+  const result = submitMissionCommand(
+    { command: "Inspect this project, identify the failing test or reproducible defect, fix the root cause, run the tests and independently verify the result.", projectId: "PRJ-FIXTUREDEFECT", requestedMode: "EXECUTE" },
+    undefined,
+    "2026-10-07T00:00:00.000Z",
+    { missionNonce: "abc12345" },
+  );
+  assert.match(result.mission.runId, /^RUN-MABC12345/);
+  assert.equal(result.understanding.project.executor, "ENGINEERING_EXECUTOR_V1");
+  assert.ok(result.currentApproval);
+  const executing = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" });
+  assert.equal(executing.mission.status, "EXECUTING");
+  assert.equal(executing.mission.missionOutcomeVerified, false);
+  assert.equal(executing.stages.find((stage) => stage.label === "Inspecting repository")?.state, "NOT_STARTED");
+
+  const inspecting = recordExecutorEvent(executing, {
+    sequence: 1,
+    stage: "INSPECTING_REPOSITORY",
+    state: "RUNNING",
+    detail: "Reading file tree",
+    timestamp: "2026-10-07T00:00:01.000Z",
+    taskId: executorTaskId(result.mission.runId, "INSPECTING_REPOSITORY"),
+    refs: [],
+  });
+  assert.equal(inspecting.stages.find((stage) => stage.label === "Inspecting repository")?.state, "RUNNING");
+  assert.equal(inspecting.events.at(-1)?.type, "EXECUTOR_INSPECTING_REPOSITORY");
+  assert.equal(recordExecutorEvent(inspecting, { sequence: 1, stage: "INSPECTING_REPOSITORY", state: "PASSED", detail: "dup", timestamp: "x", taskId: executorTaskId(result.mission.runId, "INSPECTING_REPOSITORY"), refs: [] }), inspecting, "replayed sequence numbers are ignored");
+
+  const partial = completeMissionExecution(inspecting, fakeExecutorResult("PARTIAL", false));
+  assert.equal(partial.mission.status, "PARTIAL");
+  assert.equal(partial.mission.missionOutcomeVerified, false);
+
+  const claimedWithoutVerifier = completeMissionExecution(inspecting, fakeExecutorResult("VERIFIED", true, undefined));
+  assert.equal(claimedWithoutVerifier.mission.missionOutcomeVerified, false, "executor claim without verifier evidence is not trusted");
+
+  const verified = completeMissionExecution(inspecting, fakeExecutorResult("VERIFIED", true, "VERIFIED"));
+  assert.equal(verified.mission.status, "VERIFIED");
+  assert.equal(verified.mission.missionOutcomeVerified, true);
+
+  const withArtifacts = completeMissionExecution(inspecting, {
+    ...fakeExecutorResult("VERIFIED", true, "VERIFIED"),
+    filesChanged: [{ fileId: "FILE-TESTFILE00001", path: "src/money.js", reason: "Round cents", additions: 1, deletions: 1 }],
+    rootCause: { findingId: "FND-TESTFINDING001", summary: "Truncation", reasoning: "r", affectedFiles: ["src/money.js"], confidence: 0.9, status: "SUPPORTED_BY_EVIDENCE", supportingEvidenceIds: [] },
+  });
+  for (const id of ["FILE-TESTFILE00001", "FND-TESTFINDING001"]) {
+    const record = withArtifacts.records.find((item) => item.id === id);
+    assert.equal(record?.authorization, "AUTHORIZED", `${id} is readable by the mission owner`);
+  }
+});
+
+test("real executor v1: interrupted executing missions recover as INTERRUPTED or REQUIRES_REVIEW, never VERIFIED", () => {
+  const result = submitMissionCommand({ command: "Inspect this project, find the failing test, fix the root cause and verify.", projectId: "PRJ-FIXTUREDEFECT", requestedMode: "EXECUTE" }, undefined, undefined, { missionNonce: "rec00001" });
+  assert.ok(result.currentApproval);
+  const executing = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" });
+  const early = recoverInterruptedMission(executing, "2026-10-07T01:00:00.000Z");
+  assert.equal(early.mission.status, "INTERRUPTED");
+  assert.equal(early.events.at(-1)?.type, "MISSION_RECOVERED_AFTER_RESTART");
+  const patched = recordExecutorEvent(executing, { sequence: 1, stage: "APPLYING_PATCH", state: "RUNNING", detail: "Applying", timestamp: "2026-10-07T00:00:05.000Z", taskId: executorTaskId(result.mission.runId, "APPLYING_PATCH"), refs: [] });
+  const review = recoverInterruptedMission(patched);
+  assert.equal(review.mission.status, "REQUIRES_REVIEW");
+  assert.equal(review.mission.missionOutcomeVerified, false);
+  assert.equal(review.stages.find((stage) => stage.label === "Applying patch")?.state, "FAILED");
+});
+
+function fakeExecutorResult(outcome: ExecutorResult["outcome"], claimed: boolean, verdict?: "VERIFIED" | "PARTIAL"): ExecutorResult {
+  return {
+    outcome,
+    missionOutcomeVerified: claimed,
+    problemFound: "Test failure",
+    filesChanged: [],
+    diff: "",
+    testsRun: [],
+    ...(verdict ? { verifier: { verdict, claim: "DEFECT_FIXED" as const, reasons: ["checked"], evidenceId: "EVD-TESTVERIFIER01" as const, checks: [] } } : {}),
+    remainingRisk: [],
+    budget: { modelCalls: 0, elapsedMs: 1, retries: 0, limits: { maxModelCalls: 1, maxRetries: 0, maxRuntimeMs: 1 } },
+    evidence: [],
+    tools: [],
+    deniedModelRequests: [],
+    startedAt: "2026-10-07T00:00:00.000Z",
+    completedAt: "2026-10-07T00:00:09.000Z",
+  };
+}
 
 test("mission ux v2.1: approval requires APPROVAL_GRANT authority and cannot widen scope", () => {
   const result = submitMissionCommand({ command: "Fix the failing test in the authorized BUNTY project and verify it.", projectId: "PRJ-PHASE1000", requestedMode: "EXECUTE" });

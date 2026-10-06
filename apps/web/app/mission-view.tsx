@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   MissionApproval,
   MissionControlResult,
@@ -10,7 +10,7 @@ import type {
   MissionStage,
   RecordDetail,
 } from "../../../packages/ui/src/index";
-import { statusText, toneForStatus } from "./ui-format";
+import { isTerminalStatus, statusText, toneForStatus } from "./ui-format";
 
 export interface MissionApiResponse {
   readonly status: "ACCEPTED" | "UPDATED";
@@ -21,6 +21,34 @@ export interface MissionApiResponse {
   readonly stages: readonly MissionStage[];
   readonly events: readonly MissionEvent[];
   readonly records: readonly RecordDetail[];
+  readonly execution?: MissionControlResult["execution"];
+}
+
+export function MissionLiveUpdates({ runId, status }: Readonly<{ runId: string; status: string }>) {
+  const router = useRouter();
+  const [stage, setStage] = useState("");
+  const lastCount = useRef(-1);
+  useEffect(() => {
+    if (status !== "EXECUTING") return undefined;
+    const source = new EventSource(`/api/missions/${encodeURIComponent(runId)}/events`);
+    source.addEventListener("MISSION_STATUS", (message) => {
+      const payload = JSON.parse((message as MessageEvent<string>).data) as { status: string; currentStage: string; eventCount: number; terminal: boolean };
+      setStage(payload.currentStage);
+      if (payload.eventCount !== lastCount.current || payload.terminal) {
+        lastCount.current = payload.eventCount;
+        router.refresh();
+      }
+      if (payload.terminal) source.close();
+    });
+    source.onerror = () => source.close();
+    return () => source.close();
+  }, [runId, status, router]);
+  if (status !== "EXECUTING") return null;
+  return (
+    <p className="stream-note live" role="status" aria-live="polite">
+      <span className="status-dot blue" aria-hidden="true" /> Live: {stage || "Starting executor"} — updates stream from the BUNTY runtime.
+    </p>
+  );
 }
 
 type MissionAction = "APPROVE" | "REJECT" | "CANCEL";
@@ -184,7 +212,7 @@ export function MissionTimeline({ stages }: Readonly<{ stages: readonly MissionS
     <ol className="mission-timeline" aria-label="Mission progress">
       {stages.map((stage) => (
         <li key={stage.label}>
-          <details className="timeline-step" open={stage.state === "WAITING_FOR_APPROVAL"}>
+          <details className="timeline-step" open={stage.state === "WAITING_FOR_APPROVAL" || stage.state === "RUNNING"}>
             <summary>
               <span className={`timeline-mark ${toneForStatus(stage.state)}`} aria-hidden="true">{stageSymbol(stage.state)}</span>
               <strong>{stage.label}</strong>
@@ -198,32 +226,90 @@ export function MissionTimeline({ stages }: Readonly<{ stages: readonly MissionS
   );
 }
 
-export function FinalResultPanel({ records, mission }: Readonly<{ records: readonly RecordDetail[]; mission: MissionControlResult["mission"] }>) {
-  const evidence = records.filter((record) => record.type === "EVIDENCE" && record.runId === mission.runId);
-  const field = (record: RecordDetail | undefined, label: string) => record?.fields.find((item) => item.label === label)?.value;
-  const byType = (type: string) => evidence.find((record) => field(record, "Type") === type);
-  const codeChange = byType("CODE_CHANGE");
-  const buildTest = byType("BUILD_TEST");
-  const changedRefs = (field(codeChange, "Refs") ?? "").split(",").map((item) => item.trim()).filter((item) => item.startsWith("FILE-"));
-  const testRefs = (field(buildTest, "Refs") ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+export function FinalResultPanel({ mission, execution }: Readonly<{ records?: readonly RecordDetail[]; mission: MissionControlResult["mission"]; execution?: MissionControlResult["execution"] }>) {
+  const result = execution?.result;
+  if (!result) {
+    return (
+      <section className="final-result" aria-label="Final result" data-outcome={mission.status}>
+        <p className="ops-kicker">Final result</p>
+        <strong className={toneForStatus(mission.status)}>{statusText(mission.status)}</strong>
+        <dl>
+          <FieldLine label="Problem found" value={execution?.recovery ? "NOT_DETERMINED — the run was interrupted" : "NOT_REPORTED — real code execution is not implemented for this project"} />
+          <FieldLine label="Files changed" value="None — no code was changed" />
+          <FieldLine label="Tests" value="NOT_RUN" />
+          <FieldLine label="Verification" value={`${mission.verifierResult} · mission outcome verified: ${mission.missionOutcomeVerified ? "YES" : "NO"}`} />
+          <FieldLine label="Remaining risk" value={execution?.recovery ?? "The requested defect fix was not attempted."} />
+        </dl>
+        <div className="mission-actions">
+          <Link href="/ops/evidence">Evidence</Link>
+          <Link href="/ops">Open Ops</Link>
+        </div>
+      </section>
+    );
+  }
+  const patch = result.evidence.find((item) => item.type === "CODE_CHANGE");
+  const tokens = result.budget.inputTokens !== undefined || result.budget.outputTokens !== undefined ? `${result.budget.inputTokens ?? "?"} in / ${result.budget.outputTokens ?? "?"} out tokens` : "tokens NOT_REPORTED";
   return (
-    <section className="final-result" aria-label="Final result">
+    <section className="final-result" aria-label="Final result" data-outcome={mission.status}>
       <p className="ops-kicker">Final result</p>
-      <strong className={mission.status === "VERIFIED" ? "green" : "red"}>{statusText(mission.status)}</strong>
+      <strong className={toneForStatus(mission.status)}>{statusText(mission.status)}</strong>
       <dl>
-        <FieldLine label="Problem found" value="NOT_REPORTED — the Phase 1 runtime does not report a diagnosed defect" />
-        <FieldLine label="Files changed" value={changedRefs.length > 0 ? `${changedRefs.length} artifact ref (${changedRefs.join(", ")})` : "NOT_REPORTED"} />
-        <FieldLine label="Tests" value={testRefs.length > 0 ? `${testRefs.join(", ")} — pass/fail counts NOT_MEASURED` : "NOT_REPORTED"} />
-        <FieldLine label="Verification" value={mission.verifierResult} />
-        <FieldLine label="Remaining risk" value="Production readiness is NOT_PROVEN." />
+        <FieldLine label="Mission outcome verified" value={mission.missionOutcomeVerified ? "YES — independent verifier confirmed the fix" : "NO"} />
+        <FieldLine label="Problem found" value={result.problemFound} />
+        <FieldLine label="Root cause" value={result.rootCause ? `${result.rootCause.summary} (${result.rootCause.status.replaceAll("_", " ").toLowerCase()}, confidence ${result.rootCause.confidence.toFixed(2)})` : "None — no root-cause analysis was needed or reached"} />
+        <div>
+          <dt>Files changed</dt>
+          <dd>
+            {result.filesChanged.length === 0 ? "None — no code was changed" : (
+              <ul className="result-list">
+                {result.filesChanged.map((file) => (
+                  <li key={file.fileId}><Link href={`/files/${encodeURIComponent(file.fileId)}`}><code>{file.path}</code></Link> +{file.additions}/−{file.deletions}</li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Tests</dt>
+          <dd>
+            {result.testsRun.length === 0 && !result.reproduction ? "NOT_RUN" : (
+              <ul className="result-list">
+                {[...(result.reproduction ? [result.reproduction] : []), ...result.testsRun].map((test) => (
+                  <li key={test.testId}>
+                    <Link href={`/evidence/${encodeURIComponent(test.testId)}`}>{test.label}</Link>: exit {test.exitCode ?? "none"}{test.timedOut ? " (timed out)" : ""} · {test.tests ?? "?"} tests, {test.pass ?? "?"} pass, {test.fail ?? "?"} fail · {test.durationMs} ms
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Verification</dt>
+          <dd>
+            {result.verifier ? <><Link href={`/evidence/${encodeURIComponent(result.verifier.evidenceId)}`}>{result.verifier.verdict}</Link> ({result.verifier.claim.replaceAll("_", " ").toLowerCase()})</> : "NOT_RUN"}
+          </dd>
+        </div>
+        <div>
+          <dt>Remaining risk</dt>
+          <dd>
+            <ul className="result-list">{result.remainingRisk.map((risk) => <li key={risk}>{risk}</li>)}</ul>
+          </dd>
+        </div>
+        <FieldLine label="Model & budget" value={`${result.model ? `${result.model.provider}/${result.model.model}` : "no model call"} · ${result.budget.modelCalls} call(s) · ${tokens} · cost ${result.budget.costUsd === undefined ? "NOT_REPORTED" : `$${result.budget.costUsd.toFixed(4)}`}`} />
+        {result.workspace ? <FieldLine label="Isolated branch" value={result.workspace.branch} /> : null}
+        {result.error ? <FieldLine label="Stopped because" value={result.error} /> : null}
       </dl>
       <div className="mission-actions">
-        {codeChange ? <Link href={`/evidence/${encodeURIComponent(codeChange.id)}`}>View Changes</Link> : null}
+        {patch ? <Link href={`/evidence/${encodeURIComponent(patch.id)}`}>View Changes</Link> : null}
         <Link href="/ops/evidence">Evidence</Link>
         <Link href="/ops">Open Ops</Link>
       </div>
     </section>
   );
+}
+
+export function isMissionFinished(status: string): boolean {
+  return isTerminalStatus(status);
 }
 
 export function MissionIndicator({
@@ -269,10 +355,17 @@ function primaryStatus(status: MissionControlResult["mission"]["status"], approv
   if (status === "WAITING_FOR_APPROVAL") {
     return { headline: "No code has been changed yet.", next: "Review and approve the requested local code modification.", tone: "orange" };
   }
-  if (status === "VERIFIED") return { headline: "Mission executed after approval and passed verification.", tone: "green" };
+  if (status === "VERIFIED") return { headline: "Defect fixed in an isolated worktree and independently verified.", next: "Review the change before merging it.", tone: "green" };
+  if (status === "EXECUTING") return { headline: "BUNTY is working in an isolated Git worktree. Your project's main branch is untouched.", tone: "blue" };
+  if (status === "NO_DEFECT_FOUND") return { headline: "No reproducible defect found. No code was changed.", tone: "green" };
+  if (status === "PARTIAL") return { headline: "The original failure is fixed, but the full regression did not pass.", next: "Review the worktree and evidence.", tone: "orange" };
+  if (status === "BUDGET_EXHAUSTED") return { headline: "Stopped safely at the mission budget. Evidence is preserved.", next: "Review the evidence or resubmit.", tone: "orange" };
+  if (status === "REQUIRES_REVIEW") return { headline: "The result could not be verified automatically.", next: "Review the worktree and evidence.", tone: "orange" };
+  if (status === "INTERRUPTED") return { headline: "The run was interrupted before any code was changed.", next: "Resubmit the mission.", tone: "orange" };
+  if (status === "EXECUTION_NOT_IMPLEMENTED") return { headline: "Approved, but real code execution is not implemented for this project. No code was changed.", tone: "orange" };
   if (status === "CANCELLED" && approval?.state === "DENIED") return { headline: "Approval rejected. No code was changed.", tone: "red" };
   if (status === "CANCELLED") return { headline: "Mission cancelled before execution. No code was changed.", tone: "red" };
-  if (status === "FAILED") return { headline: "Mission failed verification.", next: "Open Ops to inspect evidence.", tone: "red" };
+  if (status === "FAILED") return { headline: "Mission failed; the fix was not verified.", next: "Open Ops to inspect evidence.", tone: "red" };
   return { headline: "Mission is in progress.", tone: "blue" };
 }
 
@@ -280,6 +373,7 @@ function stageSymbol(state: MissionStage["state"]): string {
   if (state === "PASSED") return "✓";
   if (state === "WAITING_FOR_APPROVAL" || state === "RUNNING") return "●";
   if (state === "FAILED") return "✕";
+  if (state === "SKIPPED") return "–";
   return "○";
 }
 
@@ -288,5 +382,6 @@ function stageText(state: MissionStage["state"]): string {
   if (state === "WAITING_FOR_APPROVAL") return "Waiting for you";
   if (state === "RUNNING") return "Running";
   if (state === "FAILED") return "Stopped";
+  if (state === "SKIPPED") return "Skipped";
   return "Not started";
 }

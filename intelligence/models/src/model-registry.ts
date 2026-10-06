@@ -36,6 +36,15 @@ export class ModelRegistry {
       dataPolicy: "DEVELOPMENT_ONLY",
     },
     {
+      modelId: createBuntyId("MODEL", "openrouter coding"),
+      provider: "openrouter",
+      version: "configurable:BUNTY_CODING_MODEL",
+      approvedUses: ["planning", "code_change"],
+      restrictedUses: ["production_credentials", "unapproved_external_action", "tool_execution", "workflow_authority", "verification"],
+      lifecycle: "LIMITED",
+      dataPolicy: "DEVELOPMENT_ONLY",
+    },
+    {
       modelId: createBuntyId("MODEL", "typesafe jev experiment 001"),
       provider: "typesafe-jev",
       version: "jev-latest",
@@ -48,6 +57,10 @@ export class ModelRegistry {
 
   entries(): readonly ModelRegistryEntry[] {
     return this.models;
+  }
+
+  codingEntry(): ModelRegistryEntry | undefined {
+    return this.models.find((entry) => entry.provider === "openrouter" && entry.approvedUses.includes("code_change"));
   }
 
   experimentalJevEntry(): ModelRegistryEntry | undefined {

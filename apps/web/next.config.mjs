@@ -17,6 +17,7 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: path.resolve(process.cwd()),
+  serverExternalPackages: ["pg", "kysely"],
   async headers() {
     return [
       {

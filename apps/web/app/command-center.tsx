@@ -13,7 +13,9 @@ import type {
 import {
   ApprovalActionCard,
   FinalResultPanel,
+  isMissionFinished,
   MissionIndicator,
+  MissionLiveUpdates,
   MissionSummary,
   MissionTimeline,
   type MissionApiResponse,
@@ -40,7 +42,6 @@ const defaultCommand =
 
 export function CommandCenter({ model, initialView = "focus", initialOpsSection }: Readonly<{ model: CommandCenterModel; initialView?: "focus" | "ops"; initialOpsSection?: string }>) {
   const [missionResponse, setMissionResponse] = useState<MissionApiResponse | undefined>();
-  const [streamedEvents, setStreamedEvents] = useState<readonly MissionEvent[]>([]);
 
   useEffect(() => {
     setMissionResponse(undefined);
@@ -48,17 +49,13 @@ export function CommandCenter({ model, initialView = "focus", initialOpsSection 
 
   const handleMissionUpdated = useCallback((response: MissionApiResponse) => {
     setMissionResponse(response);
-    setStreamedEvents([]);
-  }, []);
-  const handleStreamEvent = useCallback((event: MissionEvent) => {
-    setStreamedEvents((current) => [...current.filter((item) => item.eventId !== event.eventId), event]);
   }, []);
 
   const live = missionResponse ?? (model.missionSource === "CURRENT_MISSION" ? modelMission(model) : undefined);
   const records = useMemo(() => mergeRecords(model.records, missionResponse?.records ?? []), [model.records, missionResponse?.records]);
 
   if (initialView === "focus") {
-    return <FocusMode model={model} live={live} records={records} onMissionUpdated={handleMissionUpdated} onStreamEvent={handleStreamEvent} streamedEvents={streamedEvents} />;
+    return <FocusMode model={model} live={live} records={records} onMissionUpdated={handleMissionUpdated} />;
   }
   return <OpsView model={model} live={live} records={records} section={initialOpsSection ?? "command"} onMissionUpdated={handleMissionUpdated} />;
 }
@@ -219,16 +216,12 @@ function FocusMode({
   model,
   live,
   records,
-  streamedEvents,
   onMissionUpdated,
-  onStreamEvent,
 }: Readonly<{
   model: CommandCenterModel;
   live: MissionApiResponse | undefined;
   records: readonly RecordDetail[];
-  streamedEvents: readonly MissionEvent[];
   onMissionUpdated: (response: MissionApiResponse) => void;
-  onStreamEvent: (event: MissionEvent) => void;
 }>) {
   const [command, setCommand] = useState(defaultCommand);
   const [mode, setMode] = useState<CommandMode>("EXECUTE");
@@ -236,15 +229,6 @@ function FocusMode({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const runId = live?.mission.runId;
-  const eventCount = live?.events.length ?? 0;
-
-  useEffect(() => {
-    if (!runId) return undefined;
-    const source = new EventSource(`/api/missions/${encodeURIComponent(runId)}/events`);
-    source.onmessage = (event) => onStreamEvent(JSON.parse(event.data) as MissionEvent);
-    source.onerror = () => source.close();
-    return () => source.close();
-  }, [runId, eventCount, onStreamEvent]);
 
   async function submitCommand() {
     setSubmitting(true);
@@ -266,7 +250,7 @@ function FocusMode({
   }
 
   const missionHref = runId ? `/runs/${encodeURIComponent(runId)}` : "#focus-mission";
-  const finished = live && (live.mission.status === "VERIFIED" || live.mission.status === "FAILED");
+  const finished = live && isMissionFinished(live.mission.status);
 
   return (
     <main className="focus-shell">
@@ -330,13 +314,13 @@ function FocusMode({
               {live.currentApproval ? (
                 <ApprovalActionCard approval={live.currentApproval} projectName={live.understanding.project.name} onUpdated={onMissionUpdated} />
               ) : null}
+              <MissionLiveUpdates runId={live.mission.runId} status={live.mission.status} />
               <MissionTimeline stages={live.stages} />
               <div className="mission-actions">
                 <Link href={missionHref}>Open Mission</Link>
                 <Link href="/ops">Open Ops</Link>
               </div>
-              {finished ? <FinalResultPanel records={records} mission={live.mission} /> : null}
-              {streamedEvents.length > 0 ? <p className="stream-note">{streamedEvents.length} live events received for this mission.</p> : null}
+              {finished ? <FinalResultPanel records={records} mission={live.mission} {...(live.execution ? { execution: live.execution } : {})} /> : null}
             </>
           ) : (
             <EmptyState title="No active mission" detail="Send a command to start one. Earlier validation runs are in Ops as historical evidence." />
@@ -401,6 +385,7 @@ function modelMission(model: CommandCenterModel): MissionApiResponse {
     stages: model.missionStages,
     events: model.missionEvents,
     records: model.records,
+    ...(model.execution ? { execution: model.execution } : {}),
   };
 }
 
@@ -463,7 +448,7 @@ function GlobalIdSearch({ records }: Readonly<{ records: readonly RecordDetail[]
   return (
     <label className="global-id-search">
       <span>Exact ID lookup</span>
-      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="RUN-, TASK-, TRACE-, EVD-, APP-" />
+      <input suppressHydrationWarning value={query} onChange={(event) => setQuery(event.target.value)} placeholder="RUN-, TASK-, TRACE-, EVD-, APP-" />
       {href ? <Link href={href}>Open record</Link> : query.trim() ? <small role="status">No record with this exact ID</small> : null}
     </label>
   );

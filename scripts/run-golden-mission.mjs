@@ -65,7 +65,9 @@ const replayChecks = {
   approvalGranted: approved?.currentApproval?.state === "GRANTED" && approved.currentApproval.id === approval?.id,
   runtimeResumedSameRun: approved?.mission.runId === pending.mission.runId && approved?.mission.traceId === pending.mission.traceId,
   resumeEventRecorded: Boolean(approved?.events.some((event) => event.type === "MISSION_APPROVED_AND_RESUMED")),
-  missionVerified: approved?.mission.status === "VERIFIED",
+  runtimePathVerified: approved?.mission.runtimePathVerified === true,
+  honestOutcomeNotVerified: approved?.mission.status === "EXECUTION_NOT_IMPLEMENTED" && approved?.mission.missionOutcomeVerified === false,
+  noFixtureCodeChangeClaim: !approved?.snapshot.evidence.some((item) => item.type === "CODE_CHANGE" || item.type === "VERIFIER"),
 };
 const replayPath = join(evidenceDir, "mission-ux-v2-1-golden-mission.json");
 writeFileSync(

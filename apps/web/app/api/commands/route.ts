@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { submitMissionCommand } from "../../../../../packages/ui/src/index";
 import { rememberMission } from "../mission-store";
@@ -5,7 +6,7 @@ import { rememberMission } from "../mission-store";
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const result = rememberMission(submitMissionCommand(body));
+    const result = await rememberMission(submitMissionCommand(body, process.cwd(), new Date().toISOString(), { missionNonce: randomBytes(4).toString("hex").toUpperCase() }));
     return NextResponse.json({
       status: "ACCEPTED",
       contract: result.contract,

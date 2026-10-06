@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { buildCommandCenterModel, routeKindForId, type RecordDetail, type RecordRouteKind } from "../../../packages/ui/src/index";
-import { readLatestMission } from "./api/mission-store";
-import { ApprovalActionCard, FinalResultPanel, MissionIndicator, MissionSummary, MissionTimeline } from "./mission-view";
-import { toneForStatus } from "./ui-format";
+import { findMissionByRecordId, readLatestMission } from "./api/mission-store";
+import { ApprovalActionCard, FinalResultPanel, MissionIndicator, MissionLiveUpdates, MissionSummary, MissionTimeline } from "./mission-view";
+import { isTerminalStatus, toneForStatus } from "./ui-format";
 
-export function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; routeKind: RecordRouteKind }>) {
-  const liveMission = readLatestMission();
+export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; routeKind: RecordRouteKind }>) {
+  const liveMission = (await findMissionByRecordId(id)) ?? (await readLatestMission());
   const model = buildCommandCenterModel(undefined, liveMission);
   const record = model.records.find((item) => item.id === id && item.routeKind === routeKind);
   if (!record) {
@@ -64,8 +64,9 @@ export function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; route
         <section className="record-panel mission-page" aria-label="Mission">
           <MissionSummary mission={liveMission.mission} understanding={liveMission.understanding} contract={liveMission.contract} headingLevel={1} {...(liveMission.currentApproval ? { approval: liveMission.currentApproval } : {})} />
           {liveMission.currentApproval ? <ApprovalActionCard approval={liveMission.currentApproval} projectName={liveMission.understanding.project.name} /> : null}
+          <MissionLiveUpdates runId={liveMission.mission.runId} status={liveMission.mission.status} />
           <MissionTimeline stages={liveMission.stages} />
-          {liveMission.mission.status === "VERIFIED" || liveMission.mission.status === "FAILED" ? <FinalResultPanel records={liveMission.records} mission={liveMission.mission} /> : null}
+          {isTerminalStatus(liveMission.mission.status) ? <FinalResultPanel mission={liveMission.mission} {...(liveMission.execution ? { execution: liveMission.execution } : {})} /> : null}
         </section>
       ) : null}
 

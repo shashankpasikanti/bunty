@@ -5,6 +5,18 @@ import type { AuthAction, AuthenticatedPrincipal, ResourceKind, ResourceScope } 
 import type { ApprovalRecord, EvidenceRecord, Phase1RunSnapshot, TaskRecord } from "../../contracts/src/index.js";
 import type { ToolActionClass } from "../../contracts/src/tool-contracts.js";
 import { AuthorizationEngine } from "../../security/src/index.js";
+import { engineeringProjects } from "../../../services/engineering-executor/src/project-registry.js";
+import {
+  executorStageLabels,
+  executorStageOrder,
+  executorTaskId,
+  runKeyOf,
+  type ExecutorEvent,
+  type ExecutorOutcome,
+  type ExecutorResult,
+  type ExecutorStageName,
+  type ExecutorStageState,
+} from "../../../services/engineering-executor/src/types.js";
 
 export type CommandMode = "ASK" | "INSPECT" | "PLAN" | "EXECUTE";
 export type MissionLifecycleState =
@@ -14,12 +26,30 @@ export type MissionLifecycleState =
   | "READY"
   | "RUNNING"
   | "WAITING_FOR_APPROVAL"
+  | "EXECUTING"
   | "VERIFYING"
   | "VERIFIED"
   | "FAILED"
+  | "PARTIAL"
+  | "NO_DEFECT_FOUND"
+  | "EXECUTION_NOT_IMPLEMENTED"
+  | "BUDGET_EXHAUSTED"
+  | "REQUIRES_REVIEW"
   | "INTERRUPTED"
   | "CANCELLED";
-export type MissionStageState = "PASSED" | "RUNNING" | "WAITING_FOR_APPROVAL" | "FAILED" | "NOT_STARTED";
+export type MissionStageState = "PASSED" | "RUNNING" | "WAITING_FOR_APPROVAL" | "FAILED" | "SKIPPED" | "NOT_STARTED";
+export type MissionExecutorKind = "ENGINEERING_EXECUTOR_V1" | "NOT_IMPLEMENTED";
+export const terminalMissionStates: readonly MissionLifecycleState[] = [
+  "VERIFIED",
+  "FAILED",
+  "PARTIAL",
+  "NO_DEFECT_FOUND",
+  "EXECUTION_NOT_IMPLEMENTED",
+  "BUDGET_EXHAUSTED",
+  "REQUIRES_REVIEW",
+  "INTERRUPTED",
+  "CANCELLED",
+];
 export type RecordRouteKind =
   | "goals"
   | "runs"
@@ -34,7 +64,9 @@ export type RecordRouteKind =
   | "tools"
   | "mcp"
   | "approvals"
-  | "backups";
+  | "backups"
+  | "files"
+  | "findings";
 
 export interface RegisteredProject {
   readonly id: BuntyId<"PRJ">;
@@ -43,6 +75,17 @@ export interface RegisteredProject {
   readonly description: string;
   readonly allowedOperations: readonly string[];
   readonly restrictedOperations: readonly string[];
+  readonly executor: MissionExecutorKind;
+}
+
+export interface MissionExecution {
+  readonly executor: "ENGINEERING_EXECUTOR_V1";
+  readonly startedAt: string;
+  readonly stageStates: Readonly<Partial<Record<ExecutorStageName, ExecutorStageState>>>;
+  readonly stageDetails: Readonly<Partial<Record<ExecutorStageName, string>>>;
+  readonly lastSequence: number;
+  readonly result?: ExecutorResult;
+  readonly recovery?: string;
 }
 
 export interface CommandSubmissionInput {
@@ -64,6 +107,7 @@ export interface CommandContract {
   readonly principalUserId: BuntyId<"USR">;
   readonly tenantId: BuntyId<"ORG">;
   readonly sessionId: BuntyId<"SES">;
+  readonly missionSeed?: string;
 }
 
 export interface MissionUnderstanding {
@@ -145,6 +189,8 @@ export interface MissionControlResult {
     readonly createdAt: string;
     readonly currentStage: string;
     readonly verifierResult: string;
+    readonly runtimePathVerified: boolean;
+    readonly missionOutcomeVerified: boolean;
   };
   readonly understanding: MissionUnderstanding;
   readonly currentApproval?: MissionApproval;
@@ -152,6 +198,7 @@ export interface MissionControlResult {
   readonly events: readonly MissionEvent[];
   readonly records: readonly RecordDetail[];
   readonly snapshot: Phase1RunSnapshot;
+  readonly execution?: MissionExecution;
 }
 
 export type MissionActionKind = "APPROVE" | "REJECT" | "CANCEL";
@@ -181,6 +228,8 @@ const recordRouteByPrefix: Readonly<Record<string, RecordRouteKind>> = {
   MCP: "mcp",
   APP: "approvals",
   BKP: "backups",
+  FILE: "files",
+  FND: "findings",
 };
 
 export function getRegisteredProjects(root = process.cwd()): readonly RegisteredProject[] {
@@ -193,7 +242,17 @@ export function getRegisteredProjects(root = process.cwd()): readonly Registered
       description: "Authorized local BUNTY repository for controlled Phase 1/H1 engineering missions.",
       allowedOperations: ["read repository files", "plan local work", "run local tests", "execute scoped reversible code changes through Phase 1 controls"],
       restrictedOperations: ["external communication", "desktop mouse control", "browser computer-use automation", "production deployment", "destructive filesystem changes"],
+      executor: "NOT_IMPLEMENTED",
     },
+    ...engineeringProjects(root).map((project) => ({
+      id: project.id,
+      name: project.name,
+      workspace: project.repository,
+      description: project.description,
+      allowedOperations: ["inspect repository files", "run project tests in a sandbox", "modify source files in an isolated Git worktree", "independently verify the result"],
+      restrictedOperations: ["external communication", "production deployment", "security-policy or credential changes", "other project access", "editing the authoritative branch"],
+      executor: "ENGINEERING_EXECUTOR_V1" as const,
+    })),
   ];
 }
 
@@ -201,7 +260,7 @@ export function submitMissionCommand(
   input: CommandSubmissionInput,
   root = process.cwd(),
   receivedAt = new Date().toISOString(),
-  options: { readonly historicalReplay?: boolean } = {},
+  options: { readonly historicalReplay?: boolean; readonly missionNonce?: string } = {},
 ): MissionControlResult {
   if (input.userId || input.role || input.principal) {
     throw new Error("Frontend-supplied identity or role fields are not accepted.");
@@ -212,6 +271,7 @@ export function submitMissionCommand(
   const requestedMode = input.requestedMode ?? inferCommandMode(command);
   const resolvedMode = inferCommandMode(command, requestedMode);
   const principal = resolveMissionPrincipal(project.id);
+  const missionSeed = options.missionNonce ? `M${options.missionNonce.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}${command}` : undefined;
   const contract: CommandContract = {
     commandText: command,
     projectId: project.id,
@@ -222,12 +282,13 @@ export function submitMissionCommand(
     principalUserId: principal.userId,
     tenantId: principal.scope.tenantId,
     sessionId: principal.sessionId,
+    ...(missionSeed ? { missionSeed } : {}),
   };
 
-  const runtimeSnapshot = new BuntyCore().submitCommand({ command, principal, requestedProjectId: project.id });
+  const runtimeSnapshot = new BuntyCore().submitCommand({ command, principal, requestedProjectId: project.id, ...(missionSeed ? { seed: missionSeed } : {}) });
   const understanding = buildUnderstanding(command, resolvedMode, project);
   const currentApproval = options.historicalReplay ? undefined : buildCurrentApproval(runtimeSnapshot, understanding, receivedAt);
-  const snapshot = currentApproval ? gatedSnapshot(runtimeSnapshot, "WAITING_FOR_APPROVAL") : runtimeSnapshot;
+  const snapshot = currentApproval ? gatedSnapshot(runtimeSnapshot, "WAITING_FOR_APPROVAL") : runtimeOnlySnapshot(runtimeSnapshot);
   const stages = buildMissionStages(snapshot, understanding, currentApproval);
   const status = missionStatus(snapshot, understanding, currentApproval);
   const events = buildMissionEvents(snapshot, stages, receivedAt);
@@ -242,7 +303,9 @@ export function submitMissionCommand(
       status,
       createdAt: receivedAt,
       currentStage: stages.find((stage) => stage.state === "RUNNING" || stage.state === "WAITING_FOR_APPROVAL")?.label ?? stages.at(-1)?.label ?? "Received",
-      verifierResult: currentApproval ? "NOT_RUN" : snapshot.verifierResult,
+      verifierResult: "NOT_RUN",
+      runtimePathVerified: !currentApproval && runtimeSnapshot.verifierResult === "PASSED",
+      missionOutcomeVerified: false,
     },
     understanding,
     ...(currentApproval ? { currentApproval } : {}),
@@ -296,12 +359,219 @@ export function applyMissionAction(
     throw new Error(`${approval.capability} is not supported by the current runtime; only REVERSIBLE_WRITE on the mission project can be approved.`);
   }
   const granted = decideApproval(approval, "GRANTED", principal.userId, decidedAt);
-  const executed = new BuntyCore().submitCommand({ command: result.contract.commandText, principal, requestedProjectId: approval.projectId });
+  const grantDetail = `Approval ${granted.id} granted by ${principal.userId} for REVERSIBLE_WRITE on ${granted.scope}`;
+  if (result.understanding.project.executor === "ENGINEERING_EXECUTOR_V1") {
+    const execution: MissionExecution = { executor: "ENGINEERING_EXECUTOR_V1", startedAt: decidedAt, stageStates: {}, stageDetails: {}, lastSequence: 0 };
+    return withMissionDecision(result, executorSnapshot(result.snapshot, execution), granted, "EXECUTING", "MISSION_APPROVED_EXECUTION_STARTED", `${grantDetail}; engineering executor started for ${result.mission.runId} (${result.mission.traceId}).`, decidedAt, principal, { runtimePathVerified: false, missionOutcomeVerified: false, execution });
+  }
+  const executed = new BuntyCore().submitCommand({
+    command: result.contract.commandText,
+    principal,
+    requestedProjectId: approval.projectId,
+    ...(result.contract.missionSeed ? { seed: result.contract.missionSeed } : {}),
+  });
   if (executed.run.id !== result.mission.runId || executed.run.traceId !== result.mission.traceId) {
     throw new Error("Runtime continuation produced a different run; refusing to attach it to this mission.");
   }
-  const status: MissionLifecycleState = executed.verifierResult === "PASSED" ? "VERIFIED" : "FAILED";
-  return withMissionDecision(result, executed, granted, status, "MISSION_APPROVED_AND_RESUMED", `Approval ${granted.id} granted by ${principal.userId} for REVERSIBLE_WRITE on ${granted.scope}; runtime resumed for ${result.mission.runId} (${result.mission.traceId}).`, decidedAt, principal);
+  const runtimePathVerified = executed.verifierResult === "PASSED";
+  const status: MissionLifecycleState = runtimePathVerified ? "EXECUTION_NOT_IMPLEMENTED" : "FAILED";
+  return withMissionDecision(
+    result,
+    runtimeOnlySnapshot(executed),
+    granted,
+    status,
+    "MISSION_APPROVED_AND_RESUMED",
+    `${grantDetail}; runtime resumed for ${result.mission.runId} (${result.mission.traceId}). Real code execution is not implemented for ${result.understanding.project.name}; no code was changed and the mission outcome is not verified.`,
+    decidedAt,
+    principal,
+    { runtimePathVerified, missionOutcomeVerified: false },
+  );
+}
+
+export function isExecutorMission(result: MissionControlResult): boolean {
+  return result.understanding.project.executor === "ENGINEERING_EXECUTOR_V1";
+}
+
+export function recordExecutorEvent(result: MissionControlResult, event: ExecutorEvent): MissionControlResult {
+  const execution = result.execution;
+  if (!execution || result.mission.status !== "EXECUTING") throw new Error("Mission is not executing.");
+  if (event.sequence <= execution.lastSequence) return result;
+  const nextExecution: MissionExecution = {
+    ...execution,
+    stageStates: { ...execution.stageStates, [event.stage]: event.state },
+    stageDetails: { ...execution.stageDetails, [event.stage]: event.detail },
+    lastSequence: event.sequence,
+  };
+  const snapshot = executorSnapshot(result.snapshot, nextExecution);
+  const stages = buildMissionStages(snapshot, result.understanding, result.currentApproval, nextExecution);
+  const missionEvent: MissionEvent = {
+    eventId: createBuntyId("EVT", `${runKeyOf(result.mission.runId)}E${String(event.sequence).padStart(3, "0")}${event.stage}`),
+    runId: result.mission.runId,
+    taskId: event.taskId,
+    traceId: result.mission.traceId,
+    timestamp: event.timestamp,
+    type: `EXECUTOR_${event.stage}`,
+    state: event.state,
+    detail: event.detail,
+  };
+  return {
+    ...result,
+    execution: nextExecution,
+    snapshot,
+    stages,
+    mission: { ...result.mission, currentStage: executorStageLabels[event.stage] },
+    events: [...result.events, missionEvent],
+    records: buildRecordDetails(snapshot, resolveMissionPrincipal(result.contract.projectId), result.currentApproval, nextExecution),
+  };
+}
+
+const outcomeStatus: Readonly<Record<ExecutorOutcome, MissionLifecycleState>> = {
+  VERIFIED: "VERIFIED",
+  FAILED: "FAILED",
+  PARTIAL: "PARTIAL",
+  INCONCLUSIVE: "REQUIRES_REVIEW",
+  NO_DEFECT_FOUND: "NO_DEFECT_FOUND",
+  BUDGET_EXHAUSTED: "BUDGET_EXHAUSTED",
+  INTERRUPTED: "INTERRUPTED",
+  REQUIRES_REVIEW: "REQUIRES_REVIEW",
+};
+
+export function completeMissionExecution(result: MissionControlResult, executorResult: ExecutorResult): MissionControlResult {
+  const execution = result.execution;
+  if (!execution || result.mission.status !== "EXECUTING") throw new Error("Mission is not executing.");
+  const status = outcomeStatus[executorResult.outcome];
+  const missionOutcomeVerified = executorResult.outcome === "VERIFIED" && executorResult.missionOutcomeVerified && executorResult.verifier?.verdict === "VERIFIED" && executorResult.verifier.claim === "DEFECT_FIXED";
+  const nextExecution: MissionExecution = { ...execution, result: executorResult };
+  const snapshot = executorSnapshot(result.snapshot, nextExecution);
+  const stages = buildMissionStages(snapshot, result.understanding, result.currentApproval, nextExecution);
+  const finalEvent: MissionEvent = {
+    eventId: createBuntyId("EVT", `${runKeyOf(result.mission.runId)}F${status}`),
+    runId: result.mission.runId,
+    traceId: result.mission.traceId,
+    timestamp: executorResult.completedAt,
+    type: `MISSION_${status}`,
+    state: status,
+    detail: executorResult.verifier ? `Verifier ${executorResult.verifier.verdict}: ${executorResult.verifier.reasons.join("; ")}` : executorResult.problemFound,
+  };
+  return {
+    ...result,
+    execution: nextExecution,
+    snapshot,
+    stages,
+    mission: {
+      ...result.mission,
+      status,
+      currentStage: stages.at(-1)?.label ?? result.mission.currentStage,
+      verifierResult: executorResult.verifier?.verdict ?? "NOT_RUN",
+      runtimePathVerified: !executorResult.error,
+      missionOutcomeVerified,
+    },
+    events: [...result.events, finalEvent],
+    records: buildRecordDetails(snapshot, resolveMissionPrincipal(result.contract.projectId), result.currentApproval, nextExecution),
+  };
+}
+
+export function recoverInterruptedMission(result: MissionControlResult, recoveredAt = new Date().toISOString()): MissionControlResult {
+  if (result.mission.status !== "EXECUTING" || !result.execution) return result;
+  const states = result.execution.stageStates;
+  const hasWorkEvidence = Boolean(states.APPLYING_PATCH || states.TESTING || states.VERIFYING);
+  const status: MissionLifecycleState = hasWorkEvidence ? "REQUIRES_REVIEW" : "INTERRUPTED";
+  const stageStates = Object.fromEntries(Object.entries(states).map(([stage, state]) => [stage, state === "RUNNING" ? "FAILED" : state])) as MissionExecution["stageStates"];
+  const recovery = hasWorkEvidence
+    ? "The server stopped after the executor modified or tested the worktree. The worktree and evidence are preserved for human review."
+    : "The server stopped before the executor changed any code. The worktree is preserved; the mission can be resubmitted.";
+  const nextExecution: MissionExecution = { ...result.execution, stageStates, recovery };
+  const snapshot = executorSnapshot(result.snapshot, nextExecution, status);
+  const stages = buildMissionStages(snapshot, result.understanding, result.currentApproval, nextExecution);
+  const event: MissionEvent = {
+    eventId: createBuntyId("EVT", `${runKeyOf(result.mission.runId)}R${status}`),
+    runId: result.mission.runId,
+    traceId: result.mission.traceId,
+    timestamp: recoveredAt,
+    type: "MISSION_RECOVERED_AFTER_RESTART",
+    state: status,
+    detail: recovery,
+  };
+  return {
+    ...result,
+    execution: nextExecution,
+    snapshot,
+    stages,
+    mission: { ...result.mission, status, verifierResult: "NOT_RUN", runtimePathVerified: false, missionOutcomeVerified: false },
+    events: [...result.events, event],
+    records: buildRecordDetails(snapshot, resolveMissionPrincipal(result.contract.projectId), result.currentApproval, nextExecution),
+  };
+}
+
+const planningTaskTitles = ["compile", "create context", "plan"];
+
+function isPlanningTask(task: TaskRecord): boolean {
+  return planningTaskTitles.some((title) => task.title.toLowerCase().includes(title));
+}
+
+function runtimeOnlySnapshot(snapshot: Phase1RunSnapshot): Phase1RunSnapshot {
+  return {
+    ...snapshot,
+    goal: { ...snapshot.goal, state: "NEEDS_HUMAN" },
+    tasks: snapshot.tasks.map((task) => (isPlanningTask(task) ? task : { ...task, state: "SKIPPED" })),
+    evidence: snapshot.evidence.filter((item) => item.type === "TASK_GRAPH" || item.type === "SANDBOX" || item.type === "SECURITY"),
+  };
+}
+
+const executorAgents: Readonly<Record<ExecutorStageName, TaskRecord["ownerAgent"]>> = {
+  INSPECTING_REPOSITORY: "DEVELOPER",
+  REPRODUCING_PROBLEM: "QA",
+  ANALYZING_ROOT_CAUSE: "DEVELOPER",
+  APPLYING_PATCH: "DEVELOPER",
+  TESTING: "QA",
+  VERIFYING: "VERIFIER",
+};
+
+function executorSnapshot(base: Phase1RunSnapshot, execution: MissionExecution, recoveredStatus?: MissionLifecycleState): Phase1RunSnapshot {
+  const runId = base.run.id;
+  const planning = base.tasks.filter(isPlanningTask);
+  const lastPlanning = planning.at(-1)?.id;
+  const executorTasks: TaskRecord[] = executorStageOrder.map((stageName, index) => {
+    const state = execution.stageStates[stageName];
+    const previous = index === 0 ? lastPlanning : executorTaskId(runId, executorStageOrder[index - 1] as ExecutorStageName);
+    return {
+      id: executorTaskId(runId, stageName),
+      ...(base.run.tenantId ? { tenantId: base.run.tenantId } : {}),
+      ...(base.run.projectId ? { projectId: base.run.projectId } : {}),
+      title: executorStageLabels[stageName],
+      ownerAgent: executorAgents[stageName],
+      state: state === "RUNNING" ? "RUNNING" : state === "PASSED" ? "PASSED" : state === "FAILED" ? "FAILED" : state === "SKIPPED" ? "SKIPPED" : execution.result || recoveredStatus ? "SKIPPED" : "PENDING",
+      dependsOn: previous ? [previous] : [],
+    };
+  });
+  const outcome = execution.result?.outcome;
+  const executorEvidence = (execution.result?.evidence ?? []).map((item) => ({
+    id: item.id,
+    ...(base.run.tenantId ? { tenantId: base.run.tenantId } : {}),
+    ...(base.run.projectId ? { projectId: base.run.projectId } : {}),
+    ...(base.principal?.userId ? { ownerUserId: base.principal.userId } : {}),
+    type: item.type,
+    title: item.title,
+    summary: item.summary,
+    refs: item.refs,
+  }));
+  const tasks = [...planning, ...executorTasks];
+  const finished = Boolean(outcome) || Boolean(recoveredStatus);
+  return {
+    ...base,
+    goal: {
+      ...base.goal,
+      state: !finished ? "RUNNING" : outcome === "VERIFIED" ? "PASSED" : outcome === "NO_DEFECT_FOUND" ? "CLOSED" : outcome === "FAILED" || outcome === "BUDGET_EXHAUSTED" ? "FAILED" : "NEEDS_HUMAN",
+    },
+    run: {
+      ...base.run,
+      state: !finished ? "EXECUTING" : outcome === "VERIFIED" || outcome === "NO_DEFECT_FOUND" ? "PASSED" : "FAILED",
+      taskIds: tasks.map((task) => task.id),
+    },
+    tasks,
+    evidence: [...base.evidence.filter((item) => item.type === "TASK_GRAPH"), ...executorEvidence],
+    verifierResult: execution.result?.verifier?.verdict === "VERIFIED" ? "PASSED" : "FAILED",
+  };
 }
 
 function requireAuthorization(principal: AuthenticatedPrincipal, action: AuthAction, kind: ResourceKind, resourceId: string, projectId: BuntyId<"PRJ">): void {
@@ -374,7 +644,7 @@ function buildUnderstanding(command: string, mode: CommandMode, project: Registe
       : [];
   return {
     project,
-    title: missionTitle(command, mode),
+    title: missionTitle(command, mode, project),
     goal: command,
     allowedActions: mode === "EXECUTE" ? project.allowedOperations : ["read authorized records", "explain current state", "produce a plan"],
     restrictedActions: project.restrictedOperations,
@@ -387,21 +657,57 @@ function buildUnderstanding(command: string, mode: CommandMode, project: Registe
   };
 }
 
-function buildMissionStages(snapshot: Phase1RunSnapshot, understanding: MissionUnderstanding, approval?: MissionApproval): readonly MissionStage[] {
+const stageEvidenceTypes: Readonly<Record<ExecutorStageName, EvidenceRecord["type"]>> = {
+  INSPECTING_REPOSITORY: "INSPECTION",
+  REPRODUCING_PROBLEM: "REPRODUCTION",
+  ANALYZING_ROOT_CAUSE: "ROOT_CAUSE",
+  APPLYING_PATCH: "CODE_CHANGE",
+  TESTING: "BUILD_TEST",
+  VERIFYING: "VERIFIER",
+};
+
+function buildMissionStages(snapshot: Phase1RunSnapshot, understanding: MissionUnderstanding, approval?: MissionApproval, execution?: MissionExecution): readonly MissionStage[] {
   const byTitle = (match: string): TaskRecord | undefined => snapshot.tasks.find((task) => task.title.toLowerCase().includes(match));
   const evidenceByType = (type: EvidenceRecord["type"]): EvidenceRecord | undefined => snapshot.evidence.find((item) => item.type === type);
   const waiting = approval?.state === "REQUESTED";
   const deniedOrCancelled = approval?.state === "DENIED" || approval?.state === "CANCELLED";
   const blocked = waiting || deniedOrCancelled || approval?.policyDecision === "BLOCKED_UNSUPPORTED_CAPABILITY";
-  const approvalState: MissionStageState = deniedOrCancelled ? "FAILED" : waiting ? "WAITING_FOR_APPROVAL" : "PASSED";
-  const afterApprovalState: MissionStageState = blocked ? "NOT_STARTED" : "PASSED";
-  return [
+  const approvalState: MissionStageState = deniedOrCancelled ? "FAILED" : waiting ? "WAITING_FOR_APPROVAL" : approval ? "PASSED" : "SKIPPED";
+  const approvalSummary =
+    approval?.state === "GRANTED"
+      ? "Human approval granted for local reversible code change."
+      : approval?.state === "DENIED"
+        ? "Approval rejected; execution remains stopped."
+        : approval?.state === "CANCELLED"
+          ? "Mission cancelled before code execution."
+          : approval
+            ? "No code has been changed yet. Local reversible write approval is required."
+            : "No approval was required for this read-only request.";
+  const leading = [
     stage("Understanding", "PASSED", byTitle("compile"), evidenceByType("TASK_GRAPH"), "Command resolved into authenticated BUNTY goal and project scope."),
-    stage("Planning", "PASSED", byTitle("plan"), evidenceByType("TASK_GRAPH"), "Dependency-aware Phase 1 task graph is present."),
-    stage("Approval required", approvalState, byTitle("create context"), evidenceByType("SECURITY"), approval?.state === "GRANTED" ? "Human approval granted for local reversible code change." : approval?.state === "DENIED" ? "Approval rejected; execution remains stopped." : approval?.state === "CANCELLED" ? "Mission cancelled before code execution." : "No code has been changed yet. Local reversible write approval is required."),
-    stage("Executing", afterApprovalState, byTitle("sandbox change"), evidenceByType("CODE_CHANGE"), blocked ? "Execution has not started." : "Controlled Phase 1 execution path completed."),
-    stage("Testing", afterApprovalState, byTitle("qa browser"), evidenceByType("BUILD_TEST"), blocked ? "Tests are not started." : "Build/test/QA evidence is linked."),
-    stage("Verification", blocked ? "NOT_STARTED" : snapshot.verifierResult === "PASSED" ? "PASSED" : "FAILED", byTitle("security verifier"), evidenceByType("VERIFIER"), blocked ? "Verification is waiting for execution." : `Verifier result: ${snapshot.verifierResult}.`),
+    stage("Planning", "PASSED", byTitle("plan"), evidenceByType("TASK_GRAPH"), "Dependency-aware task graph is present."),
+    stage("Approval required", approvalState, byTitle("create context"), evidenceByType("SECURITY"), approvalSummary),
+  ];
+
+  if (understanding.project.executor === "ENGINEERING_EXECUTOR_V1") {
+    return [
+      ...leading,
+      ...executorStageOrder.map((stageName) => {
+        const state = execution?.stageStates[stageName];
+        const mapped: MissionStageState = state ?? (blocked || !execution ? "NOT_STARTED" : execution.result || execution.recovery ? "SKIPPED" : "NOT_STARTED");
+        const summary = execution?.stageDetails[stageName] ?? (blocked ? "Waiting for approval; nothing has run." : execution?.result || execution?.recovery ? "Not needed for this outcome." : execution ? "Queued." : "Only EXECUTE missions run the engineering executor.");
+        const task = snapshot.tasks.find((item) => item.id === executorTaskId(snapshot.run.id, stageName));
+        return stage(executorStageLabels[stageName], mapped, task, evidenceByType(stageEvidenceTypes[stageName]), summary);
+      }),
+    ];
+  }
+
+  const notImplemented = "Real code execution is not implemented for this project; no code was changed.";
+  return [
+    ...leading,
+    stage("Executing", blocked ? "NOT_STARTED" : "SKIPPED", byTitle("sandbox change"), undefined, blocked ? "Execution has not started." : notImplemented),
+    stage("Testing", blocked ? "NOT_STARTED" : "SKIPPED", byTitle("qa browser"), undefined, blocked ? "Tests are not started." : "No tests were run for this mission."),
+    stage("Verification", blocked ? "NOT_STARTED" : "SKIPPED", byTitle("security verifier"), undefined, blocked ? "Verification is waiting for execution." : "Mission outcome is not verified; only the runtime path completed."),
   ];
 }
 
@@ -419,8 +725,7 @@ function missionStatus(snapshot: Phase1RunSnapshot, understanding: MissionUnders
   if (approval?.state === "REQUESTED") return "WAITING_FOR_APPROVAL";
   if (approval?.state === "DENIED" || approval?.state === "CANCELLED") return "CANCELLED";
   if (approval?.policyDecision === "BLOCKED_UNSUPPORTED_CAPABILITY") return "WAITING_FOR_APPROVAL";
-  if (snapshot.verifierResult === "PASSED") return "VERIFIED";
-  return "FAILED";
+  return snapshot.run.state === "FAILED" ? "FAILED" : "EXECUTION_NOT_IMPLEMENTED";
 }
 
 function buildMissionEvents(snapshot: Phase1RunSnapshot, stages: readonly MissionStage[], startedAt: string): readonly MissionEvent[] {
@@ -436,7 +741,75 @@ function buildMissionEvents(snapshot: Phase1RunSnapshot, stages: readonly Missio
   }));
 }
 
-function buildRecordDetails(snapshot: Phase1RunSnapshot, principal: AuthenticatedPrincipal, currentApproval?: MissionApproval): readonly RecordDetail[] {
+function buildRecordDetails(snapshot: Phase1RunSnapshot, principal: AuthenticatedPrincipal, currentApproval?: MissionApproval, execution?: MissionExecution): readonly RecordDetail[] {
+  const base = buildBaseRecordDetails(snapshot, principal, currentApproval);
+  const result = execution?.result;
+  if (!result) return base;
+  const runId = snapshot.run.id;
+  const traceId = snapshot.run.traceId;
+  const projectId = snapshot.run.projectId;
+  const detailedEvidence = new Map<string, readonly (readonly [string, string])[]>();
+  const tests = [...(result.reproduction ? [result.reproduction] : []), ...result.testsRun];
+  for (const test of tests) {
+    detailedEvidence.set(test.testId, [
+      ["Command", test.command],
+      ["Exit code", String(test.exitCode)],
+      ["Duration", `${test.durationMs} ms`],
+      ["Tests", test.tests === undefined ? "NOT_REPORTED" : `${test.tests} total, ${test.pass ?? 0} pass, ${test.fail ?? 0} fail`],
+      ["Failing tests", test.failingTests.join("; ") || "NONE"],
+      ["Isolation", test.isolation],
+      ["Output excerpt", test.outputExcerpt],
+    ]);
+  }
+  if (result.verifier) {
+    detailedEvidence.set(result.verifier.evidenceId, [
+      ["Verdict", result.verifier.verdict],
+      ["Claim", result.verifier.claim],
+      ...result.verifier.checks.map((check) => [check.name, `${check.passed ? "PASS" : "FAIL"} — ${check.detail}`] as const),
+    ]);
+  }
+  const records = base.map((record) => {
+    const extra = detailedEvidence.get(record.id);
+    return extra ? { ...record, fields: [...record.fields, ...extra.map(([label, value]) => ({ label, value }))] } : record;
+  });
+  for (const file of result.filesChanged) {
+    records.push(
+      authorizeRecord(principal, "ARTIFACT_READ", "ARTIFACT", file.fileId, "files", "MODIFIED", `${file.path}: ${file.reason}`, projectId, runId, traceId, [executorTaskId(runId, "APPLYING_PATCH")], [], result.evidence.filter((item) => item.refs.includes(file.fileId)).map((item) => item.id), [
+        ["Path", file.path],
+        ["Reason", file.reason],
+        ["Lines", `+${file.additions} / -${file.deletions}`],
+        ["Worktree branch", result.workspace?.branch ?? "NOT_REPORTED"],
+        ["Source commit", result.workspace?.sourceCommit ?? "NOT_REPORTED"],
+      ], principal.userId),
+    );
+  }
+  if (result.rootCause) {
+    const finding = result.rootCause;
+    records.push(
+      authorizeRecord(principal, "EVIDENCE_READ", "EVIDENCE", finding.findingId, "findings", finding.status, finding.summary, projectId, runId, traceId, [executorTaskId(runId, "ANALYZING_ROOT_CAUSE")], [], finding.supportingEvidenceIds, [
+        ["Affected files", finding.affectedFiles.join(", ") || "NONE"],
+        ["Reasoning", finding.reasoning],
+        ["Confidence", finding.confidence.toFixed(2)],
+        ["Status", finding.status],
+      ], principal.userId),
+    );
+  }
+  for (const toolId of [...new Set(result.tools.map((tool) => tool.toolId))]) {
+    const calls = result.tools.filter((tool) => tool.toolId === toolId);
+    if (records.some((record) => record.id === toolId)) continue;
+    records.push(
+      authorizeRecord(principal, "ARTIFACT_READ", "TOOL", toolId, "tools", calls.every((call) => call.allowed) ? "ALLOWED" : "PARTIALLY_DENIED", `Executor tool used ${calls.length} time(s) in ${runId}`, projectId, runId, traceId, [runId], [], [], [
+        ["Scope", calls[0]?.scope ?? "NOT_REPORTED"],
+        ["Allowed calls", String(calls.filter((call) => call.allowed).length)],
+        ["Denied calls", String(calls.filter((call) => !call.allowed).length)],
+        ["Recent", calls.slice(-5).map((call) => `${call.allowed ? "ALLOW" : "DENY"} ${call.summary}`).join("; ")],
+      ]),
+    );
+  }
+  return records;
+}
+
+function buildBaseRecordDetails(snapshot: Phase1RunSnapshot, principal: AuthenticatedPrincipal, currentApproval?: MissionApproval): RecordDetail[] {
   const records: RecordDetail[] = [
     authorizeRecord(principal, "GOAL_READ", "GOAL", snapshot.goal.id, "goals", snapshot.goal.state, snapshot.goal.command, snapshot.goal.projectId, snapshot.run.id, snapshot.run.traceId, [], [snapshot.run.id], snapshot.goal.requirements.map((item) => item.id), [
       ["Owner", snapshot.goal.ownerUserId ?? principal.userId],
@@ -502,7 +875,12 @@ function buildCurrentApproval(snapshot: Phase1RunSnapshot, understanding: Missio
     state: "REQUESTED",
     actionClass: understanding.riskCategory === "REVERSIBLE_WRITE" ? "REVERSIBLE_WRITE" : "EXTERNAL_COMMUNICATION",
     scope: understanding.project.id,
-    requestedAction: understanding.riskCategory === "REVERSIBLE_WRITE" ? "Modify source files inside the authorized BUNTY project workspace." : `Requested ${understanding.riskCategory} capability.`,
+    requestedAction:
+      understanding.riskCategory !== "REVERSIBLE_WRITE"
+        ? `Requested ${understanding.riskCategory} capability.`
+        : understanding.project.executor === "ENGINEERING_EXECUTOR_V1"
+          ? `Modify source files in an isolated Git worktree of ${understanding.project.name}.`
+          : "Modify source files inside the authorized BUNTY project workspace.",
     capability: understanding.riskCategory,
     reason: understanding.riskCategory === "REVERSIBLE_WRITE" ? "Source-code modification is required to continue." : understanding.riskReason,
     restrictions: ["No deployment", "No external communication", "No other project access", "No security-policy modification"],
@@ -539,8 +917,9 @@ function withMissionDecision(
   eventDetail: string,
   decidedAt: string,
   principal: AuthenticatedPrincipal,
+  extras: { readonly runtimePathVerified: boolean; readonly missionOutcomeVerified: boolean; readonly execution?: MissionExecution } = { runtimePathVerified: false, missionOutcomeVerified: false },
 ): MissionControlResult {
-  const stages = buildMissionStages(snapshot, result.understanding, approval);
+  const stages = buildMissionStages(snapshot, result.understanding, approval, extras.execution);
   const decisionEvent: MissionEvent = {
     eventId: createBuntyId("EVT", `${result.mission.runId}:${approval?.id ?? "cancel"}:${eventType}:${decidedAt}`),
     runId: result.mission.runId,
@@ -562,15 +941,18 @@ function withMissionDecision(
       state: stageItem.state,
       detail: stageItem.summary,
     }));
-  const records = buildRecordDetails(snapshot, principal, approval);
+  const records = buildRecordDetails(snapshot, principal, approval, extras.execution);
   return {
     ...result,
     ...(approval ? { currentApproval: approval } : {}),
+    ...(extras.execution ? { execution: extras.execution } : {}),
     mission: {
       ...result.mission,
       status,
       currentStage: stages.find((stageItem) => stageItem.state === "RUNNING" || stageItem.state === "WAITING_FOR_APPROVAL")?.label ?? stages.at(-1)?.label ?? result.mission.currentStage,
-      verifierResult: status === "VERIFIED" || status === "FAILED" ? snapshot.verifierResult : "NOT_RUN",
+      verifierResult: "NOT_RUN",
+      runtimePathVerified: extras.runtimePathVerified,
+      missionOutcomeVerified: extras.missionOutcomeVerified,
     },
     stages,
     events: [...result.events, decisionEvent, ...stageEvents],
@@ -606,8 +988,13 @@ function riskReason(category: MissionUnderstanding["riskCategory"], mode: Comman
   return "The request asks for physical device or sensor authority.";
 }
 
-function missionTitle(command: string, mode: CommandMode): string {
+function missionTitle(command: string, mode: CommandMode, project: RegisteredProject): string {
   const lower = command.toLowerCase();
+  if (project.executor === "ENGINEERING_EXECUTOR_V1") {
+    if (mode === "EXECUTE" && /\b(failing test|defect|bug|fix|repair)\b/.test(lower)) return `Find and fix one reproducible defect in ${project.name}`;
+    if (mode === "EXECUTE") return `Complete a controlled code mission in ${project.name}`;
+    return `Inspect ${project.name}`;
+  }
   if (mode === "EXECUTE" && /\b(failing test|defect|fix|repair)\b/.test(lower)) return "Find and fix one reproducible BUNTY defect";
   if (mode === "EXECUTE") return "Complete a controlled BUNTY code mission";
   if (mode === "PLAN") return "Plan the next BUNTY mission";

@@ -99,6 +99,7 @@ export interface CommandCenterModel {
   readonly currentApproval?: MissionControlResult["currentApproval"];
   readonly missionStages: readonly MissionStage[];
   readonly missionEvents: MissionControlResult["events"];
+  readonly execution?: MissionControlResult["execution"];
   readonly records: readonly RecordDetail[];
   readonly liveUpdates: {
     readonly transport: "SSE";
@@ -411,6 +412,7 @@ export function buildCommandCenterModel(root = process.cwd(), liveMission?: Miss
     ...(missionControl.currentApproval ? { currentApproval: missionControl.currentApproval } : {}),
     missionStages: missionControl.stages,
     missionEvents: missionControl.events,
+    ...(missionControl.execution ? { execution: missionControl.execution } : {}),
     records: [...missionControl.records, ...additionalRecords],
     liveUpdates: {
       transport: "SSE",
