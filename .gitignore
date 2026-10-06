@@ -70,6 +70,8 @@ backup/
 *.tar.gz
 *.tgz
 *.rar
+!apps/web/app/backups/
+!apps/web/app/backups/**
 
 # Donor/reference packs and generated artifact bundles
 SRPAILABS_BUNTY_ENGINEERING_PACK_v0.4_FINAL_DEEP/

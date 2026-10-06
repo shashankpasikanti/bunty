@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BuntyCore } from "../dist/packages/domain/src/index.js";
+import { BuntyCore, createDevelopmentPrincipal } from "../dist/packages/domain/src/index.js";
 import { SandboxAdapter } from "../dist/services/sandbox/src/sandbox-adapter.js";
 import { ModelRegistry } from "../dist/intelligence/models/src/index.js";
 
@@ -12,9 +12,11 @@ const sandboxRoot = join(artifactRoot, "sandboxes");
 mkdirSync(evidenceDir, { recursive: true });
 mkdirSync(sandboxRoot, { recursive: true });
 
+const principal = createDevelopmentPrincipal();
 const snapshot = new BuntyCore().submitCommand({
   command: "Fix one scoped issue in an existing web project and prove it across desktop tablet mobile",
-  projectId: "PRJ-PHASE1",
+  principal,
+  requestedProjectId: "PRJ-PHASE1000",
 });
 const sandbox = new SandboxAdapter(sandboxRoot).createWorkspace(snapshot.run.id);
 const modelRoute = new ModelRegistry().route({ operation: "planning", risk: "LOW" });

@@ -64,8 +64,10 @@ test("security standard: API service rejects unsafe command payloads before BUNT
   );
 });
 
-test("security standard: Command Center reports dependency audit separately from overall security posture", () => {
+test("security standard: Command Center separates local controls from production readiness", () => {
   const model = buildCommandCenterModel();
-  assert.equal(model.status.security, "DEGRADED");
+  assert.equal(model.status.security, "HEALTHY");
+  assert.equal(model.status.productionReadiness, "NOT_PROVEN");
   assert.equal(model.pages.health.rows.some((row) => row.id === "dependency-audit" && row.status === "HEALTHY"), true);
+  assert.equal(model.pages.health.rows.some((row) => row.id === "production-readiness" && row.status === "NOT_CONFIGURED"), true);
 });

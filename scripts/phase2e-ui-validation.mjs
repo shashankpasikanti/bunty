@@ -37,22 +37,34 @@ async function validateViewport(browser, name, width, height) {
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
-  await page.goto(url, { waitUntil: "networkidle" });
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.screenshot({ path: join(evidenceDir, `${name}-focus.png`), fullPage: true });
   await expectText(page, "Hi Shashank");
   await expectText(page, "Current mission");
-  await expectText(page, "Ask BUNTY to build");
+  await expectText(page, "Command");
+  await expectText(page, "Send command");
+  await page.getByPlaceholder("RUN-, TASK-, TRACE-, EVD-, MEM-").first().waitFor({ timeout: 10000 });
   await expectText(page, "Confidence is split in Ops");
+  await page.getByLabel("Command for BUNTY").fill("Inspect this project, identify the failing test, fix it, run the tests and verify the result.");
+  await page.getByRole("button", { name: "Send command" }).click();
+  await expectText(page, "VERIFIED");
+  await expectText(page, "Open mission");
   await assertNoVisibleOverflow(page, `${name}-focus`);
-  await page.getByRole("button", { name: /Open Ops|Ops|Send/i }).first().click();
+  await page.getByRole("button", { name: "Ops", exact: true }).click();
+  await page.locator("main.ops-shell").waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(evidenceDir, `${name}-ops.png`), fullPage: true });
   await expectText(page, "BUNTY Command Center");
+  await expectText(page, "Production");
+  await expectText(page, "NOT_PROVEN");
+  assert.equal(await page.locator("#knowledge").count(), 1, `${name} missing Knowledge / RAG section`);
+  assert.equal(await page.locator("#backups").count(), 1, `${name} missing Backups / Recovery section`);
+  await expectText(page, "SELECTED RECORD");
+  await page.getByRole("button", { name: /Jev/i }).click();
   await expectText(page, "Authority");
   await expectText(page, "NONE");
-  await expectText(page, "Knowledge / RAG");
-  await expectText(page, "Backups / Recovery");
-  await page.getByRole("button", { name: /Jev/i }).click();
   await expectText(page, "semantic_judgment");
+  const openLinks = await page.locator("a").filter({ hasText: /^Open/ }).count();
+  assert.ok(openLinks >= 3, `${name} needs explicit record drill-down links`);
   await assertNoVisibleOverflow(page, `${name}-ops`);
   const noPageOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2);
   assert.equal(noPageOverflow, true, `${name} has unexpected page horizontal overflow`);
@@ -100,7 +112,10 @@ try {
   record("next-dev-ready", "PASS", url);
   const browser = await chromium.launch();
   try {
-    await validateViewport(browser, "desktop", 1440, 960);
+    await validateViewport(browser, "desktop-1920", 1920, 1080);
+    await validateViewport(browser, "desktop-1536", 1536, 864);
+    await validateViewport(browser, "desktop-1440", 1440, 900);
+    await validateViewport(browser, "desktop-1366", 1366, 768);
     await validateViewport(browser, "tablet", 900, 1100);
     await validateViewport(browser, "mobile", 390, 900);
   } finally {

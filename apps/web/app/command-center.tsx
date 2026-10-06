@@ -1,7 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { CommandCenterModel, UiGraphNode, UiTable } from "../../../packages/ui/src/index";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type {
+  CommandCenterModel,
+  CommandMode,
+  MissionControlResult,
+  MissionEvent,
+  MissionStage,
+  RecordDetail,
+  UiGraphNode,
+  UiTable,
+} from "../../../packages/ui/src/index";
 
 const sections = [
   ["command", "Command Center"],
@@ -22,19 +32,40 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
   const [viewMode, setViewMode] = useState<"focus" | "ops">("focus");
   const [selectedNodeId, setSelectedNodeId] = useState(model.graph.nodes[0]?.id ?? "");
   const [eventFilter, setEventFilter] = useState("");
+  const [missionResponse, setMissionResponse] = useState<MissionApiResponse | undefined>();
+  const [streamedEvents, setStreamedEvents] = useState<readonly MissionEvent[]>([]);
+  const handleMissionAccepted = useCallback((response: MissionApiResponse) => {
+    setMissionResponse(response);
+    setStreamedEvents([]);
+  }, []);
+  const handleStreamEvent = useCallback((event: MissionEvent) => {
+    setStreamedEvents((current) => [...current.filter((item) => item.eventId !== event.eventId), event]);
+  }, []);
+  const records = useMemo(() => mergeRecords(model.records, missionResponse?.records ?? []), [model.records, missionResponse?.records]);
   const selectedNode = model.graph.nodes.find((node) => node.id === selectedNodeId) ?? model.graph.nodes[0];
+  const selectedRecord = selectedNode ? records.find((record) => record.id === selectedNode.id) : undefined;
+  const missionEvents = streamedEvents.length > 0 ? streamedEvents : (missionResponse?.events ?? []);
   const filteredEvents = useMemo(
     () =>
-      model.activity.filter((event) => {
+      [...missionEvents.map(eventToActivity), ...model.activity].filter((event) => {
         const query = eventFilter.trim().toLowerCase();
         if (query.length === 0) return true;
         return `${event.type} ${event.status} ${event.correlation} ${event.detail}`.toLowerCase().includes(query);
       }),
-    [eventFilter, model.activity],
+    [eventFilter, missionEvents, model.activity],
   );
 
   if (viewMode === "focus") {
-    return <FocusMode model={model} onOpenOps={() => setViewMode("ops")} />;
+    return (
+      <FocusMode
+        model={model}
+        missionResponse={missionResponse}
+        streamedEvents={streamedEvents}
+        onMissionAccepted={handleMissionAccepted}
+        onStreamEvent={handleStreamEvent}
+        onOpenOps={() => setViewMode("ops")}
+      />
+    );
   }
 
   return (
@@ -44,7 +75,7 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
           <BrandMark />
           <div>
             <strong>BUNTY</strong>
-            <small>Command Center V1</small>
+            <small>Mission UX V2</small>
           </div>
         </div>
         <button className="mode-switch" type="button" onClick={() => setViewMode("focus")}>
@@ -78,36 +109,44 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
           </div>
           <div className="top-status-grid">
             <StatusTile label="BUNTY" value={model.status.bunty} />
-            <StatusTile label="System" value={model.status.systemHealth} />
+            <StatusTile label="Local health" value={model.status.systemHealth} />
             <StatusTile label="Backup" value={model.status.backup} />
-            <StatusTile label="Security" value={model.status.security} />
+            <StatusTile label="Security controls" value={model.status.security} />
+            <StatusTile label="Production" value={model.status.productionReadiness} forceTone="neutral" />
             <StatusTile label="Jev authority" value={model.status.jevAuthority} forceTone="neutral" />
           </div>
+          <GlobalIdSearch records={records} />
         </header>
+
+        <MissionPanel
+          mission={missionResponse?.mission ?? model.mission}
+          understanding={missionResponse?.understanding ?? model.understanding}
+          stages={missionResponse?.stages ?? model.missionStages}
+        />
 
         <section className="workbench" id="graph" aria-label="Live intelligence graph">
           <div className="graph-panel">
             <SectionTitle title="Runs / Live Graph" meta={`${model.graph.nodes.length} nodes / ${model.graph.edges.length} references`} />
             <div className="trace-rail" role="list" aria-label="Run graph nodes">
               {model.graph.nodes.map((node, index) => (
-                <button
+                <article
                   className={`trace-node ${node.id === selectedNode?.id ? "selected" : ""}`}
                   key={node.id}
-                  onClick={() => setSelectedNodeId(node.id)}
-                  type="button"
-                  aria-pressed={node.id === selectedNode?.id}
                 >
-                  <span className="node-index">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="node-kind">{node.kind}</span>
-                  <strong>{node.label}</strong>
-                  <small>{node.status}</small>
-                </button>
+                  <button type="button" onClick={() => setSelectedNodeId(node.id)} aria-pressed={node.id === selectedNode?.id}>
+                    <span className="node-index">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="node-kind">{node.kind}</span>
+                    <strong>{node.label}</strong>
+                    <small>{node.status}</small>
+                  </button>
+                  {recordHrefForId(node.id, records) ? <Link href={recordHrefForId(node.id, records) ?? "#"}>Open</Link> : <span className="not-available">Preview only</span>}
+                </article>
               ))}
             </div>
           </div>
 
           <aside className="inspector" aria-label="Selected node inspector">
-            {selectedNode === undefined ? <EmptyState title="No node selected" detail="EMPTY" /> : <NodeInspector node={selectedNode} />}
+            {selectedNode === undefined ? <EmptyState title="No node selected" detail="EMPTY" /> : <NodeInspector node={selectedNode} record={selectedRecord} records={records} />}
           </aside>
         </section>
 
@@ -120,8 +159,8 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
             </label>
           </div>
           <div className="event-stream">
-            {filteredEvents.map((event) => (
-              <article className="event-row" key={event.id}>
+            {filteredEvents.map((event, index) => (
+              <article className="event-row" key={`${event.id}-${index}`}>
                 <span className={`status-dot ${toneForStatus(event.status)}`} />
                 <strong>{event.type}</strong>
                 <span>{event.status}</span>
@@ -132,15 +171,15 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
           </div>
         </section>
 
-        <DashboardTable id="context" title="Context" table={model.pages.context} />
-        <DashboardTable id="knowledge" title="Knowledge / RAG" table={model.pages.knowledge} />
-        <DashboardTable id="memory" title="Memory" table={model.pages.memory} />
-        <DashboardTable id="evidence" title="Evidence" table={model.pages.evidence} initialLimit={8} />
-        <DashboardTable id="decisions" title="Decision Intelligence" table={model.pages.decisions} />
-        <DashboardTable id="tools" title="Tools / MCP" table={model.pages.tools} />
-        <DashboardTable id="approvals" title="Approvals" table={model.pages.approvals} />
-        <DashboardTable id="backups" title="Backups / Recovery" table={model.pages.backups} />
-        <DashboardTable id="health" title="System Health" table={model.pages.health} />
+        <DashboardTable id="context" title="Context" table={model.pages.context} records={records} />
+        <DashboardTable id="knowledge" title="Knowledge / RAG" table={model.pages.knowledge} records={records} />
+        <DashboardTable id="memory" title="Memory" table={model.pages.memory} records={records} />
+        <DashboardTable id="evidence" title="Evidence" table={model.pages.evidence} records={records} initialLimit={8} />
+        <DashboardTable id="decisions" title="Decision Intelligence" table={model.pages.decisions} records={records} />
+        <DashboardTable id="tools" title="Tools / MCP" table={model.pages.tools} records={records} />
+        <DashboardTable id="approvals" title="Approvals" table={model.pages.approvals} records={records} />
+        <DashboardTable id="backups" title="Backups / Recovery" table={model.pages.backups} records={records} />
+        <DashboardTable id="health" title="System Health" table={model.pages.health} records={records} />
 
         <section className="settings-grid" id="settings">
           <SectionTitle title="Settings" meta="Phase boundaries" />
@@ -154,13 +193,78 @@ export function CommandCenter({ model }: Readonly<{ model: CommandCenterModel }>
   );
 }
 
-function FocusMode({ model, onOpenOps }: Readonly<{ model: CommandCenterModel; onOpenOps: () => void }>) {
+interface MissionApiResponse {
+  readonly status: "ACCEPTED";
+  readonly contract: MissionControlResult["contract"];
+  readonly mission: MissionControlResult["mission"];
+  readonly understanding: MissionControlResult["understanding"];
+  readonly stages: readonly MissionStage[];
+  readonly events: readonly MissionEvent[];
+  readonly records: readonly RecordDetail[];
+}
+
+function FocusMode({
+  model,
+  missionResponse,
+  streamedEvents,
+  onMissionAccepted,
+  onStreamEvent,
+  onOpenOps,
+}: Readonly<{
+  model: CommandCenterModel;
+  missionResponse: MissionApiResponse | undefined;
+  streamedEvents: readonly MissionEvent[];
+  onMissionAccepted: (response: MissionApiResponse) => void;
+  onStreamEvent: (event: MissionEvent) => void;
+  onOpenOps: () => void;
+}>) {
+  const [command, setCommand] = useState("Inspect this project, identify the failing test, fix it, run the tests and verify the result.");
+  const [mode, setMode] = useState<CommandMode>("EXECUTE");
+  const [projectId, setProjectId] = useState(model.activeProject);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
   const goalNode = model.graph.nodes.find((node) => node.kind === "GOAL") ?? model.graph.nodes[0];
   const evidenceNode = model.graph.nodes.find((node) => node.kind === "EVIDENCE");
   const languageNode = model.graph.nodes.find((node) => node.kind === "LANGUAGE");
-  const activeNodes = model.graph.nodes.slice(0, 6);
-  const healthyCount = [model.status.bunty, model.status.backup, model.status.security].filter((status) => /HEALTHY/i.test(status)).length;
-  const pendingApprovals = model.pages.approvals.rows.filter((row) => /PENDING/i.test(row.status ?? row.cells.join(" "))).length;
+  const stages = missionResponse?.stages ?? model.missionStages;
+  const mission = missionResponse?.mission ?? model.mission;
+  const understanding = missionResponse?.understanding ?? model.understanding;
+  const healthyCount = [model.status.bunty, model.status.backup, model.status.security, model.status.systemHealth].filter((status) => /HEALTHY/i.test(status)).length;
+  const pendingApprovals = stages.filter((stage) => stage.state === "WAITING_FOR_APPROVAL").length;
+
+  useEffect(() => {
+    if (!missionResponse) return undefined;
+    const source = new EventSource(`/api/missions/${missionResponse.mission.runId}/events`);
+    source.onmessage = (event) => {
+      onStreamEvent(JSON.parse(event.data) as MissionEvent);
+    };
+    for (const stage of missionResponse.stages) {
+      source.addEventListener(`MISSION_${stage.label.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`, (event) => {
+        onStreamEvent(JSON.parse((event as MessageEvent).data) as MissionEvent);
+      });
+    }
+    source.onerror = () => source.close();
+    return () => source.close();
+  }, [missionResponse, onStreamEvent]);
+
+  async function submitCommand() {
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/commands", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command, projectId, requestedMode: mode }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.reason ?? "Command rejected.");
+      onMissionAccepted(payload as MissionApiResponse);
+    } catch (caught) {
+      setError(String(caught instanceof Error ? caught.message : caught));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <main className="focus-shell">
@@ -184,6 +288,7 @@ function FocusMode({ model, onOpenOps }: Readonly<{ model: CommandCenterModel; o
             <strong>BUNTY</strong>
             <small>{model.status.bunty}</small>
           </div>
+          <GlobalIdSearch records={missionResponse?.records ?? model.records} compact />
           <button className="focus-ops-button" type="button" onClick={onOpenOps}>
             Open Ops
           </button>
@@ -195,13 +300,26 @@ function FocusMode({ model, onOpenOps }: Readonly<{ model: CommandCenterModel; o
             <p className="ops-kicker">Focus mode</p>
             <h1>Hi Shashank</h1>
             <p>What should we work on today?</p>
-            <div className="focus-composer" role="group" aria-label="BUNTY prompt composer">
-              <span>Ask BUNTY to build, investigate, research, fix, compare or explain...</span>
-              <div>
-                <button type="button">Attach</button>
-                <button type="button">{model.activeProject}</button>
-                <button type="button" onClick={onOpenOps}>Send</button>
+            <div className="focus-composer" role="group" aria-label="BUNTY command composer">
+              <label>
+                <span>Command</span>
+                <textarea value={command} onChange={(event) => setCommand(event.target.value)} aria-label="Command for BUNTY" />
+              </label>
+              <div className="composer-row">
+                <label>
+                  <span>Project</span>
+                  <select value={projectId} onChange={(event) => setProjectId(event.target.value as typeof model.activeProject)}>
+                    {model.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </select>
+                </label>
+                <div className="mode-control" aria-label="Command mode">
+                  {model.commandModes.map((item) => (
+                    <button className={mode === item ? "selected" : ""} type="button" onClick={() => setMode(item)} key={item}>{item}</button>
+                  ))}
+                </div>
+                <button type="button" onClick={submitCommand} disabled={submitting}>{submitting ? "Sending" : "Send command"}</button>
               </div>
+              {error ? <p className="composer-error" role="alert">{error}</p> : null}
             </div>
           </div>
         </section>
@@ -209,24 +327,35 @@ function FocusMode({ model, onOpenOps }: Readonly<{ model: CommandCenterModel; o
         <section className="focus-mission" id="focus-mission" aria-label="Current mission">
           <div>
             <p className="ops-kicker">Current mission</p>
-            <h2>{goalNode?.summary ?? "No active goal"}</h2>
-            <p>{model.active.traceId}</p>
+            <h2>{missionResponse?.contract.commandText ?? goalNode?.summary ?? "No active goal"}</h2>
+            <p>{mission.status} / {mission.traceId}</p>
+            <div className="understanding-grid">
+              <FocusMetric title="Project" value={understanding.project.name} detail={understanding.project.id} tone="blue" />
+              <FocusMetric title="Mode" value={missionResponse?.contract.resolvedMode ?? "EXECUTE"} detail="Viewing and doing are separated" tone="green" />
+              <FocusMetric title="Risk" value={understanding.risk} detail={understanding.approvalRequirements.join(" ") || "No human approval pending"} tone={understanding.risk === "HIGH" ? "orange" : "green"} />
+            </div>
           </div>
           <div className="focus-stage-rail" aria-label="Runtime stages">
-            {activeNodes.map((node, index) => (
-              <div className="focus-stage" key={node.id}>
-                <span className={toneForStatus(node.status)}>{String(index + 1).padStart(2, "0")}</span>
-                <strong>{node.label}</strong>
-                <small>{node.status}</small>
+            {stages.map((stage, index) => (
+              <div className="focus-stage" key={stage.label}>
+                <span className={toneForStatus(stage.state)}>{String(index + 1).padStart(2, "0")}</span>
+                <strong>{stage.label}</strong>
+                <small>{stage.state}</small>
+                <em>{stage.summary}</em>
               </div>
             ))}
+          </div>
+          <div className="mission-actions">
+            <Link href={`/runs/${mission.runId}`}>Open mission</Link>
+            <button type="button" disabled>Cancel not available</button>
+            <button type="button" disabled>Resume not available</button>
           </div>
         </section>
 
         <section className="focus-grid" id="focus-knowledge" aria-label="Runtime summary">
           <FocusMetric title="Language" value={languageNode?.status ?? "NOT_MEASURED"} detail="Confidence is split in Ops" tone={toneForStatus(languageNode?.status ?? "NOT_MEASURED")} />
           <FocusMetric title="Evidence" value={`${model.pages.evidence.rows.length} refs`} detail={evidenceNode?.status ?? "NOT_MEASURED"} tone={toneForStatus(evidenceNode?.status ?? "NOT_MEASURED")} />
-          <FocusMetric title="System" value={`${healthyCount}/3 healthy`} detail={model.status.systemHealth} tone={toneForStatus(model.status.systemHealth)} />
+          <FocusMetric title="System" value={`${healthyCount}/4 healthy`} detail={`Production: ${model.status.productionReadiness}`} tone={toneForStatus(model.status.systemHealth)} />
           <FocusMetric title="Approvals" value={`${pendingApprovals} pending`} detail={pendingApprovals === 0 ? "CLEAR" : "REVIEW"} tone={pendingApprovals === 0 ? "green" : "orange"} />
         </section>
       </section>
@@ -288,6 +417,19 @@ function StatusTile({ label, value, forceTone }: Readonly<{ label: string; value
   );
 }
 
+function GlobalIdSearch({ records, compact = false }: Readonly<{ records: readonly RecordDetail[]; compact?: boolean }>) {
+  const [query, setQuery] = useState("");
+  const exact = records.find((record) => record.id === query.trim());
+  const href = exact ? recordHrefForId(exact.id, records) : undefined;
+  return (
+    <label className={`global-id-search ${compact ? "compact" : ""}`}>
+      <span>Exact ID lookup</span>
+      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="RUN-, TASK-, TRACE-, EVD-, MEM-" />
+      {href ? <Link href={href}>Open record</Link> : query.trim() ? <small>NOT_FOUND</small> : null}
+    </label>
+  );
+}
+
 function SectionTitle({ title, meta }: Readonly<{ title: string; meta: string }>) {
   return (
     <div className="section-title">
@@ -297,15 +439,58 @@ function SectionTitle({ title, meta }: Readonly<{ title: string; meta: string }>
   );
 }
 
-function NodeInspector({ node }: Readonly<{ node: UiGraphNode }>) {
+function MissionPanel({
+  mission,
+  understanding,
+  stages,
+}: Readonly<{
+  mission: CommandCenterModel["mission"];
+  understanding: CommandCenterModel["understanding"];
+  stages: readonly MissionStage[];
+}>) {
+  return (
+    <section className="mission-panel" id="mission">
+      <div className="section-title">
+        <h2>Mission</h2>
+        <span>{mission.status}</span>
+      </div>
+      <div className="mission-summary-grid">
+        <Metric label="RUN-ID" value={mission.runId} />
+        <Metric label="TRACE-ID" value={mission.traceId} />
+        <Metric label="Project" value={understanding.project.name} />
+        <Metric label="Risk" value={understanding.risk} />
+      </div>
+      <div className="compact-stage-rail">
+        {stages.map((stage) => (
+          <div className="compact-stage" key={stage.label}>
+            <strong>{stage.label}</strong>
+            <span className={toneForStatus(stage.state)}>{stage.state}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function NodeInspector({ node, record, records }: Readonly<{ node: UiGraphNode; record: RecordDetail | undefined; records: readonly RecordDetail[] }>) {
+  const relatedRun = record?.runId ? recordHrefForId(record.runId, records) : undefined;
+  const evidenceId = record?.relatedIds.find((id) => id.startsWith("EVD-"));
+  const evidenceHref = evidenceId ? recordHrefForId(evidenceId, records) : undefined;
   return (
     <>
       <div className="inspector-head">
-        <span>{node.kind}</span>
+        <span>SELECTED RECORD</span>
         <h2>{node.label}</h2>
+        <code>{node.id}</code>
         <strong className={`badge ${toneForStatus(node.status)}`}>{node.status}</strong>
       </div>
       <p>{node.summary}</p>
+      <div className="inspector-actions">
+        {record ? <Link href={recordHrefForId(record.id, records) ?? "#"}>Open full record</Link> : <span>Full record not available</span>}
+        {relatedRun ? <Link href={relatedRun}>View related run</Link> : null}
+        {evidenceHref ? <Link href={evidenceHref}>View evidence</Link> : null}
+        {record?.traceId && recordHrefForId(record.traceId, records) ? <Link href={recordHrefForId(record.traceId, records) ?? "#"}>Open trace</Link> : null}
+      </div>
       <dl className="field-list">
         {node.fields.map((field) => (
           <div key={`${node.id}-${field.label}`}>
@@ -318,7 +503,7 @@ function NodeInspector({ node }: Readonly<{ node: UiGraphNode }>) {
   );
 }
 
-function DashboardTable({ id, title, table, initialLimit = 5 }: Readonly<{ id: string; title: string; table: UiTable; initialLimit?: number }>) {
+function DashboardTable({ id, title, table, records, initialLimit = 5 }: Readonly<{ id: string; title: string; table: UiTable; records: readonly RecordDetail[]; initialLimit?: number }>) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(initialLimit);
   const filtered = table.rows.filter((row) => `${row.id} ${row.cells.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -349,7 +534,7 @@ function DashboardTable({ id, title, table, initialLimit = 5 }: Readonly<{ id: s
               <tbody>
                 {visible.map((row, rowIndex) => (
                   <tr key={`${row.id}-${rowIndex}`}>
-                    <td><code>{row.id}</code></td>
+                    <td>{recordHrefForId(row.id, records) ? <Link href={recordHrefForId(row.id, records) ?? "#"}><code>{row.id}</code></Link> : <code>{row.id}</code>}</td>
                     {row.cells.map((cell, index) => <td key={`${row.id}-${index}`}>{cell}</td>)}
                     <td><span className={`badge ${toneForStatus(row.status ?? "NOT_AVAILABLE")}`}>{row.status ?? "NOT_AVAILABLE"}</span></td>
                   </tr>
@@ -381,4 +566,43 @@ function toneForStatus(status: string): string {
   if (/DEGRADED|SHADOW|PENDING|CREATED|NOT_STARTED/i.test(status)) return "orange";
   if (/DISABLED|NONE|EMPTY|NOT_CONFIGURED|NOT_AVAILABLE|UNAVAILABLE/i.test(status)) return "neutral";
   return "blue";
+}
+
+function recordHrefForId(id: string, records: readonly RecordDetail[]): string | undefined {
+  if (records.length > 0 && !records.some((record) => record.id === id)) return undefined;
+  const prefix = id.split("-")[0];
+  const route = {
+    GOAL: "goals",
+    RUN: "runs",
+    TASK: "tasks",
+    TRACE: "traces",
+    CTX: "context",
+    MEM: "memory",
+    EVD: "evidence",
+    SRC: "sources",
+    DOC: "documents",
+    CHUNK: "chunks",
+    TOOL: "tools",
+    MCP: "mcp",
+    APP: "approvals",
+    BKP: "backups",
+  }[prefix ?? ""];
+  return route ? `/${route}/${encodeURIComponent(id)}` : undefined;
+}
+
+function mergeRecords(primary: readonly RecordDetail[], secondary: readonly RecordDetail[]): readonly RecordDetail[] {
+  const byId = new Map<string, RecordDetail>();
+  for (const record of primary) byId.set(record.id, record);
+  for (const record of secondary) byId.set(record.id, record);
+  return [...byId.values()];
+}
+
+function eventToActivity(event: MissionEvent) {
+  return {
+    id: event.eventId,
+    type: event.type,
+    status: event.state,
+    correlation: `${event.runId} / ${event.taskId ?? event.traceId}`,
+    detail: event.detail,
+  };
 }

@@ -2,12 +2,16 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { BuntyCore, createDevelopmentPrincipal, createSamplePhase1Snapshot } from "../../../packages/domain/src/index.js";
 import type { Phase1RunSnapshot } from "../../../packages/contracts/src/index.js";
 import { ModelRegistry } from "../../../intelligence/models/src/index.js";
-import { buildCommandCenterModel } from "../../../packages/ui/src/index.js";
+import { buildCommandCenterModel, submitMissionCommand, type CommandMode } from "../../../packages/ui/src/index.js";
 import { validateSubmitCommandPayload } from "../../../packages/security/src/index.js";
 
 export interface SubmitCommandDto {
   readonly command: string;
   readonly projectId?: string;
+  readonly requestedMode?: CommandMode;
+  readonly userId?: string;
+  readonly role?: string;
+  readonly principal?: unknown;
 }
 
 @Injectable()
@@ -52,5 +56,16 @@ export class AppService {
 
   commandCenter() {
     return buildCommandCenterModel();
+  }
+
+  submitMission(dto: SubmitCommandDto) {
+    return submitMissionCommand({
+      command: dto.command,
+      projectId: dto.projectId ?? "PRJ-PHASE1000",
+      ...(dto.requestedMode ? { requestedMode: dto.requestedMode } : {}),
+      ...(dto.userId ? { userId: dto.userId } : {}),
+      ...(dto.role ? { role: dto.role } : {}),
+      ...(dto.principal ? { principal: dto.principal } : {}),
+    });
   }
 }

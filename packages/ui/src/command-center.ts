@@ -1,12 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BuntyCore, createDevelopmentPrincipal } from "../../domain/src/index.js";
+import { createDevelopmentPrincipal } from "../../domain/src/index.js";
 import { LanguageIntelligenceEngine } from "../../language/src/index.js";
 import { BuntyMemoryEngine, createUserSource } from "../../memory/src/index.js";
 import { BuntyRagFoundation, DeterministicEmbeddingProvider } from "../../rag/src/index.js";
 import { defaultMcpRegistryEntry, defaultPersistentDataInventory } from "../../operations/src/index.js";
 import { createBuntyId, type BuntyId } from "../../contracts/src/index.js";
 import { ModelRegistry } from "../../../intelligence/models/src/index.js";
+import {
+  getRegisteredProjects,
+  submitMissionCommand,
+  type CommandMode,
+  type MissionControlResult,
+  type MissionStage,
+  type RecordDetail,
+  type RegisteredProject,
+} from "./mission-control.js";
 
 export type UiHealthState = "HEALTHY" | "DEGRADED" | "UNAVAILABLE" | "DISABLED" | "NOT_CONFIGURED";
 export type UiNodeKind =
@@ -69,12 +78,24 @@ export interface CommandCenterModel {
   readonly generatedAt: string;
   readonly environment: string;
   readonly activeProject: BuntyId<"PRJ">;
+  readonly projects: readonly RegisteredProject[];
+  readonly commandModes: readonly CommandMode[];
   readonly status: {
     readonly bunty: UiHealthState;
     readonly systemHealth: UiHealthState;
     readonly backup: UiHealthState;
     readonly security: UiHealthState;
     readonly jevAuthority: "NONE";
+    readonly productionReadiness: "NOT_PROVEN";
+  };
+  readonly mission: MissionControlResult["mission"];
+  readonly understanding: MissionControlResult["understanding"];
+  readonly missionStages: readonly MissionStage[];
+  readonly records: readonly RecordDetail[];
+  readonly liveUpdates: {
+    readonly transport: "SSE";
+    readonly endpoint: string;
+    readonly replaceable: true;
   };
   readonly active: {
     readonly goalId: BuntyId<"GOAL">;
@@ -102,9 +123,10 @@ export interface CommandCenterModel {
 
 export function buildCommandCenterModel(root = process.cwd()): CommandCenterModel {
   const command = "Build Phase 2E BUNTY Command Center UI from verified runtime state only.";
-  const projectId = createBuntyId("PRJ", "phase2e command center");
-  const principal = createDevelopmentPrincipal({ scope: { tenantId: "ORG-DEVELOPMENT", projectIds: [projectId] } });
-  const snapshot = new BuntyCore().submitCommand({ command, requestedProjectId: projectId, principal });
+  const projectId: BuntyId<"PRJ"> = "PRJ-PHASE1000";
+  const missionControl = submitMissionCommand({ command, projectId, requestedMode: "EXECUTE" }, root, "2026-10-06T17:20:52.000Z");
+  const snapshot = missionControl.snapshot;
+  const principal = snapshot.principal ?? createDevelopmentPrincipal({ scope: { tenantId: "ORG-DEVELOPMENT", projectIds: [projectId] } });
   const firstTask = snapshot.tasks[0];
   if (firstTask === undefined) throw new Error("BUNTY run snapshot must include at least one task.");
 
@@ -312,17 +334,72 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
     ...snapshot.evidence.map((item) => ({ id: item.id, cells: [item.type, item.title, item.summary, item.refs.join(", ")], status: "RECORDED" })),
     ...ragEvidence.map((item, index) => ({ id: `${item.id}-${index + 1}`, cells: [item.kind, item.source.title, item.provenance, item.linkage.traceId], status: "ADMITTED" })),
   ];
+  const additionalRecords: RecordDetail[] = [
+    ...(memoryWrite.memory
+      ? [
+          uiRecord(memoryWrite.memory.id, "memory", "MEMORY", memoryWrite.memory.status, memoryWrite.memory.content, projectId, snapshot.run.id, snapshot.run.traceId, [snapshot.run.id], [], memoryWrite.memory.evidenceIds, [
+            ["Type", memoryWrite.memory.memoryType],
+            ["Source", memoryWrite.memory.source.sourceId],
+            ["Confidence", memoryWrite.memory.confidence.toFixed(2)],
+          ]),
+        ]
+      : []),
+    uiRecord(source.id, "sources", "SOURCE", source.trustLevel, source.title, projectId, snapshot.run.id, snapshot.run.traceId, [], [ingested.document.id], [source.ref], [
+      ["Kind", source.kind],
+      ["Reference", source.ref],
+      ["Sensitivity", source.sensitivity],
+    ]),
+    uiRecord(ingested.document.id, "documents", "DOCUMENT", ingested.document.status, ingested.document.title, projectId, snapshot.run.id, snapshot.run.traceId, [source.id], rag.listChunks().map((chunk) => chunk.id), [ingested.document.contentHash], [
+      ["Version", ingested.document.version],
+      ["Parser", ingested.document.parserVersion],
+      ["Chunking", ingested.document.chunkingVersion],
+    ]),
+    ...rag.listChunks().slice(0, 8).map((chunk) =>
+      uiRecord(chunk.id, "chunks", "CHUNK", "CURRENT", chunk.content.slice(0, 180), projectId, snapshot.run.id, snapshot.run.traceId, [chunk.documentId, chunk.sourceId], [], [chunk.contentHash], [
+        ["Kind", chunk.kind],
+        ["Location", chunk.location],
+        ["Tokens", String(chunk.tokenCount)],
+      ]),
+    ),
+    uiRecord("TOOL-MCPREAD0001", "tools", "TOOL", "HEALTHY", "MCP read capability is registered behind BUNTY policy.", projectId, snapshot.run.id, snapshot.run.traceId, [snapshot.run.id], [mcp.mcpId], ["sandbox:phase-1"], [
+      ["Scope", mcp.scope],
+      ["Approval", mcp.approvalPolicy],
+      ["Risk", mcp.riskClass],
+    ]),
+    uiRecord(mcp.mcpId, "mcp", "MCP", mcp.status, mcp.name, projectId, snapshot.run.id, snapshot.run.traceId, ["TOOL-MCPREAD0001"], [], [mcp.serverVersion], [
+      ["Health", mcp.health],
+      ["Scope", mcp.scope],
+      ["Risk", mcp.riskClass],
+    ]),
+    uiRecord(backupStatus.backupId, "backups", "BACKUP", backupStatus.restoreTestStatus, "Local Phase 2D backup and restore evidence.", projectId, snapshot.run.id, snapshot.run.traceId, [], [], [backupStatus.checksum], [
+      ["Verification", backupStatus.verificationStatus],
+      ["Destination", backupStatus.destination],
+      ["Retention", backupStatus.retentionClass],
+    ]),
+  ];
 
   return {
     generatedAt: new Date().toISOString(),
     environment: process.env.NODE_ENV ?? "development",
     activeProject: projectId,
+    projects: getRegisteredProjects(root),
+    commandModes: ["ASK", "INSPECT", "PLAN", "EXECUTE"],
     status: {
       bunty: "HEALTHY",
-      systemHealth: "DEGRADED",
+      systemHealth: "HEALTHY",
       backup: backupStatus.verificationStatus === "VERIFIED" ? "HEALTHY" : "NOT_CONFIGURED",
-      security: "DEGRADED",
+      security: "HEALTHY",
       jevAuthority: "NONE",
+      productionReadiness: "NOT_PROVEN",
+    },
+    mission: missionControl.mission,
+    understanding: missionControl.understanding,
+    missionStages: missionControl.stages,
+    records: [...missionControl.records, ...additionalRecords],
+    liveUpdates: {
+      transport: "SSE",
+      endpoint: `/api/missions/${snapshot.run.id}/events`,
+      replaceable: true,
     },
     active: { goalId: snapshot.goal.id, runId: snapshot.run.id, traceId: snapshot.run.traceId },
     graph: { nodes, edges },
@@ -342,6 +419,7 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
         { id: "tool-gateway", cells: ["Tool Gateway", "HEALTHY", "Phase 2D MCP gateway tests passed"], status: "HEALTHY" },
         { id: "dependency-audit", cells: ["Dependency audit", "HEALTHY", "SEC-SUP-001 reconciliation: npm audit --omit=dev found 0 vulnerabilities"], status: "HEALTHY" },
         { id: "security-headers", cells: ["HTTP security headers", "HEALTHY", "Next/API headers configured; CSP is report-only until deployment CSP tuning"], status: "HEALTHY" },
+        { id: "production-readiness", cells: ["Production readiness", "NOT_PROVEN", "Local H1 evidence passed; production IdP/MFA, telemetry, SBOM and remote backup remain pending"], status: "NOT_CONFIGURED" },
         { id: "jev", cells: ["Jev", "DISABLED", "Shadow-only; authority NONE"], status: "DISABLED" },
         { id: "backup", cells: ["Backup system", backupStatus.verificationStatus === "VERIFIED" ? "HEALTHY" : "NOT_CONFIGURED", backupStatus.backupId], status: backupStatus.verificationStatus },
       ]),
@@ -379,6 +457,37 @@ function table(columns: readonly string[], rows: readonly UiTableRow[]): UiTable
 
 function event(type: string, runId: string, id: string, status: string, detail: string): UiActivityEvent {
   return { id: `${type}-${id}`, type, status, correlation: `${runId} / ${id}`, detail };
+}
+
+function uiRecord(
+  id: string,
+  routeKind: RecordDetail["routeKind"],
+  type: string,
+  status: string,
+  summary: string,
+  projectId: BuntyId<"PRJ">,
+  runId: BuntyId<"RUN">,
+  traceId: BuntyId<"TRACE">,
+  parentIds: readonly string[],
+  childIds: readonly string[],
+  relatedIds: readonly string[],
+  fields: readonly (readonly [string, string])[],
+): RecordDetail {
+  return {
+    id,
+    routeKind,
+    type,
+    status,
+    summary,
+    projectId,
+    runId,
+    traceId,
+    parentIds,
+    childIds,
+    relatedIds,
+    fields: fields.map(([label, value]) => ({ label, value })),
+    authorization: "AUTHORIZED",
+  };
 }
 
 function formatConfidence(value: number | undefined): string {

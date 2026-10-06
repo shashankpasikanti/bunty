@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppService } from "../apps/api/src/app.service.js";
-import { buildCommandCenterModel } from "../packages/ui/src/index.js";
+import {
+  buildCommandCenterModel,
+  inferCommandMode,
+  recordPath,
+  submitMissionCommand,
+} from "../packages/ui/src/index.js";
 
 test("phase2e: command center read model uses real BUNTY IDs and phase data", () => {
   const model = buildCommandCenterModel();
@@ -74,4 +79,92 @@ test("phase2e: API service exposes command center read model", () => {
   assert.match(apiModel.active.goalId, /^GOAL-/);
   assert.equal(apiModel.status.jevAuthority, "NONE");
   assert.equal(apiModel.graph.nodes.length > 8, true);
+});
+
+test("mission ux v2: API service exposes backend mission command bridge", () => {
+  const mission = new AppService().submitMission({
+    command: "Inspect this project, identify the failing test, fix it, run the tests and verify the result.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.equal(mission.contract.resolvedMode, "EXECUTE");
+  assert.equal(mission.mission.status, "VERIFIED");
+  assert.equal(mission.records.some((record) => record.id === mission.mission.runId), true);
+});
+
+test("mission ux v2: command submission creates authenticated mission contract", () => {
+  const result = submitMissionCommand({
+    command: "Inspect this project, identify the failing test, fix it, run the tests and verify the result.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+
+  assert.equal(result.contract.projectId, "PRJ-PHASE1000");
+  assert.equal(result.contract.resolvedMode, "EXECUTE");
+  assert.equal(result.contract.principalUserId, "USR-DEVELOPMENT");
+  assert.match(result.contract.correlationId, /^TRACE-/);
+  assert.match(result.mission.runId, /^RUN-/);
+  assert.equal(result.mission.status, "VERIFIED");
+  assert.equal(result.stages.some((stage) => stage.label === "Verification" && stage.state === "PASSED"), true);
+});
+
+test("mission ux v2: command safety rejects forged identity and invalid project", () => {
+  assert.throws(
+    () =>
+      submitMissionCommand({
+        command: "Fix a scoped issue.",
+        projectId: "PRJ-PHASE1000",
+        userId: "USR-FORGEDUSER",
+        role: "SYSTEM_ADMIN",
+      }),
+    /identity or role fields are not accepted/i,
+  );
+  assert.throws(
+    () => submitMissionCommand({ command: "Fix a scoped issue.", projectId: "PRJ-OTHERPROJECT" }),
+    /not registered or authorized/i,
+  );
+});
+
+test("mission ux v2: modes distinguish viewing planning asking and execution", () => {
+  assert.equal(inferCommandMode("Explain the latest verified result"), "ASK");
+  assert.equal(inferCommandMode("Inspect the failing test and identify cause"), "INSPECT");
+  assert.equal(inferCommandMode("Plan a safe fix but do not change files"), "PLAN");
+  assert.equal(inferCommandMode("Fix it, run tests and verify result"), "EXECUTE");
+});
+
+test("mission ux v2: unsupported high-risk external action waits for approval instead of pretending execution", () => {
+  const result = submitMissionCommand({
+    command: "Send the result live by email after deleting the old backup.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.equal(result.understanding.risk, "HIGH");
+  assert.equal(result.mission.status, "WAITING_FOR_APPROVAL");
+  assert.equal(result.stages.some((stage) => stage.state === "WAITING_FOR_APPROVAL"), true);
+  assert.equal(result.stages.find((stage) => stage.label === "Executing")?.state, "NOT_STARTED");
+});
+
+test("mission ux v2: exact ID lookup and record routes are backed by canonical records", () => {
+  const model = buildCommandCenterModel();
+  const run = model.records.find((record) => record.id === model.active.runId);
+  const task = model.records.find((record) => record.id.startsWith("TASK-"));
+  const evidence = model.records.find((record) => record.id.startsWith("EVD-"));
+  assert.ok(run);
+  assert.ok(task);
+  assert.ok(evidence);
+  assert.equal(recordPath(run.id), `/runs/${encodeURIComponent(run.id)}`);
+  assert.equal(recordPath(task.id), `/tasks/${encodeURIComponent(task.id)}`);
+  assert.equal(recordPath(evidence.id), `/evidence/${encodeURIComponent(evidence.id)}`);
+  assert.equal(run.authorization, "AUTHORIZED");
+  assert.equal(task.authorization, "AUTHORIZED");
+  assert.equal(evidence.authorization, "AUTHORIZED");
+  assert.equal(model.records.some((record) => record.authorization === "DENIED"), true);
+});
+
+test("mission ux v2: local health is separated from production readiness", () => {
+  const model = buildCommandCenterModel();
+  assert.equal(model.status.systemHealth, "HEALTHY");
+  assert.equal(model.status.security, "HEALTHY");
+  assert.equal(model.status.productionReadiness, "NOT_PROVEN");
+  assert.equal(model.pages.health.rows.some((row) => row.id === "production-readiness" && row.status === "NOT_CONFIGURED"), true);
 });

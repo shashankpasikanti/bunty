@@ -1,7 +1,7 @@
 # BUNTY Authoritative Current State
 
 Status: AUTHORITATIVE_CURRENT_STATE  
-Date: 2026-10-06T17:20:52+08:00
+Date: 2026-10-06T18:40:00+08:00
 Repository version: `bunty-phase-1@0.1.0`  
 Repository root: `C:\New AI OS system\New Projects\Bunty AI`  
 Commit: `GIT_REPOSITORY_ESTABLISHED_SEE_GIT_LOG`
@@ -26,7 +26,7 @@ Historical reports must never silently override newer runtime, test, source or c
 
 ## Current Phase
 
-`H1_HARDENED_FOUNDATION_COMPLETE / NOT_PRODUCTION_PROVEN`
+`H1_HARDENED_FOUNDATION_COMPLETE / MISSION_UX_V2_IMPLEMENTED_LOCAL / NOT_PRODUCTION_PROVEN`
 
 Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and must not be started from this H1 baseline.
 
@@ -40,6 +40,7 @@ Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and m
 - Phase 2D backup, restore, portability and MCP readiness foundation.
 - Phase 2E Command Center UI V1 with Focus Mode and Ops Mode.
 - Security hardening baseline mapped to `00_MASTER_CYBERSECURITY_STANDARD.md`.
+- Mission UX V2: Focus-first command composer, backend mission bridge, mission lifecycle, exact-ID lookup and Ops record drill-down.
 
 ## Current Deepening / Hardening Work
 
@@ -58,13 +59,18 @@ H1 foundation hardening is complete for local controlled scope:
 | Surface | State |
 |---|---|
 | Command Center | IMPLEMENTED / TESTED / RUNTIME_VALIDATED by Playwright screenshots |
-| Focus Mode | IMPLEMENTED / TESTED / RUNTIME_VALIDATED |
-| Ops Mode | IMPLEMENTED / TESTED / RUNTIME_VALIDATED |
-| Mobile/tablet/desktop fit | RUNTIME_VALIDATED |
+| Focus Mode | PRIMARY EXPERIENCE / COMMAND COMPOSER IMPLEMENTED / TESTED / RUNTIME_VALIDATED |
+| Mission surface | IMPLEMENTED / BACKEND COMMAND API CONNECTED / LOCAL PHASE 1 RUNTIME BRIDGE |
+| Ops Mode | ENGINEERING INSPECTION / RECORD DRILL-DOWN / TESTED / RUNTIME_VALIDATED |
+| Exact-ID lookup | IMPLEMENTED for authorized backed records |
+| Live mission updates | SSE IMPLEMENTED for mission events |
+| Mobile/tablet/desktop fit | RUNTIME_VALIDATED at 100% browser zoom |
 | Technology Radar UI | NOT_STARTED |
 | Autonomous R&D UI | NOT_STARTED |
 
 Latest UI evidence: `artifacts/phase2e/ui/phase2e-ui-validation.json`.
+
+Mission UX V2 documentation: `docs/ui/BUNTY_MISSION_UX_V2.md`.
 
 ## Security State
 
@@ -173,8 +179,10 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 
 - Evidence is controlled/local unless explicitly marked production proven.
 - Command Center is a read model over existing BUNTY state and artifacts, not full live operations.
+- Mission UX V2 command execution is limited to the registered local BUNTY project and the existing Phase 1 runtime foundation.
 - Jev is shadow-only with authority `NONE`.
 - Technology Radar, Autonomous R&D, voice, vision/camera and office/productivity artifact workflows are not BUNTY runtime capabilities.
+- Desktop mouse control, browser computer-use automation, WhatsApp, email, media control and external live actions are not implemented in BUNTY Mission UX V2.
 - Historical docs may contain older command results; this file supersedes them for current state.
 
 ## Current Test Baseline
@@ -201,7 +209,9 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 | `npm run sandbox:integration` | PASS |
 | `npm run deployment:check` | PASS |
 
-All commands in this baseline table were rerun during H1 final regression on 2026-10-06. Evidence artifacts remain generated/runtime evidence and are excluded from the source-control baseline unless explicitly classified for versioning.
+The UI validation baseline now includes Mission UX V2 command submission, Focus/Ops switching, explicit record drill-down links, 100% zoom desktop viewports 1920x1080, 1536x864, 1440x900, 1366x768, tablet and mobile.
+
+Evidence artifacts remain generated/runtime evidence and are excluded from the source-control baseline unless explicitly classified for versioning.
 
 ## Conflicting Old Status Found
 
@@ -211,6 +221,6 @@ All commands in this baseline table were rerun during H1 final regression on 202
 
 ## Next Approved Action
 
-Recommended next action: stop at the H1 hardened foundation baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration, SBOM/provenance/signature controls and production telemetry planning.
+Recommended next action: review Mission UX V2 locally. The next engineering work should deepen real execution persistence and role-based production auth, not Phase 3.
 
 Do not start Phase 3, voice, document/productivity workflows or Jev authority promotion without explicit approval.

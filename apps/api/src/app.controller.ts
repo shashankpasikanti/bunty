@@ -15,6 +15,11 @@ export class AppController {
     return this.appService.submitCommand(dto);
   }
 
+  @Post("missions/commands")
+  submitMission(@Body() dto: SubmitCommandDto) {
+    return this.appService.submitMission(dto);
+  }
+
   @Get("review/latest")
   reviewLatest() {
     return this.appService.review();
