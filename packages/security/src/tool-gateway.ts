@@ -26,35 +26,36 @@ export class ToolGateway {
       ...(request.delegatedAgent ? { delegatedAgent: request.delegatedAgent } : {}),
     } as const;
     const authorization = this.authz.evaluate(request.principal, authorizationRequest);
+    const auditEvent = this.authz.auditEvent(authorization);
     if (authorization.decision === "DENY") {
-      return { allowed: false, reason: authorization.reason };
+      return { allowed: false, reason: authorization.reason, auditEvent };
     }
     if (authorization.decision === "REQUIRE_APPROVAL") {
-      return { allowed: false, requiresApproval: true, reason: authorization.reason };
+      return { allowed: false, requiresApproval: true, reason: authorization.reason, auditEvent };
     }
 
     const contract = this.tools.get(request.toolId);
     if (!contract) {
-      return { allowed: false, reason: "Tool is not in the Phase 1 allowlist." };
+      return { allowed: false, reason: "Tool is not in the Phase 1 allowlist.", auditEvent };
     }
 
     if (contract.actionClass !== request.actionClass) {
-      return { allowed: false, reason: "Requested action class does not match registered tool contract." };
+      return { allowed: false, reason: "Requested action class does not match registered tool contract.", auditEvent };
     }
 
     if (contract.forbiddenScopes.some((scope) => matchesScope(scope, request.requestedScope))) {
-      return { allowed: false, reason: "Requested scope is explicitly forbidden." };
+      return { allowed: false, reason: "Requested scope is explicitly forbidden.", auditEvent };
     }
 
     if (!contract.allowedScopes.some((scope) => matchesScope(scope, request.requestedScope))) {
-      return { allowed: false, reason: "Requested scope is outside the tool allowlist." };
+      return { allowed: false, reason: "Requested scope is outside the tool allowlist.", auditEvent };
     }
 
     if (contract.approvalRequired) {
-      return { allowed: false, requiresApproval: true, reason: "Tool requires explicit approval before execution." };
+      return { allowed: false, requiresApproval: true, reason: "Tool requires explicit approval before execution.", auditEvent };
     }
 
-    return { allowed: true, reason: "Tool invocation allowed by authenticated Phase 1 policy." };
+    return { allowed: true, reason: "Tool invocation allowed by authenticated Phase 1 policy.", auditEvent };
   }
 }
 

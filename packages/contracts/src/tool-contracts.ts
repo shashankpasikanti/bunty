@@ -1,5 +1,5 @@
 import type { BuntyId } from "./ids.js";
-import type { AuthenticatedPrincipal, DelegatedAgentAuthority, ResourceScope } from "./auth.js";
+import type { AuthAuditEvent, AuthenticatedPrincipal, DelegatedAgentAuthority, ResourceScope } from "./auth.js";
 
 export type ToolActionClass =
   | "READ"
@@ -38,6 +38,7 @@ export interface ToolInvocationResult {
   readonly reason: string;
   readonly requiresApproval?: boolean;
   readonly evidenceRef?: BuntyId<"EVD">;
+  readonly auditEvent?: AuthAuditEvent;
 }
 
 export const phase1ToolContracts: readonly ToolContract[] = [

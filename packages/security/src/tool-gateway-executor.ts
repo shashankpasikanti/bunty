@@ -23,6 +23,7 @@ export interface ToolExecutionAudit {
   readonly allowed: boolean;
   readonly reason: string;
   readonly auditEventName?: string;
+  readonly authDecision?: string;
   readonly sanitizedInput: Readonly<Record<string, unknown>>;
 }
 
@@ -59,6 +60,7 @@ export class ToolGatewayExecutor {
     const audit: ToolExecutionAudit = {
       allowed: result.allowed,
       reason: result.reason,
+      ...(result.auditEvent ? { authDecision: result.auditEvent.decision } : {}),
       sanitizedInput: redactSecrets(envelope.input),
     };
     if (result.allowed && contract) {
