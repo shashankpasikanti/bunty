@@ -28,6 +28,22 @@ export interface BackupDestination {
   readonly credentialRef?: string;
 }
 
+export type RemoteBackupProvider = "S3_COMPATIBLE" | "AWS_S3" | "AZURE_BLOB" | "VPS_OBJECT_STORAGE";
+
+export interface RemoteBackupAdapterConfig {
+  readonly provider: RemoteBackupProvider;
+  readonly endpoint?: string;
+  readonly bucketOrContainer: string;
+  readonly region?: string;
+  readonly credentialRef: string;
+  readonly encryptionRequired: true;
+}
+
+export interface RemoteBackupValidation {
+  readonly status: "ARCHITECTURE_READY" | "INVALID";
+  readonly checks: readonly { readonly name: string; readonly status: "PASS" | "FAIL"; readonly detail?: string }[];
+}
+
 export interface BackupFileReference {
   readonly relativePath: string;
   readonly classification: PersistentDataClass;
@@ -56,6 +72,23 @@ export interface BackupManifest {
 export interface ManifestVerification {
   readonly status: BackupStatus;
   readonly checks: readonly { readonly name: string; readonly status: "PASS" | "FAIL"; readonly detail?: string }[];
+}
+
+export interface RecoveryTimingBaseline {
+  readonly backupDurationMs: number;
+  readonly verificationDurationMs: number;
+  readonly restoreDurationMs: number;
+  readonly measuredAt: string;
+  readonly scope: "LOCAL_SYNTHETIC" | "LOCAL_RUNTIME";
+  readonly guarantee: "NO_PRODUCTION_RPO_RTO_CLAIM";
+}
+
+export interface PerformanceMeasurement {
+  readonly name: string;
+  readonly iterations: number;
+  readonly datasetSize: number;
+  readonly p50Ms: number;
+  readonly p95Ms: number;
 }
 
 export interface SecretRequirement {
@@ -221,6 +254,8 @@ export async function verifyBackupManifest(root: string, manifest: BackupManifes
   checks.push({ name: "manifest-has-backup-id", status: manifest.backupId.startsWith("BKP-") ? "PASS" : "FAIL" });
   checks.push({ name: "schema-migration-version-present", status: manifest.schemaMigrationVersion.length > 0 ? "PASS" : "FAIL" });
   checks.push({ name: "destination-present", status: manifest.destination.uri.length > 0 ? "PASS" : "FAIL" });
+  checks.push({ name: "migration-version-current", status: manifest.schemaMigrationVersion >= "0004_h1a_auth_rbac.sql" ? "PASS" : "FAIL" });
+  checks.push({ name: "manifest-file-refs-present", status: manifest.fileArtifactRefs.length > 0 ? "PASS" : "FAIL" });
 
   for (const ref of manifest.fileArtifactRefs) {
     const path = join(root, ref.relativePath);
@@ -246,6 +281,43 @@ export async function verifyBackupManifest(root: string, manifest: BackupManifes
   return {
     status: checks.every((check) => check.status === "PASS") ? "VERIFIED" : "FAILED",
     checks,
+  };
+}
+
+export function validateRemoteBackupAdapter(config: RemoteBackupAdapterConfig): RemoteBackupValidation {
+  const checks = [
+    { name: "provider-supported", status: ["S3_COMPATIBLE", "AWS_S3", "AZURE_BLOB", "VPS_OBJECT_STORAGE"].includes(config.provider) ? "PASS" as const : "FAIL" as const },
+    { name: "destination-present", status: config.bucketOrContainer.trim().length > 0 ? "PASS" as const : "FAIL" as const },
+    { name: "credential-reference-only", status: config.credentialRef.trim().length > 0 && !config.credentialRef.includes("=") ? "PASS" as const : "FAIL" as const },
+    { name: "encryption-required", status: config.encryptionRequired === true ? "PASS" as const : "FAIL" as const },
+  ];
+  return {
+    status: checks.every((check) => check.status === "PASS") ? "ARCHITECTURE_READY" : "INVALID",
+    checks,
+  };
+}
+
+export function createRecoveryTimingBaseline(input: {
+  readonly backupDurationMs: number;
+  readonly verificationDurationMs: number;
+  readonly restoreDurationMs: number;
+  readonly measuredAt: string;
+  readonly scope: RecoveryTimingBaseline["scope"];
+}): RecoveryTimingBaseline {
+  return {
+    ...input,
+    guarantee: "NO_PRODUCTION_RPO_RTO_CLAIM",
+  };
+}
+
+export function summarizePerformanceMeasurement(name: string, samplesMs: readonly number[], datasetSize: number): PerformanceMeasurement {
+  const sorted = [...samplesMs].sort((left, right) => left - right);
+  return {
+    name,
+    iterations: sorted.length,
+    datasetSize,
+    p50Ms: percentile(sorted, 50),
+    p95Ms: percentile(sorted, 95),
   };
 }
 
@@ -372,4 +444,10 @@ export function repositoryRelativePath(root: string, file: string): string {
 
 function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function percentile(sortedSamples: readonly number[], percentileRank: number): number {
+  if (sortedSamples.length === 0) return 0;
+  const index = Math.min(sortedSamples.length - 1, Math.max(0, Math.ceil((percentileRank / 100) * sortedSamples.length) - 1));
+  return Number((sortedSamples[index] ?? 0).toFixed(4));
 }

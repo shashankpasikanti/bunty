@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createBuntyId, phase1ToolContracts } from "../packages/contracts/src/index.js";
 import { createDevelopmentPrincipal } from "../packages/domain/src/index.js";
@@ -85,6 +85,8 @@ test("h1d: filesystem safety rejects escapes and symlink or junction escapes", (
     assert.equal(validateSandboxPath(linkPath, root).issues.includes("SYMLINK_OR_JUNCTION_ESCAPE"), true);
   } catch {
     assert.equal(validateSandboxPath(resolve("C:/"), root).issues.includes("UNAUTHORIZED_WORKSPACE"), true);
+  } finally {
+    rmSync(linkPath, { force: true });
   }
 
   writeFileSync(join(inside, "binary.bin"), Buffer.from([0, 1, 2, 3]));

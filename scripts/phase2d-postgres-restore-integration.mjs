@@ -299,7 +299,7 @@ async function main() {
       createdAt: new Date().toISOString(),
       buntyVersion: "0.1.0",
       commitRef: "WORKTREE_NOT_GIT",
-      schemaMigrationVersion: "0003_phase2c_memory_behavior.sql",
+      schemaMigrationVersion: "0004_h1a_auth_rbac.sql",
       databaseBackupRef: "artifacts/phase2d/backups/BKP-PHASE2DRESTORE01/database.dump",
       fileArtifactRefs: [dbRef],
       backupType: "DATABASE",
