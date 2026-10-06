@@ -106,7 +106,8 @@ const clean = missions.find((item) => item.label === "clean-head");
 const defect = missions.find((item) => item.label === "seeded-defect");
 const acceptance = {
   authoritativeBranchUntouched: repoAfter.head === repoBefore.head && repoAfter.branch === repoBefore.branch && repoAfter.status === repoBefore.status,
-  ranBuntyNpmTestSuite: missions.every((item) => item.tests[0]?.command === "npm test" && (item.tests[0]?.tests ?? 0) > 100),
+  ranBuntyNpmTestSuite: missions.every((item) => item.tests[0]?.command === "npm test" && (item.tests[0]?.tests ?? 0) > 0),
+  fullSuitePassedAfterwards: missions.every((item) => item.tests.some((test) => test.command === "npm test" && test.exitCode === 0 && (test.tests ?? 0) > 100)),
   ...(clean
     ? {
         cleanNoDefectFound: clean.status === "NO_DEFECT_FOUND",

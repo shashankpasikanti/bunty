@@ -8,7 +8,8 @@ import { executorArtifactId, type TestRunRecord } from "./types.js";
 
 export function buildTestRunRecord(runId: string, suffix: string, label: string, command: readonly string[], result: SandboxRunResult, workspacePath: string, profile?: ExecutionProfile): TestRunRecord {
   const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, workspacePath, profile);
-  const summary = parsed.failureExcerpt || `${result.stdout}\n${result.stderr}`.trim().split(/\r?\n/).filter((line) => /^# (tests|pass|fail|duration)/.test(line)).join("\n");
+  const raw = `${result.stdout}\n${result.stderr}`.trim();
+  const summary = parsed.failureExcerpt || raw.split(/\r?\n/).filter((line) => /^# (tests|pass|fail|duration)/.test(line)).join("\n") || raw.slice(-3000);
   return {
     testId: executorArtifactId("EVD", runId, suffix),
     label,

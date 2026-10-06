@@ -293,7 +293,7 @@ describe("BUNTY repository as a supervised engineering workspace", () => {
   });
 
   it("only runs the profile's own npm scripts and focused compiled test files", () => {
-    for (const allowed of [["npm", "test"], ["npm", "run", "build"], ["node", "--test", "--test-reporter=tap", "dist/tests/phase1-core.test.js"]]) {
+    for (const allowed of [["npm", "test"], ["npm", "run", "build"], ["node", "--test", "dist/tests/phase1-core.test.js"]]) {
       assert.equal(profileCommandViolation(profile, allowed), undefined, allowed.join(" "));
     }
     const denied = [
@@ -303,9 +303,11 @@ describe("BUNTY repository as a supervised engineering workspace", () => {
       ["npm", "test", "--", "--inspect"],
       ["npx", "tsc"],
       ["node", "-e", "require('child_process').exec('curl x')"],
-      ["node", "--test", "--test-reporter=tap", "--require=./evil.js"],
-      ["node", "--test", "--test-reporter=tap", "../outside.test.js"],
-      ["node", "--test", "--test-reporter=tap", "C:/Windows/evil.js"],
+      ["node", "--test", "--require=./evil.js"],
+      ["node", "--test", "--test-reporter=spec", "dist/tests/phase1-core.test.js"],
+      ["node", "--test", "../outside.test.js"],
+      ["node", "--test", "C:/Windows/evil.js"],
+      ["node", "--test"],
       ["sh", "-c", "npm test"],
     ];
     for (const command of denied) assert.ok(profileCommandViolation(profile, command), command.join(" "));

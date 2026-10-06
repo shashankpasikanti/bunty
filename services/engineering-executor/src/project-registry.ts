@@ -77,7 +77,7 @@ const buntyProfile: ExecutionProfile = {
   id: "NPM_SCRIPTS_TAP",
   fullSuite: ["npm", "test"],
   prepare: [["npm", "run", "build"]],
-  focusedPrefix: ["node", "--test", "--test-reporter=tap"],
+  focusedPrefix: ["node", "--test"],
   compiled: { outDir: "dist", sourceExtension: ".ts", compiledExtension: ".js" },
   allowedNpmScripts: ["test", "build"],
   dependencies: "HOST_NODE_MODULES_READONLY",
