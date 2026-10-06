@@ -72,7 +72,11 @@ export interface UiTableRow {
 export interface UiTable {
   readonly columns: readonly string[];
   readonly rows: readonly UiTableRow[];
+  readonly scope: UiDataScope;
 }
+
+export type UiDataScope = "CURRENT MISSION" | "CURRENT SYSTEM STATE" | "HISTORICAL EVIDENCE" | "MIXED";
+export type MissionSource = "CURRENT_MISSION" | "HISTORICAL_EVIDENCE";
 
 export interface CommandCenterModel {
   readonly generatedAt: string;
@@ -88,9 +92,13 @@ export interface CommandCenterModel {
     readonly jevAuthority: "NONE";
     readonly productionReadiness: "NOT_PROVEN";
   };
+  readonly missionSource: MissionSource;
   readonly mission: MissionControlResult["mission"];
+  readonly contract: MissionControlResult["contract"];
   readonly understanding: MissionControlResult["understanding"];
+  readonly currentApproval?: MissionControlResult["currentApproval"];
   readonly missionStages: readonly MissionStage[];
+  readonly missionEvents: MissionControlResult["events"];
   readonly records: readonly RecordDetail[];
   readonly liveUpdates: {
     readonly transport: "SSE";
@@ -121,11 +129,14 @@ export interface CommandCenterModel {
   readonly emptyStates: Readonly<Record<string, string>>;
 }
 
-export function buildCommandCenterModel(root = process.cwd()): CommandCenterModel {
+export function buildCommandCenterModel(root = process.cwd(), liveMission?: MissionControlResult): CommandCenterModel {
   const command = "Build Phase 2E BUNTY Command Center UI from verified runtime state only.";
-  const projectId: BuntyId<"PRJ"> = "PRJ-PHASE1000";
-  const missionControl = submitMissionCommand({ command, projectId, requestedMode: "EXECUTE" }, root, "2026-10-06T17:20:52.000Z");
+  const projectId: BuntyId<"PRJ"> = liveMission?.contract.projectId ?? "PRJ-PHASE1000";
+  const missionSource: MissionSource = liveMission ? "CURRENT_MISSION" : "HISTORICAL_EVIDENCE";
+  const missionControl = liveMission ?? historicalMission(command, projectId, root);
   const snapshot = missionControl.snapshot;
+  const currentApproval = missionControl.currentApproval;
+  const missionScope: UiDataScope = liveMission ? "CURRENT MISSION" : "HISTORICAL EVIDENCE";
   const principal = snapshot.principal ?? createDevelopmentPrincipal({ scope: { tenantId: "ORG-DEVELOPMENT", projectIds: [projectId] } });
   const firstTask = snapshot.tasks[0];
   if (firstTask === undefined) throw new Error("BUNTY run snapshot must include at least one task.");
@@ -307,13 +318,14 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
       ["Risk class", mcp.riskClass],
       ["Version", mcp.serverVersion],
     ]),
-    node(snapshot.approvals[0]?.id ?? "APP-EMPTY", "APPROVAL", "Approvals", snapshot.approvals[0]?.state ?? "EMPTY", "Existing approval authority only.", [
-      ["APP-ID", snapshot.approvals[0]?.id ?? "EMPTY"],
-      ["Action", snapshot.approvals[0]?.actionClass ?? "EMPTY"],
-      ["Risk", snapshot.approvals[0]?.actionClass ?? "EMPTY"],
-      ["Reason", "Existing backend approval authority"],
-      ["Scope", snapshot.approvals[0]?.scope ?? "EMPTY"],
-      ["Status", snapshot.approvals[0]?.state ?? "EMPTY"],
+    node(currentApproval?.id ?? "APP-EMPTY", "APPROVAL", "Current approval", currentApproval?.state ?? "EMPTY", currentApproval?.requestedAction ?? "No current mission approval.", [
+      ["APP-ID", currentApproval?.id ?? "EMPTY"],
+      ["Action", currentApproval?.actionClass ?? "EMPTY"],
+      ["Risk", missionControl.understanding.riskCategory],
+      ["Reason", currentApproval?.reason ?? "No pending approval"],
+      ["Scope", currentApproval?.scope ?? "EMPTY"],
+      ["Status", currentApproval?.state ?? "EMPTY"],
+      ["Approval group", currentApproval ? "CURRENT MISSION" : "NONE"],
     ]),
     node("QA-PHASE2E", "QA", "QA", "PASSED", "Automated checks are represented by test and validation evidence.", [
       ["Acceptance criteria", "Phase 2E UI validation"],
@@ -331,8 +343,8 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
 
   const edges = edgeChain(nodes.map((item) => item.id));
   const evidenceRows = [
-    ...snapshot.evidence.map((item) => ({ id: item.id, cells: [item.type, item.title, item.summary, item.refs.join(", ")], status: "RECORDED" })),
-    ...ragEvidence.map((item, index) => ({ id: `${item.id}-${index + 1}`, cells: [item.kind, item.source.title, item.provenance, item.linkage.traceId], status: "ADMITTED" })),
+    ...snapshot.evidence.map((item) => ({ id: item.id, cells: [missionScope, item.type, item.title, item.summary, item.refs.join(", ")], status: "RECORDED" })),
+    ...ragEvidence.map((item, index) => ({ id: `${item.id}-${index + 1}`, cells: ["HISTORICAL EVIDENCE", item.kind, item.source.title, item.provenance, item.linkage.traceId], status: "ADMITTED" })),
   ];
   const additionalRecords: RecordDetail[] = [
     ...(memoryWrite.memory
@@ -392,9 +404,13 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
       jevAuthority: "NONE",
       productionReadiness: "NOT_PROVEN",
     },
+    missionSource,
     mission: missionControl.mission,
+    contract: missionControl.contract,
     understanding: missionControl.understanding,
+    ...(missionControl.currentApproval ? { currentApproval: missionControl.currentApproval } : {}),
     missionStages: missionControl.stages,
+    missionEvents: missionControl.events,
     records: [...missionControl.records, ...additionalRecords],
     liveUpdates: {
       transport: "SSE",
@@ -404,14 +420,23 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
     active: { goalId: snapshot.goal.id, runId: snapshot.run.id, traceId: snapshot.run.traceId },
     graph: { nodes, edges },
     pages: {
-      context: table(["Source", "Layer", "Trust", "Tokens", "Relevance"], contextFromRag.items.map((item) => ({ id: item.id, cells: [item.source.title, item.layer, item.trustLevel, String(item.tokenSize), item.relevance], status: "INCLUDED" }))),
-      knowledge: table(["Document", "Status", "Chunks", "Index", "Embedding"], rag.listDocuments().map((item) => ({ id: item.id, cells: [item.title, item.status, String(rag.listChunks().filter((chunk) => chunk.documentId === item.id).length), rag.index.version, `${rag.index.embedding.model}@${rag.index.embedding.modelVersion}`], status: item.status }))),
-      memory: table(["Type", "Status", "Scope", "Confidence", "Source", "Evidence"], memoryEngine.listMemories().map((item) => ({ id: item.id, cells: [item.memoryType, item.status, item.authorizationScope.projectId, item.confidence.toFixed(2), item.source.sourceId, item.evidenceIds.join(", ") || "EMPTY"], status: item.status }))),
-      evidence: table(["Type", "Title/Source", "Provenance/Summary", "Refs"], evidenceRows),
-      decisions: table(["Provider", "Model", "Mode", "Judgment", "Authority", "Fallback"], [{ id: jev?.modelId ?? "MODEL-JEVEMPTY", cells: [jev?.provider ?? "typesafe-jev", jev?.version ?? "NOT_CONFIGURED", "SHADOW", "semantic_judgment", "NONE", "deterministic BUNTY fallback"], status: "SHADOW" }]),
-      tools: table(["Server/provider", "Status", "Health", "Risk", "Scope", "Approval", "Version"], [{ id: mcp.mcpId, cells: [mcp.name, mcp.status, mcp.health, mcp.riskClass, mcp.scope, mcp.approvalPolicy, mcp.serverVersion], status: mcp.status }]),
-      approvals: table(["Action", "Risk", "Reason", "Scope", "Status"], snapshot.approvals.map((item) => ({ id: item.id, cells: [item.actionClass, item.actionClass, "Existing approval authority", item.scope, item.state], status: item.state }))),
-      backups: table(["Backup ID", "Verification", "Restore", "Destination", "Retention", "Checksum"], [{ id: backupStatus.backupId, cells: [backupStatus.backupId, backupStatus.verificationStatus, backupStatus.restoreTestStatus, backupStatus.destination, backupStatus.retentionClass, backupStatus.checksum], status: backupStatus.restoreTestStatus }]),
+      context: table(["Source", "Layer", "Trust", "Tokens", "Relevance"], contextFromRag.items.map((item) => ({ id: item.id, cells: [item.source.title, item.layer, item.trustLevel, String(item.tokenSize), item.relevance], status: "INCLUDED" })), "HISTORICAL EVIDENCE"),
+      knowledge: table(["Document", "Status", "Chunks", "Index", "Embedding"], rag.listDocuments().map((item) => ({ id: item.id, cells: [item.title, item.status, String(rag.listChunks().filter((chunk) => chunk.documentId === item.id).length), rag.index.version, `${rag.index.embedding.model}@${rag.index.embedding.modelVersion}`], status: item.status })), "CURRENT SYSTEM STATE"),
+      memory: table(["Type", "Status", "Scope", "Confidence", "Source", "Evidence"], memoryEngine.listMemories().map((item) => ({ id: item.id, cells: [item.memoryType, item.status, item.authorizationScope.projectId, item.confidence.toFixed(2), item.source.sourceId, item.evidenceIds.join(", ") || "EMPTY"], status: item.status })), "CURRENT SYSTEM STATE"),
+      evidence: table(["Group", "Type", "Title/Source", "Provenance/Summary", "Refs"], evidenceRows, "MIXED"),
+      decisions: table(["Provider", "Model", "Mode", "Judgment", "Authority", "Fallback"], [{ id: jev?.modelId ?? "MODEL-JEVEMPTY", cells: [jev?.provider ?? "typesafe-jev", jev?.version ?? "NOT_CONFIGURED", "SHADOW", "semantic_judgment", "NONE", "deterministic BUNTY fallback"], status: "SHADOW" }], "CURRENT SYSTEM STATE"),
+      tools: table(["Server/provider", "Status", "Health", "Risk", "Scope", "Approval", "Version"], [{ id: mcp.mcpId, cells: [mcp.name, mcp.status, mcp.health, mcp.riskClass, mcp.scope, mcp.approvalPolicy, mcp.serverVersion], status: mcp.status }], "CURRENT SYSTEM STATE"),
+      approvals: table(
+        ["Group", "Action", "Risk", "Reason", "Scope", "Status"],
+        [
+          ...(currentApproval
+            ? [{ id: currentApproval.id, cells: ["CURRENT MISSION", currentApproval.actionClass, missionControl.understanding.riskCategory, currentApproval.reason, currentApproval.scope, currentApproval.state], status: currentApproval.state }]
+            : []),
+          ...snapshot.approvals.map((item) => ({ id: item.id, cells: ["HISTORICAL / OTHER", item.actionClass, item.actionClass, `Standing ${item.approver.toLowerCase()} authority; not this mission's approval`, item.scope, item.state], status: item.state })),
+        ],
+        "MIXED",
+      ),
+      backups: table(["Backup ID", "Verification", "Restore", "Destination", "Retention", "Checksum"], [{ id: backupStatus.backupId, cells: [backupStatus.backupId, backupStatus.verificationStatus, backupStatus.restoreTestStatus, backupStatus.destination, backupStatus.retentionClass, backupStatus.checksum], status: backupStatus.restoreTestStatus }], "CURRENT SYSTEM STATE"),
       health: table(["Component", "State", "Evidence"], [
         { id: "web-api", cells: ["Web/API", "DEGRADED", "API route available; live process health not connected in static build"], status: "DEGRADED" },
         { id: "postgres", cells: ["PostgreSQL", "NOT_CONFIGURED", "No production DATABASE_URL checked by UI"], status: "NOT_CONFIGURED" },
@@ -422,7 +447,7 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
         { id: "production-readiness", cells: ["Production readiness", "NOT_PROVEN", "Local H1 evidence passed; production IdP/MFA, telemetry, SBOM and remote backup remain pending"], status: "NOT_CONFIGURED" },
         { id: "jev", cells: ["Jev", "DISABLED", "Shadow-only; authority NONE"], status: "DISABLED" },
         { id: "backup", cells: ["Backup system", backupStatus.verificationStatus === "VERIFIED" ? "HEALTHY" : "NOT_CONFIGURED", backupStatus.backupId], status: backupStatus.verificationStatus },
-      ]),
+      ], "CURRENT SYSTEM STATE"),
     },
     activity: [
       event("GOAL_CREATED", snapshot.run.id, snapshot.goal.id, "RECORDED", snapshot.goal.command),
@@ -443,6 +468,10 @@ export function buildCommandCenterModel(root = process.cwd()): CommandCenterMode
   };
 }
 
+function historicalMission(command: string, projectId: BuntyId<"PRJ">, root: string): MissionControlResult {
+  return submitMissionCommand({ command, projectId, requestedMode: "EXECUTE" }, root, "2026-10-06T17:20:52.000Z", { historicalReplay: true });
+}
+
 function node(id: string, kind: UiNodeKind, label: string, status: string, summary: string, fields: readonly (readonly [string, string])[]): UiGraphNode {
   return { id, kind, label, status, summary, fields: fields.map(([label, value]) => ({ label, value })) };
 }
@@ -451,8 +480,8 @@ function edgeChain(ids: readonly string[]): readonly UiGraphEdge[] {
   return ids.slice(0, -1).map((from, index) => ({ from, to: ids[index + 1] ?? from, label: "references" }));
 }
 
-function table(columns: readonly string[], rows: readonly UiTableRow[]): UiTable {
-  return { columns, rows };
+function table(columns: readonly string[], rows: readonly UiTableRow[], scope: UiDataScope): UiTable {
+  return { columns, rows, scope };
 }
 
 function event(type: string, runId: string, id: string, status: string, detail: string): UiActivityEvent {

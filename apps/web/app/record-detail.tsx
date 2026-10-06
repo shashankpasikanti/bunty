@@ -1,40 +1,94 @@
 import Link from "next/link";
-import { buildCommandCenterModel, recordPath, routeKindForId, type RecordRouteKind } from "../../../packages/ui/src/index";
+import { buildCommandCenterModel, routeKindForId, type RecordDetail, type RecordRouteKind } from "../../../packages/ui/src/index";
+import { readLatestMission } from "./api/mission-store";
+import { ApprovalActionCard, FinalResultPanel, MissionIndicator, MissionSummary, MissionTimeline } from "./mission-view";
+import { toneForStatus } from "./ui-format";
 
 export function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; routeKind: RecordRouteKind }>) {
-  const model = buildCommandCenterModel();
+  const liveMission = readLatestMission();
+  const model = buildCommandCenterModel(undefined, liveMission);
   const record = model.records.find((item) => item.id === id && item.routeKind === routeKind);
-
   if (!record) {
     return (
       <main className="record-page">
-        <Link className="text-link" href="/">Back to BUNTY</Link>
-        <section className="record-panel">
+        <RecordNav />
+        <section className="record-panel" aria-labelledby="record-missing">
           <p className="ops-kicker">Record lookup</p>
-          <h1>Record not available</h1>
-          <p className="record-summary">No authorized canonical record backs `{id}` in the current local BUNTY model.</p>
+          <h1 id="record-missing">Record not found</h1>
+          <p className="record-summary">
+            No {routeKind} record with ID <code>{id}</code> exists in the current BUNTY state. It may be from an earlier server session or the ID may be wrong.
+          </p>
+          <div className="mission-actions">
+            <Link href="/ops">Open Ops</Link>
+            <Link href="/">Back to Focus</Link>
+          </div>
         </section>
       </main>
     );
   }
 
+  if (record.authorization !== "AUTHORIZED") {
+    return (
+      <main className="record-page">
+        <RecordNav />
+        <section className="record-panel" aria-labelledby="record-denied">
+          <p className="ops-kicker">Access denied</p>
+          <h1 id="record-denied">You are not authorized to view this record</h1>
+          <p className="record-summary">{record.denialReason ?? "Authorization policy denied the request."}</p>
+        </section>
+      </main>
+    );
+  }
+
+  const isLiveRun = Boolean(liveMission && routeKind === "runs" && record.id === liveMission.mission.runId);
+  const isLiveApproval = Boolean(liveMission?.currentApproval && routeKind === "approvals" && record.id === liveMission.currentApproval.id);
   const related = unique([...record.parentIds, ...record.childIds, ...record.relatedIds]).filter((relatedId) => relatedId !== record.id);
+  const scope = liveMission && record.runId === liveMission.mission.runId && !isHistoricalApproval(record) ? "CURRENT MISSION" : "HISTORICAL / OTHER";
+  const correlated = [record.runId, record.traceId]
+    .filter((relatedId): relatedId is NonNullable<typeof relatedId> => Boolean(relatedId) && relatedId !== record.id)
+    .map((relatedId) => model.records.find((item) => item.id === relatedId && item.authorization === "AUTHORIZED"))
+    .filter((item): item is RecordDetail => Boolean(item));
 
   return (
     <main className="record-page">
-      <Link className="text-link" href="/">Back to BUNTY</Link>
+      <RecordNav />
+      {liveMission ? (
+        <MissionIndicator
+          mission={liveMission.mission}
+          reviewHref={isLiveRun || isLiveApproval ? "#approval-card" : `/runs/${encodeURIComponent(liveMission.mission.runId)}`}
+          {...(liveMission.currentApproval ? { approval: liveMission.currentApproval } : {})}
+        />
+      ) : null}
+
+      {isLiveRun && liveMission ? (
+        <section className="record-panel mission-page" aria-label="Mission">
+          <MissionSummary mission={liveMission.mission} understanding={liveMission.understanding} contract={liveMission.contract} headingLevel={1} {...(liveMission.currentApproval ? { approval: liveMission.currentApproval } : {})} />
+          {liveMission.currentApproval ? <ApprovalActionCard approval={liveMission.currentApproval} projectName={liveMission.understanding.project.name} /> : null}
+          <MissionTimeline stages={liveMission.stages} />
+          {liveMission.mission.status === "VERIFIED" || liveMission.mission.status === "FAILED" ? <FinalResultPanel records={liveMission.records} mission={liveMission.mission} /> : null}
+        </section>
+      ) : null}
+
+      {isLiveApproval && liveMission?.currentApproval ? <ApprovalActionCard approval={liveMission.currentApproval} projectName={liveMission.understanding.project.name} /> : null}
+
       <section className="record-panel">
         <div className="record-head">
           <div>
-            <p className="ops-kicker">Full record</p>
-            <h1>{record.type}</h1>
+            <p className="ops-kicker">{isLiveRun ? "Run record" : "Full record"} · <span className={`scope-badge ${scope === "CURRENT MISSION" ? "current" : "historical"}`}>{scope}</span></p>
+            {isLiveRun ? <h2>{record.type}</h2> : <h1>{record.type}</h1>}
             <code>{record.id}</code>
           </div>
           <span className={`badge ${toneForStatus(record.status)}`}>{record.status}</span>
         </div>
         <p className="record-summary">{record.summary}</p>
+        {correlated.length > 0 ? (
+          <div className="mission-actions record-correlation">
+            {correlated.map((item) => (
+              <Link key={item.id} href={`/${item.routeKind}/${encodeURIComponent(item.id)}`}>{item.type === "RUN" ? "View related run" : "Open trace"}</Link>
+            ))}
+          </div>
+        ) : null}
         <dl className="record-grid">
-          <Field label="Authorization" value={record.authorization} />
           <Field label="Project" value={record.projectId ?? "NOT_AVAILABLE"} />
           <Field label="Run" value={record.runId ?? "NOT_AVAILABLE"} />
           <Field label="Trace" value={record.traceId ?? "NOT_AVAILABLE"} />
@@ -45,20 +99,20 @@ export function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; route
       <section className="record-panel">
         <div className="section-title">
           <h2>Related records</h2>
-          <span>{related.length} links</span>
+          <span>{related.length} references</span>
         </div>
         <div className="related-list">
           {related.length === 0 ? <span className="neutral">No related records.</span> : null}
           {related.map((relatedId) => {
-            const href = recordPath(relatedId);
-            return href ? (
-              <Link className="related-link" href={href} key={relatedId}>
-                <span>{routeKindForId(relatedId)?.toUpperCase()}</span>
+            const target = model.records.find((item) => item.id === relatedId && item.authorization === "AUTHORIZED");
+            return target ? (
+              <Link className="related-link" href={`/${target.routeKind}/${encodeURIComponent(relatedId)}`} key={relatedId}>
+                <span>{target.routeKind.toUpperCase()}</span>
                 <code>{relatedId}</code>
               </Link>
             ) : (
-              <span className="related-link disabled" key={relatedId}>
-                <span>REF</span>
+              <span className="related-ref" key={relatedId} title="Reference only — no stored record to open">
+                <span>{routeKindForId(relatedId)?.toUpperCase() ?? "REF"}</span>
                 <code>{relatedId}</code>
               </span>
             );
@@ -67,6 +121,19 @@ export function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; route
       </section>
     </main>
   );
+}
+
+function RecordNav() {
+  return (
+    <nav className="record-nav" aria-label="Record navigation">
+      <Link className="text-link" href="/">Focus</Link>
+      <Link className="text-link" href="/ops">Ops</Link>
+    </nav>
+  );
+}
+
+function isHistoricalApproval(record: RecordDetail): boolean {
+  return record.fields.some((field) => field.label === "Approval group" && field.value !== "CURRENT MISSION");
 }
 
 function Field({ label, value }: Readonly<{ label: string; value: string }>) {
@@ -80,12 +147,4 @@ function Field({ label, value }: Readonly<{ label: string; value: string }>) {
 
 function unique(values: readonly string[]): readonly string[] {
   return [...new Set(values.filter(Boolean))];
-}
-
-function toneForStatus(status: string): string {
-  if (/PASS|PASSED|HEALTHY|VERIFIED|ADMITTED|GRANTED|RECORDED|WRITTEN|ACTIVE|AUTHORIZED|ALLOWED/i.test(status)) return "green";
-  if (/FAIL|FAILED|CORRUPT|DENIED|ERROR|CRITICAL|REVOKED/i.test(status)) return "red";
-  if (/DEGRADED|SHADOW|PENDING|CREATED|NOT_STARTED|WAITING/i.test(status)) return "orange";
-  if (/DISABLED|NONE|EMPTY|NOT_CONFIGURED|NOT_AVAILABLE|UNAVAILABLE/i.test(status)) return "neutral";
-  return "blue";
 }

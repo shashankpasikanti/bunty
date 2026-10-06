@@ -11,6 +11,7 @@ export async function POST(request: Request) {
       contract: result.contract,
       mission: result.mission,
       understanding: result.understanding,
+      currentApproval: result.currentApproval,
       stages: result.stages,
       events: result.events,
       records: result.records,

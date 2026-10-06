@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppService } from "../apps/api/src/app.service.js";
+import { createDevelopmentPrincipal } from "../packages/domain/src/index.js";
+import { AuthorizationEngine } from "../packages/security/src/index.js";
 import {
+  applyMissionAction,
   buildCommandCenterModel,
   inferCommandMode,
   recordPath,
@@ -88,7 +91,8 @@ test("mission ux v2: API service exposes backend mission command bridge", () => 
     requestedMode: "EXECUTE",
   });
   assert.equal(mission.contract.resolvedMode, "EXECUTE");
-  assert.equal(mission.mission.status, "VERIFIED");
+  assert.equal(mission.mission.status, "WAITING_FOR_APPROVAL");
+  assert.equal(mission.currentApproval?.state, "REQUESTED");
   assert.equal(mission.records.some((record) => record.id === mission.mission.runId), true);
 });
 
@@ -104,8 +108,9 @@ test("mission ux v2: command submission creates authenticated mission contract",
   assert.equal(result.contract.principalUserId, "USR-DEVELOPMENT");
   assert.match(result.contract.correlationId, /^TRACE-/);
   assert.match(result.mission.runId, /^RUN-/);
-  assert.equal(result.mission.status, "VERIFIED");
-  assert.equal(result.stages.some((stage) => stage.label === "Verification" && stage.state === "PASSED"), true);
+  assert.equal(result.mission.status, "WAITING_FOR_APPROVAL");
+  assert.equal(result.currentApproval?.state, "REQUESTED");
+  assert.equal(result.stages.some((stage) => stage.label === "Approval required" && stage.state === "WAITING_FOR_APPROVAL"), true);
 });
 
 test("mission ux v2: command safety rejects forged identity and invalid project", () => {
@@ -139,9 +144,156 @@ test("mission ux v2: unsupported high-risk external action waits for approval in
     requestedMode: "EXECUTE",
   });
   assert.equal(result.understanding.risk, "HIGH");
+  assert.equal(result.understanding.riskCategory, "EXTERNAL_COMMUNICATION");
+  assert.equal(result.currentApproval?.policyDecision, "BLOCKED_UNSUPPORTED_CAPABILITY");
   assert.equal(result.mission.status, "WAITING_FOR_APPROVAL");
   assert.equal(result.stages.some((stage) => stage.state === "WAITING_FOR_APPROVAL"), true);
   assert.equal(result.stages.find((stage) => stage.label === "Executing")?.state, "NOT_STARTED");
+});
+
+test("mission ux v2.1: approve reject and cancel update the real current approval", () => {
+  const result = submitMissionCommand({
+    command: "Inspect the selected authorized project. Find one real failing test or reproducible code defect, fix it, run tests and verify. Do not deploy. Do not send external messages.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.equal(result.understanding.risk, "MEDIUM");
+  assert.equal(result.understanding.riskCategory, "REVERSIBLE_WRITE");
+  assert.equal(result.currentApproval?.state, "REQUESTED");
+  assert.ok(result.currentApproval);
+
+  const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE", projectId: "PRJ-PHASE1000" });
+  assert.equal(approved.currentApproval?.state, "GRANTED");
+  assert.equal(approved.mission.status, "VERIFIED");
+  assert.equal(approved.stages.find((stage) => stage.label === "Executing")?.state, "PASSED");
+
+  const rejected = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "REJECT", projectId: "PRJ-PHASE1000" });
+  assert.equal(rejected.currentApproval?.state, "DENIED");
+  assert.equal(rejected.mission.status, "CANCELLED");
+
+  const cancelled = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "CANCEL", projectId: "PRJ-PHASE1000" });
+  assert.equal(cancelled.currentApproval?.state, "CANCELLED");
+  assert.equal(cancelled.mission.status, "CANCELLED");
+});
+
+test("mission ux v2.1: approval authorization rejects forged duplicate and wrong-project actions", () => {
+  const result = submitMissionCommand({
+    command: "Fix the failing test in the authorized BUNTY project and verify it.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.ok(result.currentApproval);
+  const approval = result.currentApproval;
+  assert.throws(
+    () => applyMissionAction(result, { runId: result.mission.runId, approvalId: approval.id, action: "APPROVE", userId: "USR-FORGED" }),
+    /identity or role fields/i,
+  );
+  assert.throws(
+    () => applyMissionAction(result, { runId: result.mission.runId, approvalId: approval.id, action: "APPROVE", projectId: "PRJ-OTHERPROJECT" }),
+    /project does not match/i,
+  );
+  const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: approval.id, action: "APPROVE", projectId: "PRJ-PHASE1000" });
+  assert.ok(approved.currentApproval);
+  const approvedApproval = approved.currentApproval;
+  assert.throws(
+    () => applyMissionAction(approved, { runId: approved.mission.runId, approvalId: approvedApproval.id, action: "APPROVE", projectId: "PRJ-PHASE1000" }),
+    /already GRANTED/i,
+  );
+});
+
+test("mission ux v2.1: execution artifacts appear only after approval resumes the runtime", () => {
+  const result = submitMissionCommand({
+    command: "Inspect the selected authorized project. Find one real failing test or reproducible code defect, fix it, run the tests and verify the result. Do not deploy.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.ok(result.currentApproval);
+  assert.equal(result.snapshot.run.state, "WAITING_FOR_APPROVAL");
+  assert.equal(result.mission.verifierResult, "NOT_RUN");
+  assert.equal(result.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false);
+  assert.equal(result.records.some((record) => record.type === "EVIDENCE" && record.fields.some((field) => field.value === "CODE_CHANGE")), false);
+  assert.deepEqual(result.stages.slice(0, 3).map((stage) => stage.state), ["PASSED", "PASSED", "WAITING_FOR_APPROVAL"]);
+  assert.equal(result.stages.find((stage) => stage.label === "Executing")?.state, "NOT_STARTED");
+
+  const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" }, "2026-10-06T18:00:00.000Z");
+  assert.equal(approved.snapshot.run.state, "PASSED");
+  assert.equal(approved.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), true);
+  assert.equal(approved.mission.runId, result.mission.runId);
+  assert.equal(approved.currentApproval?.decidedBy, "USR-DEVELOPMENT");
+  assert.equal(approved.currentApproval?.decidedAt, "2026-10-06T18:00:00.000Z");
+  const resumed = approved.events.find((event) => event.type === "MISSION_APPROVED_AND_RESUMED");
+  assert.ok(resumed);
+  assert.match(resumed.detail, new RegExp(result.currentApproval.id));
+  assert.match(resumed.detail, /REVERSIBLE_WRITE on PRJ-PHASE1000/);
+  assert.equal(approved.events.some((event) => event.type === "MISSION_EXECUTING" && event.state === "PASSED"), true);
+  assert.equal(approved.records.some((record) => record.id === result.currentApproval?.id && record.status === "GRANTED"), true);
+});
+
+test("mission ux v2.1: approval requires APPROVAL_GRANT authority and cannot widen scope", () => {
+  const result = submitMissionCommand({ command: "Fix the failing test in the authorized BUNTY project and verify it.", projectId: "PRJ-PHASE1000", requestedMode: "EXECUTE" });
+  assert.ok(result.currentApproval);
+  const developerOnly = createDevelopmentPrincipal({ scope: { tenantId: "ORG-DEVELOPMENT", projectIds: ["PRJ-PHASE1000"] }, roles: ["DEVELOPER"] });
+  assert.throws(
+    () => applyMissionAction(result, { runId: result.mission.runId, approvalId: approvalIdOf(result), action: "APPROVE" }, undefined, developerOnly),
+    /Not authorized/i,
+  );
+  const otherProjectReviewer = createDevelopmentPrincipal({ scope: { tenantId: "ORG-DEVELOPMENT", projectIds: ["PRJ-OTHERPROJECT"] }, roles: ["REVIEWER"] });
+  assert.throws(
+    () => applyMissionAction(result, { runId: result.mission.runId, approvalId: approvalIdOf(result), action: "APPROVE" }, undefined, otherProjectReviewer),
+    /Project scope mismatch/i,
+  );
+  assert.throws(
+    () => applyMissionAction(result, { runId: result.mission.runId, approvalId: "APP-FORGEDAPPROVAL1", action: "APPROVE" }),
+    /does not match the current mission approval/i,
+  );
+  assert.throws(
+    () => applyMissionAction(result, { runId: "RUN-SOMEOTHERRUN01", approvalId: approvalIdOf(result), action: "APPROVE" }),
+    /does not match an active mission/i,
+  );
+  const approved = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "APPROVE" });
+  assert.equal(approved.currentApproval?.actionClass, "REVERSIBLE_WRITE");
+  assert.equal(approved.currentApproval?.scope, "PRJ-PHASE1000");
+  assert.throws(() => applyMissionAction(approved, { runId: approved.mission.runId, action: "CANCEL" }), /only available before execution/i);
+});
+
+test("mission ux v2.1: blocked capability cannot be approved but can be rejected", () => {
+  const result = submitMissionCommand({ command: "Send an email to the customer with the release notes.", projectId: "PRJ-PHASE1000", requestedMode: "EXECUTE" });
+  assert.ok(result.currentApproval);
+  assert.equal(result.currentApproval.policyDecision, "BLOCKED_UNSUPPORTED_CAPABILITY");
+  assert.match(result.understanding.riskReason, /communication outside/i);
+  assert.throws(() => applyMissionAction(result, { runId: result.mission.runId, approvalId: approvalIdOf(result), action: "APPROVE" }), /not supported/i);
+  const rejected = applyMissionAction(result, { runId: result.mission.runId, approvalId: result.currentApproval.id, action: "REJECT" });
+  assert.equal(rejected.mission.status, "CANCELLED");
+  assert.equal(rejected.snapshot.evidence.some((item) => item.type === "CODE_CHANGE"), false);
+});
+
+test("mission ux v2.1: ops model uses the live mission approval and separates historical approvals", () => {
+  const historical = buildCommandCenterModel();
+  assert.equal(historical.missionSource, "HISTORICAL_EVIDENCE");
+  assert.equal(historical.currentApproval, undefined);
+  assert.equal(historical.pages.approvals.rows.some((row) => row.cells[0] === "CURRENT MISSION"), false);
+
+  const live = submitMissionCommand({ command: "Inspect the selected authorized project. Find one real failing test and fix it. Do not deploy.", projectId: "PRJ-PHASE1000", requestedMode: "EXECUTE" });
+  const model = buildCommandCenterModel(undefined, live);
+  assert.equal(model.missionSource, "CURRENT_MISSION");
+  assert.equal(model.currentApproval?.id, live.currentApproval?.id);
+  const current = model.pages.approvals.rows.find((row) => row.cells[0] === "CURRENT MISSION");
+  assert.equal(current?.id, live.currentApproval?.id);
+  assert.equal(current?.status, "REQUESTED");
+  assert.equal(model.pages.approvals.rows.filter((row) => row.status === "GRANTED").every((row) => row.cells[0] === "HISTORICAL / OTHER"), true);
+  assert.equal(model.records.some((record) => record.id === live.currentApproval?.id && record.authorization === "AUTHORIZED"), true);
+});
+
+test("mission ux v2.1: negative constraints do not create external or destructive risk", () => {
+  const result = submitMissionCommand({
+    command: "Find one real failing test or reproducible code defect and fix it. Do not deploy. Do not send external messages. No other project access. No security-policy changes.",
+    projectId: "PRJ-PHASE1000",
+    requestedMode: "EXECUTE",
+  });
+  assert.equal(result.understanding.riskCategory, "REVERSIBLE_WRITE");
+  assert.equal(result.understanding.risk, "MEDIUM");
+  assert.equal(result.currentApproval?.actionClass, "REVERSIBLE_WRITE");
+  assert.match(result.understanding.riskReason, /modify source code/i);
 });
 
 test("mission ux v2: exact ID lookup and record routes are backed by canonical records", () => {
@@ -158,7 +310,10 @@ test("mission ux v2: exact ID lookup and record routes are backed by canonical r
   assert.equal(run.authorization, "AUTHORIZED");
   assert.equal(task.authorization, "AUTHORIZED");
   assert.equal(evidence.authorization, "AUTHORIZED");
-  assert.equal(model.records.some((record) => record.authorization === "DENIED"), true);
+  const developerOnly = createDevelopmentPrincipal({ roles: ["DEVELOPER"] });
+  const approvalResource = { kind: "APPROVAL" as const, tenantId: developerOnly.scope.tenantId, projectId: "PRJ-PHASE1000" as const, sensitivity: "INTERNAL" as const };
+  assert.equal(new AuthorizationEngine().evaluate(developerOnly, { action: "APPROVAL_READ", resource: approvalResource }).decision, "DENY");
+  assert.equal(new AuthorizationEngine().evaluate(developerOnly, { action: "APPROVAL_GRANT", resource: approvalResource }).decision, "DENY");
 });
 
 test("mission ux v2: local health is separated from production readiness", () => {
@@ -168,3 +323,8 @@ test("mission ux v2: local health is separated from production readiness", () =>
   assert.equal(model.status.productionReadiness, "NOT_PROVEN");
   assert.equal(model.pages.health.rows.some((row) => row.id === "production-readiness" && row.status === "NOT_CONFIGURED"), true);
 });
+
+function approvalIdOf(result: ReturnType<typeof submitMissionCommand>): string {
+  if (!result.currentApproval) throw new Error("Expected a current approval.");
+  return result.currentApproval.id;
+}
