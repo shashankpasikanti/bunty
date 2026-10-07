@@ -68,24 +68,60 @@ interface MissionRuntimeDatabase {
     completed_at: string;
     result: unknown;
   };
+  auth_decision_events: {
+    id: string;
+    occurred_at: string;
+    channel: string;
+    principal_user_id: string;
+    session_id: string | null;
+    roles: string[];
+    tenant_id: string | null;
+    project_id: string | null;
+    resource_kind: string;
+    resource_id: string | null;
+    action: string;
+    decision: string;
+    reason: string;
+    trace_id: string | null;
+  };
   schema_migrations: { name: string; applied_at: Generated<string> };
 }
 
+export interface AuthDecisionRow {
+  readonly id: string;
+  readonly occurredAt: string;
+  readonly channel: string;
+  readonly principalUserId: string;
+  readonly sessionId?: string;
+  readonly roles: readonly string[];
+  readonly tenantId?: string;
+  readonly projectId?: string;
+  readonly resourceKind: string;
+  readonly resourceId?: string;
+  readonly action: string;
+  readonly decision: string;
+  readonly reason: string;
+  readonly traceId?: string;
+}
+
 export const missionRuntimeMigration = "0005_mission_runtime.sql";
+export const authDecisionAuditMigration = "0006_auth_decision_audit.sql";
 
 export async function migrateMissionRuntimeDb(db: Kysely<MissionRuntimeDatabase>): Promise<readonly string[]> {
   const applied = [...(await migrateCanonicalDb(db as unknown as Phase2CDb))];
-  const existing = await db.selectFrom("schema_migrations").select("name").where("name", "=", missionRuntimeMigration).executeTakeFirst();
-  if (existing) return applied;
-  const compiledRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-  const compiledPath = join(compiledRoot, "packages/database/migrations", missionRuntimeMigration);
-  const sourcePath = join(process.cwd(), "packages/database/migrations", missionRuntimeMigration);
-  const migrationSql = await fs.readFile(existsSync(compiledPath) ? compiledPath : sourcePath, "utf8");
-  await db.transaction().execute(async (trx) => {
-    await sql.raw(migrationSql).execute(trx);
-    await trx.insertInto("schema_migrations").values({ name: missionRuntimeMigration }).execute();
-  });
-  applied.push(missionRuntimeMigration);
+  for (const migration of [missionRuntimeMigration, authDecisionAuditMigration]) {
+    const existing = await db.selectFrom("schema_migrations").select("name").where("name", "=", migration).executeTakeFirst();
+    if (existing) continue;
+    const compiledRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const compiledPath = join(compiledRoot, "packages/database/migrations", migration);
+    const sourcePath = join(process.cwd(), "packages/database/migrations", migration);
+    const migrationSql = await fs.readFile(existsSync(compiledPath) ? compiledPath : sourcePath, "utf8");
+    await db.transaction().execute(async (trx) => {
+      await sql.raw(migrationSql).execute(trx);
+      await trx.insertInto("schema_migrations").values({ name: migration }).execute();
+    });
+    applied.push(migration);
+  }
   return applied;
 }
 
@@ -171,6 +207,52 @@ export class MissionRepository {
         await trx.insertInto("mission_results").values({ run_id: row.runId, ...values }).onConflict((oc) => oc.column("run_id").doUpdateSet(values)).execute();
       }
     });
+  }
+
+  async recordAuthDecision(row: AuthDecisionRow): Promise<void> {
+    await this.db
+      .insertInto("auth_decision_events")
+      .values({
+        id: row.id,
+        occurred_at: row.occurredAt,
+        channel: row.channel,
+        principal_user_id: row.principalUserId,
+        session_id: row.sessionId ?? null,
+        roles: [...row.roles],
+        tenant_id: row.tenantId ?? null,
+        project_id: row.projectId ?? null,
+        resource_kind: row.resourceKind,
+        resource_id: row.resourceId ?? null,
+        action: row.action,
+        decision: row.decision,
+        reason: row.reason.slice(0, 1000),
+        trace_id: row.traceId ?? null,
+      })
+      .onConflict((oc) => oc.column("id").doNothing())
+      .execute();
+  }
+
+  async authDecisions(filter: { readonly principalUserId?: string; readonly decision?: string } = {}): Promise<readonly AuthDecisionRow[]> {
+    let query = this.db.selectFrom("auth_decision_events").selectAll().orderBy("occurred_at", "asc");
+    if (filter.principalUserId) query = query.where("principal_user_id", "=", filter.principalUserId);
+    if (filter.decision) query = query.where("decision", "=", filter.decision);
+    const rows = await query.execute();
+    return rows.map((row) => ({
+      id: row.id,
+      occurredAt: String(row.occurred_at),
+      channel: row.channel,
+      principalUserId: row.principal_user_id,
+      ...(row.session_id ? { sessionId: row.session_id } : {}),
+      roles: row.roles,
+      ...(row.tenant_id ? { tenantId: row.tenant_id } : {}),
+      ...(row.project_id ? { projectId: row.project_id } : {}),
+      resourceKind: row.resource_kind,
+      ...(row.resource_id ? { resourceId: row.resource_id } : {}),
+      action: row.action,
+      decision: row.decision,
+      reason: row.reason,
+      ...(row.trace_id ? { traceId: row.trace_id } : {}),
+    }));
   }
 
   async load(runId: string): Promise<unknown | undefined> {

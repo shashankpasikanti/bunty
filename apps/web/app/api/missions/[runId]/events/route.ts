@@ -1,5 +1,7 @@
 import { isTerminalMission } from "../../../../../../../packages/ui/src/index";
+import { handleMissionStreamOpen } from "../../../../../../../packages/ui/src/mission-http";
 import { readMission } from "../../../mission-store";
+import { missionHttpContext } from "../../../request-context";
 
 export const dynamic = "force-dynamic";
 
@@ -8,9 +10,10 @@ const maxStreamMs = 15 * 60 * 1000;
 
 export async function GET(request: Request, context: { params: Promise<{ runId: string }> }) {
   const { runId } = await context.params;
-  const initial = await readMission(runId);
-  if (!initial) {
-    return new Response("Mission not found.\n", { status: 404 });
+  const opened = await handleMissionStreamOpen(missionHttpContext(request.headers), runId);
+  const initial = opened.mission;
+  if (opened.status !== 200 || !initial) {
+    return new Response(opened.status === 401 ? "Authentication required.\n" : "Mission not found.\n", { status: opened.status === 401 ? 401 : 404 });
   }
 
   const encoder = new TextEncoder();

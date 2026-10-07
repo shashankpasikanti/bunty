@@ -608,7 +608,7 @@ function startServer(mode) {
     cwd: root,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, NODE_ENV: mode === "dev" ? "development" : "production" },
+    env: { ...process.env, NODE_ENV: mode === "dev" ? "development" : "production", BUNTY_AUTH_MODE: "development" },
   });
   child.stdout.on("data", (chunk) => {
     serverOutput += chunk.toString();

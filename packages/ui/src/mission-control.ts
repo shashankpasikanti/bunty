@@ -264,7 +264,7 @@ export function submitMissionCommand(
   input: CommandSubmissionInput,
   root = process.cwd(),
   receivedAt = new Date().toISOString(),
-  options: { readonly historicalReplay?: boolean; readonly missionNonce?: string } = {},
+  options: { readonly historicalReplay?: boolean; readonly missionNonce?: string; readonly principal?: AuthenticatedPrincipal } = {},
 ): MissionControlResult {
   if (input.userId || input.role || input.principal) {
     throw new Error("Frontend-supplied identity or role fields are not accepted.");
@@ -274,7 +274,7 @@ export function submitMissionCommand(
   if (command.length < 8) throw new Error("Command must describe a scoped BUNTY mission.");
   const requestedMode = input.requestedMode ?? inferCommandMode(command);
   const resolvedMode = inferCommandMode(command, requestedMode);
-  const principal = resolveMissionPrincipal(project.id);
+  const principal = options.principal ?? resolveMissionPrincipal(project.id);
   const missionSeed = options.missionNonce ? `M${options.missionNonce.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}${command}` : undefined;
   const contract: CommandContract = {
     commandText: command,
@@ -617,7 +617,7 @@ export function lookupRecord(id: string, records: readonly RecordDetail[], princ
   const record = records.find((item) => item.id === id);
   if (!record) return undefined;
   if (!principal || record.authorization === "AUTHORIZED") return record;
-  return record;
+  return undefined;
 }
 
 export function routeKindForId(id: string): RecordRouteKind | undefined {

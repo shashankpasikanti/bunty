@@ -1,5 +1,8 @@
 import { MissionRepository } from "../../../../packages/database/src/mission-repository";
 import { loadModelEnv } from "../../../../intelligence/models/src/model-adapter";
+import { toAuthDecisionRecord, type AuthAuditChannel, type AuthAuditSink, type AuthDecisionRecord } from "../../../../packages/security/src/auth-audit";
+import type { AuthAuditEvent } from "../../../../packages/contracts/src/auth";
+import type { MissionStorePort } from "../../../../packages/ui/src/mission-http";
 import { recoverInterruptedMission, toMissionRunRow, type MissionControlResult } from "../../../../packages/ui/src/index";
 
 export interface PersistenceStatus {
@@ -16,9 +19,13 @@ interface MissionStoreState {
   recovered: boolean;
   readonly activeRuns: Set<string>;
   readonly locks: Map<string, Promise<unknown>>;
+  readonly authDecisions: AuthDecisionRecord[];
+  authSequence: number;
 }
 
-const storeKey = Symbol.for("bunty.mission-store.v2");
+const maxRetainedAuthDecisions = 1000;
+
+const storeKey = Symbol.for("bunty.mission-store.v3");
 const globalStore = globalThis as typeof globalThis & { [storeKey]?: MissionStoreState };
 const store: MissionStoreState = (globalStore[storeKey] ??= {
   missions: new Map(),
@@ -26,6 +33,8 @@ const store: MissionStoreState = (globalStore[storeKey] ??= {
   recovered: false,
   activeRuns: new Set(),
   locks: new Map(),
+  authDecisions: [],
+  authSequence: 0,
 });
 
 async function ready(): Promise<void> {
@@ -100,17 +109,6 @@ export async function readMission(runId: string): Promise<MissionControlResult |
   return loaded;
 }
 
-export async function readLatestMission(): Promise<MissionControlResult | undefined> {
-  await ready();
-  if (store.latestRunId) return store.missions.get(store.latestRunId);
-  const loaded = (await store.repository?.latest()) as MissionControlResult | undefined;
-  if (loaded) {
-    store.missions.set(loaded.mission.runId, loaded);
-    store.latestRunId = loaded.mission.runId;
-  }
-  return loaded;
-}
-
 export async function findMissionByRecordId(recordId: string): Promise<MissionControlResult | undefined> {
   await ready();
   for (const mission of store.missions.values()) {
@@ -135,6 +133,41 @@ export async function updateMission(runId: string, updater: (mission: MissionCon
     if (store.locks.get(runId) === next) store.locks.delete(runId);
   }
 }
+
+export async function recentMissions(): Promise<readonly MissionControlResult[]> {
+  await ready();
+  const missions = [...store.missions.values()];
+  if (missions.length === 0 && store.repository) {
+    const loaded = (await store.repository.latest()) as MissionControlResult | undefined;
+    if (loaded) missions.push(loaded);
+  }
+  return missions.sort((a, b) => b.mission.createdAt.localeCompare(a.mission.createdAt));
+}
+
+export const authAuditSink: AuthAuditSink = {
+  record(event: AuthAuditEvent, channel: AuthAuditChannel, occurredAt = new Date().toISOString()): AuthDecisionRecord {
+    const record = toAuthDecisionRecord(event, channel, occurredAt, store.authSequence++);
+    store.authDecisions.push(record);
+    if (store.authDecisions.length > maxRetainedAuthDecisions) store.authDecisions.splice(0, store.authDecisions.length - maxRetainedAuthDecisions);
+    if (record.decision !== "ALLOW") console.warn(`[bunty] auth ${record.decision} ${record.channel} ${record.action} ${record.resourceKind}:${record.resourceId ?? "-"} by ${record.principalUserId}: ${record.reason}`);
+    void ready()
+      .then(() => store.repository?.recordAuthDecision(record))
+      .catch((error: unknown) => console.error(`[bunty] Failed to persist auth decision ${record.id}: ${(error as Error).message}`));
+    return record;
+  },
+};
+
+export function recentAuthDecisions(): readonly AuthDecisionRecord[] {
+  return store.authDecisions;
+}
+
+export const missionStorePort: MissionStorePort = {
+  remember: rememberMission,
+  read: readMission,
+  findByRecordId: findMissionByRecordId,
+  recent: recentMissions,
+  update: updateMission,
+};
 
 export function markRunActive(runId: string, active: boolean): void {
   if (active) store.activeRuns.add(runId);

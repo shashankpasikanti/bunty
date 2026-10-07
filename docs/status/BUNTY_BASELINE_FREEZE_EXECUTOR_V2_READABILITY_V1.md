@@ -51,6 +51,18 @@ Protected paths:
 
 All current tests and tags must be preserved. Tags are never moved or deleted.
 
+## Reproduced-defect exceptions
+
+Changes to protected paths made under the freeze rule. Each defect was reproduced against the frozen baseline before the fix (BDB-002, 2026-10-07; repro output recorded in [BDB_002_E2E_AUTH_RBAC_AUDIT.md](../security/BDB_002_E2E_AUTH_RBAC_AUDIT.md)).
+
+| Defect | File | Reproduction | Fix | Proving test |
+|---|---|---|---|---|
+| Mission owner was always `USR-DEVELOPMENT`; project scope came from the client `projectId` | `packages/ui/src/mission-control.ts` | `submitMissionCommand(..., { principal: outsider })` produced `owner=USR-DEVELOPMENT`; `resolveMissionPrincipal("PRJ-ANYCLIENTVALUE")` granted that project | `submitMissionCommand` accepts an optional authenticated `principal`; the existing `BuntyCore` `COMMAND_SUBMIT` check then enforces project scope | `h1f user/session identity…`, `h1f project isolation…` |
+| `lookupRecord` ignored its `principal` and returned DENIED records | `packages/ui/src/mission-control.ts` | `lookupRecord(id, [denied], principal)` returned the DENIED record | Returns `undefined` when a principal is supplied and the record is not authorized | `h1f data access…` |
+| Record page fell back to the latest mission of any user | `apps/web/app/record-detail.tsx` | `readLatestMission()` had no principal filter, so another user's mission rendered | Uses `handleRecordLookup` (authenticated, owner/tenant/project/role checked); unauthenticated requests render `AuthRequired` | `h1f mission ownership…`, `h1f role enforcement…` |
+
+Not changed: `services/engineering-executor/src/tools.ts` mints delegated authority from the executor principal, so the delegation check cannot add restriction. No escalation was reproducible because the executor principal is now the mission owner scoped to the single mission project with `DEVELOPER` role; recorded as a known limitation in the BDB-002 audit.
+
 ## KNOWN_LIMITATIONS
 
 Tracked as backlog only in [BUNTY_DEEPENING_BACKLOG.md](../audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog):

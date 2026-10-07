@@ -1,6 +1,6 @@
 import type { MissionRunRow } from "../../database/src/mission-repository.js";
 import type { ExecutorInput } from "../../../services/engineering-executor/src/types.js";
-import { resolveMissionPrincipal, terminalMissionStates, type MissionControlResult } from "./mission-control.js";
+import { terminalMissionStates, type MissionControlResult } from "./mission-control.js";
 
 export function toMissionRunRow(result: MissionControlResult): MissionRunRow {
   const executorResult = result.execution?.result;
@@ -49,7 +49,12 @@ export function buildExecutorInput(result: MissionControlResult, root: string): 
   const approval = result.currentApproval;
   if (!approval || approval.state !== "GRANTED") throw new Error("Executor requires a granted approval.");
   return {
-    principal: resolveMissionPrincipal(result.contract.projectId),
+    principal: {
+      userId: result.contract.principalUserId,
+      sessionId: result.contract.sessionId,
+      roles: ["DEVELOPER"],
+      scope: { tenantId: result.contract.tenantId, projectIds: [result.contract.projectId] },
+    },
     projectId: result.contract.projectId,
     runId: result.mission.runId,
     traceId: result.mission.traceId,

@@ -1,5 +1,5 @@
 import type { BuntyId } from "../../contracts/src/ids.js";
-import type { AuthenticatedPrincipal, DelegatedAgentAuthority, ResourceScope } from "../../contracts/src/auth.js";
+import type { AuthAuditEvent, AuthenticatedPrincipal, DelegatedAgentAuthority, ResourceScope } from "../../contracts/src/auth.js";
 import type {
   ToolActionClass,
   ToolContract,
@@ -24,6 +24,7 @@ export interface ToolExecutionAudit {
   readonly reason: string;
   readonly auditEventName?: string;
   readonly authDecision?: string;
+  readonly auditEvent?: AuthAuditEvent;
   readonly sanitizedInput: Readonly<Record<string, unknown>>;
 }
 
@@ -60,7 +61,7 @@ export class ToolGatewayExecutor {
     const audit: ToolExecutionAudit = {
       allowed: result.allowed,
       reason: result.reason,
-      ...(result.auditEvent ? { authDecision: result.auditEvent.decision } : {}),
+      ...(result.auditEvent ? { authDecision: result.auditEvent.decision, auditEvent: result.auditEvent } : {}),
       sanitizedInput: redactSecrets(envelope.input),
     };
     if (result.allowed && contract) {

@@ -89,11 +89,14 @@ test("phase2e: API service exposes command center read model", () => {
 });
 
 test("mission ux v2: API service exposes backend mission command bridge", () => {
-  const mission = new AppService().submitMission({
-    command: "Inspect this project, identify the failing test, fix it, run the tests and verify the result.",
-    projectId: "PRJ-PHASE1000",
-    requestedMode: "EXECUTE",
-  });
+  const mission = new AppService().submitMission(
+    {
+      command: "Inspect this project, identify the failing test, fix it, run the tests and verify the result.",
+      projectId: "PRJ-PHASE1000",
+      requestedMode: "EXECUTE",
+    },
+    createDevelopmentPrincipal({ roles: ["DEVELOPER", "REVIEWER"] }),
+  );
   assert.equal(mission.contract.resolvedMode, "EXECUTE");
   assert.equal(mission.mission.status, "WAITING_FOR_APPROVAL");
   assert.equal(mission.currentApproval?.state, "REQUESTED");

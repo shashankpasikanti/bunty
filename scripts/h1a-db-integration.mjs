@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "kysely";
 import { closePhase1Db, createPhase2CDb, migrateCanonicalDb } from "../dist/packages/database/src/index.js";
+import { MissionRepository } from "../dist/packages/database/src/mission-repository.js";
+import { InMemoryAuthAuditSink, unauthenticatedAuditEvent } from "../dist/packages/security/src/index.js";
 
 const execFileAsync = promisify(execFile);
 const artifactDir = join(process.cwd(), "artifacts", "h1a", "database");
@@ -110,11 +112,35 @@ try {
       ["delegated_agent_authority", "identities", "identity_roles", "memory_records", "rag_sources", "sessions"],
     );
     evidence.checks.push({ name: "auth-rag-memory-tables-present", status: "PASS" });
-
-    evidence.status = "PASS";
   } finally {
     await closePhase1Db(db);
   }
+
+  const { repository, migrations: runtimeMigrations } = await MissionRepository.connect(connectionString);
+  try {
+    assert.deepEqual(runtimeMigrations, ["0005_mission_runtime.sql", "0006_auth_decision_audit.sql"]);
+    const sink = new InMemoryAuthAuditSink();
+    const allow = sink.record(
+      { principalUserId: "USR-ALICE", sessionId: "SES-ALICE", roles: ["DEVELOPER"], resourceKind: "COMMAND", action: "COMMAND_SUBMIT", decision: "ALLOW", reason: "Authorization policy allowed the request.", tenantId: "ORG-DEVELOPMENT", projectId: "PRJ-PHASE1000" },
+      "HTTP_WEB",
+      "2026-10-07T05:00:00.000Z",
+    );
+    const deny = sink.record(unauthenticatedAuditEvent("RUN_READ", "RUN", "Missing session token.", "RUN-H1ADBAUDIT0001"), "SSE", "2026-10-07T05:00:01.000Z");
+    for (const record of sink.events) await repository.recordAuthDecision(record);
+    await repository.recordAuthDecision(deny);
+    const stored = await repository.authDecisions();
+    assert.equal(stored.length, 2);
+    assert.deepEqual(stored.map((row) => [row.id, row.principalUserId, row.decision, row.channel]), [
+      [allow.id, "USR-ALICE", "ALLOW", "HTTP_WEB"],
+      [deny.id, "ANONYMOUS", "DENY", "SSE"],
+    ]);
+    assert.equal((await repository.authDecisions({ decision: "DENY" }))[0]?.reason, "Authentication failed: Missing session token.");
+    evidence.checks.push({ name: "auth-decision-audit-persisted", status: "PASS", migrations: runtimeMigrations, stored: stored.length });
+  } finally {
+    await repository.close();
+  }
+
+  evidence.status = "PASS";
 } catch (error) {
   evidence.status = "FAIL";
   evidence.error = String(error.stack ?? error.message ?? error);

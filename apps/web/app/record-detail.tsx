@@ -1,13 +1,18 @@
 import Link from "next/link";
 import { buildCommandCenterModel, presentRecord, routeKindForId, type RecordDetail, type RecordRouteKind, type RecordScope } from "../../../packages/ui/src/index";
-import { findMissionByRecordId, readLatestMission } from "./api/mission-store";
+import { handleRecordLookup } from "../../../packages/ui/src/mission-http";
+import { pageMissionContext } from "./api/request-context";
+import { AuthRequired } from "./auth-required";
 import { ApprovalActionCard, FinalResultPanel, MissionIndicator, MissionLiveUpdates, MissionSummary, MissionTimeline } from "./mission-view";
 import { isTerminalStatus, statusText, toneForStatus } from "./ui-format";
 
 export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; routeKind: RecordRouteKind }>) {
-  const liveMission = (await findMissionByRecordId(id)) ?? (await readLatestMission());
+  const access = await handleRecordLookup(await pageMissionContext(), id, (mission) => buildCommandCenterModel(undefined, mission).records, "RECORD_PAGE");
+  if (access.status === 401) return <AuthRequired />;
+  const liveMission = access.mission;
   const model = buildCommandCenterModel(undefined, liveMission);
-  const record = model.records.find((item) => item.id === id && item.routeKind === routeKind);
+  const found = model.records.find((item) => item.id === id && item.routeKind === routeKind);
+  const record = found && access.status === 403 ? { ...found, authorization: "DENIED" as const, denialReason: String(access.body["reason"] ?? "Authorization policy denied the request.") } : access.status === 200 ? found : undefined;
   if (!record) {
     return (
       <main className="record-page">

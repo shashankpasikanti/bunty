@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import { AppService, type SubmitCommandDto } from "./app.service.js";
+import type { ApiRequest } from "./auth.guard.js";
 
 @Controller()
 export class AppController {
@@ -11,13 +12,13 @@ export class AppController {
   }
 
   @Post("commands")
-  submitCommand(@Body() dto: SubmitCommandDto) {
-    return this.appService.submitCommand(dto);
+  submitCommand(@Body() dto: SubmitCommandDto, @Req() request: ApiRequest) {
+    return this.appService.submitCommand(dto, request.buntyPrincipal);
   }
 
   @Post("missions/commands")
-  submitMission(@Body() dto: SubmitCommandDto) {
-    return this.appService.submitMission(dto);
+  submitMission(@Body() dto: SubmitCommandDto, @Req() request: ApiRequest) {
+    return this.appService.submitMission(dto, request.buntyPrincipal);
   }
 
   @Get("review/latest")

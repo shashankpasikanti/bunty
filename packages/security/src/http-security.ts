@@ -46,6 +46,9 @@ export function validateSubmitCommandPayload(input: unknown): PayloadValidationR
   }
 
   const candidate = input as Record<string, unknown>;
+  if (["userId", "role", "roles", "principal", "tenantId", "sessionId"].some((field) => candidate[field] !== undefined)) {
+    return { allowed: false, reason: "CLIENT_IDENTITY_FIELDS_REJECTED" };
+  }
   const command = candidate["command"];
   if (typeof command !== "string") {
     return { allowed: false, reason: "COMMAND_MUST_BE_STRING" };
