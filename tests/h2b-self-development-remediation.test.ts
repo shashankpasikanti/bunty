@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  MAX_INPUT_MODEL_CALLS,
   SelfDevInputError,
   canonicalInputHash,
   detectShellMutation,
@@ -163,6 +164,23 @@ describe("h2b REM-001 Windows CLI argument integrity", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("h2b self-dev input model-call budget", () => {
+  it("lets structured input lower MODEL_BUDGET.maxModelCalls but never raise it", () => {
+    const orderFor = (input: SelfDevInput) => createWorkOrder(draftFromInput(input, "USR-HUMANREQUESTER", "2026-10-07T00:00:00.000Z"));
+    const capped = parseSelfDevInput(JSON.stringify({ ...approvedInput, maxModelCalls: 2 }));
+    assert.equal(capped.maxModelCalls, 2);
+    assert.equal(orderFor(capped).MODEL_BUDGET.maxModelCalls, 2);
+    assert.equal(orderFor(approvedInput).MODEL_BUDGET.maxModelCalls, MAX_INPUT_MODEL_CALLS, "the input ceiling equals the work-order default");
+    assert.notEqual(canonicalInputHash(capped), canonicalInputHash(approvedInput));
+    for (const bad of [0, -1, 1.5, MAX_INPUT_MODEL_CALLS + 1, "2"]) {
+      assert.throws(() => parseSelfDevInput(JSON.stringify({ ...approvedInput, maxModelCalls: bad })), (error: unknown) => error instanceof SelfDevInputError && error.code === "INPUT_INVALID", String(bad));
+    }
+    assert.throws(() => draftFromInput({ ...approvedInput, maxModelCalls: 12 }, "USR-HUMANREQUESTER"), SelfDevInputError);
+    assert.equal(inputFromFlags(parseFlags(["--goal", "g", "--criteria", "c", "--scope", "tests/a.test.ts", "--tests", "t", "--max-model-calls", "2"])).maxModelCalls, 2);
+    assert.throws(() => inputFromFlags(parseFlags(["--goal", "g", "--max-model-calls", "7"])), SelfDevInputError);
   });
 });
 

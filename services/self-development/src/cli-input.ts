@@ -12,8 +12,13 @@ export interface SelfDevInput {
   readonly prohibited?: readonly string[];
   readonly maxFiles?: number;
   readonly maxRepairs?: number;
+  /** Lowers MODEL_BUDGET.maxModelCalls; never above the work-order default. */
+  readonly maxModelCalls?: number;
   readonly risk?: WorkOrderRisk;
 }
+
+/** Equal to the createWorkOrder default, so input can only tighten the model-call budget. */
+export const MAX_INPUT_MODEL_CALLS = 6;
 
 export class SelfDevInputError extends Error {
   constructor(readonly code: "INPUT_INVALID" | "SHELL_ARGUMENT_MUTATION", message: string) {
@@ -22,7 +27,14 @@ export class SelfDevInputError extends Error {
   }
 }
 
-const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "risk"]);
+const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk"]);
+
+function modelCallLimit(value: number | undefined): number | undefined {
+  if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > MAX_INPUT_MODEL_CALLS)) {
+    throw new SelfDevInputError("INPUT_INVALID", `maxModelCalls must be an integer from 1 to ${MAX_INPUT_MODEL_CALLS}.`);
+  }
+  return value;
+}
 
 function stringList(value: unknown, key: string, required: boolean): string[] | undefined {
   if (value === undefined && !required) return undefined;
@@ -54,6 +66,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
   const prohibited = stringList(record.prohibited, "prohibited", false);
   const maxFiles = optionalInteger(record.maxFiles, "maxFiles");
   const maxRepairs = optionalInteger(record.maxRepairs, "maxRepairs");
+  const maxModelCalls = modelCallLimit(optionalInteger(record.maxModelCalls, "maxModelCalls"));
   return {
     goal: record.goal,
     ...(record.project !== undefined ? { project: record.project as string } : {}),
@@ -63,6 +76,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
     ...(prohibited ? { prohibited } : {}),
     ...(maxFiles !== undefined ? { maxFiles } : {}),
     ...(maxRepairs !== undefined ? { maxRepairs } : {}),
+    ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
     ...(record.risk !== undefined ? { risk: record.risk as WorkOrderRisk } : {}),
   };
 }
@@ -110,6 +124,7 @@ export function draftFromInput(input: SelfDevInput, requester: BuntyId<"USR">, c
     riskLevel: input.risk ?? "LOW",
     maxFiles: input.maxFiles ?? 3,
     maxRepairAttempts: input.maxRepairs ?? 2,
+    ...(input.maxModelCalls !== undefined ? { modelBudget: { maxModelCalls: modelCallLimit(input.maxModelCalls) as number } } : {}),
     testRequirements: input.tests,
     ...(createdAt ? { createdAt } : {}),
   };
@@ -134,6 +149,7 @@ export function inputFromFlags(flags: Readonly<Record<string, string>>): SelfDev
   const integer = (value: string | undefined) => (value === undefined ? undefined : Number(value));
   const maxFiles = integer(flags["max-files"]);
   const maxRepairs = integer(flags["max-repairs"]);
+  const maxModelCalls = modelCallLimit(integer(flags["max-model-calls"]));
   const prohibited = list(flags.prohibited, ",");
   return {
     goal: flags.goal ?? "",
@@ -144,6 +160,7 @@ export function inputFromFlags(flags: Readonly<Record<string, string>>): SelfDev
     ...(prohibited.length ? { prohibited } : {}),
     ...(maxFiles !== undefined ? { maxFiles } : {}),
     ...(maxRepairs !== undefined ? { maxRepairs } : {}),
+    ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
     ...(flags.risk ? { risk: flags.risk as WorkOrderRisk } : {}),
   };
 }

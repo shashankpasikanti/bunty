@@ -36,7 +36,8 @@ function usage() {
   console.log(`Usage (build first with npm run build; invoke node directly so no shell rewrites the input):
   node scripts/self-dev.mjs plan --as USR-... --input work-order-input.json [--dry-run]
       input JSON: {"goal": "...", "project": "PRJ-PHASE1000", "criteria": ["..."], "scope": ["path"], "tests": ["name"],
-                   "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "risk": "LOW"}
+                   "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "maxModelCalls": 2, "risk": "LOW"}
+      maxModelCalls (1-6, optional) lowers the work order's model-call budget; it can never raise it
   node scripts/self-dev.mjs plan --as USR-... --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [...]
       text flags are refused with SHELL_ARGUMENT_MUTATION if a shell (for example cmd.exe via npm run) altered them
   node scripts/self-dev.mjs run --as USR-... --work WORK-...
