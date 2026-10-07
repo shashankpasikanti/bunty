@@ -14,7 +14,10 @@ import {
 } from "../services/engineering-executor/src/index.js";
 import type { BuntyId } from "../packages/contracts/src/ids.js";
 import { buildChangePackage, verifyPatchIntegrity } from "../services/self-development/src/change-package.js";
-import { verifyChangePackage, verificationCommandViolation } from "../services/self-development/src/verification.js";
+import { verifyChangePackage, verificationCommandViolation, type VerificationResult } from "../services/self-development/src/verification.js";
+import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptRecord } from "../services/self-development/src/anti-thrashing.js";
+import { reviewChange } from "../services/self-development/src/change-review.js";
+import type { ChangePackage } from "../services/self-development/src/change-package.js";
 import { createWorkOrder, readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
 import { buildContextRecord, executorGoalFor } from "../services/self-development/src/context-builder.js";
@@ -390,5 +393,103 @@ describe("h2a BSD-006 independent verification", () => {
     assert.ok(verificationCommandViolation(bunty, ["npm", "run", "db:up"]));
     assert.ok(verificationCommandViolation(bunty, ["git", "push"]));
     assert.ok(verificationCommandViolation(cleanProject(), ["npm", "run", "typecheck"]));
+  });
+});
+
+describe("h2a BSD-007 anti-thrashing", () => {
+  const order = fixtureOrder({ maxRepairAttempts: 2, modelBudget: { maxModelCalls: 6 } });
+  const attempt = (overrides: Partial<Omit<AttemptRecord, "attempt">> = {}): Omit<AttemptRecord, "attempt"> => ({
+    executorOutcome: "PARTIAL",
+    patchSha256: "a".repeat(64),
+    changedLines: changedLinesOf("+export function formatPercent(value) {\n+  return value * 100;\n+}\n"),
+    failureSignatures: signaturesOf([{ name: "formats percentages", file: "test/percent.test.js" }]),
+    rootCause: "percent sign missing",
+    boundaryDenied: false,
+    modelCalls: 1,
+    ...overrides,
+  });
+
+  it("caps executor in-run repair and model calls from the work order", () => {
+    assert.deepEqual(executorBudgetFor(order), { maxModelCalls: 6, maxRetries: 2, maxRuntimeMs: order.TOOL_BUDGET.maxRuntimeMs });
+  });
+
+  it("continues only when failures change and the patch is materially different", () => {
+    let ledger = createAttemptLedger(order);
+    assert.equal(assessNextAttempt(ledger).decision, "CONTINUE");
+    ledger = recordAttempt(ledger, attempt());
+    assert.equal(assessNextAttempt(ledger).decision, "CONTINUE");
+    const different = recordAttempt(ledger, attempt({ patchSha256: "b".repeat(64), changedLines: changedLinesOf("+export const ratioLabel = (ratio) => `${Math.round(ratio * 100)} percent`;\n+export const clamp = (n) => Math.min(1, Math.max(0, n));\n"), failureSignatures: signaturesOf([{ name: "rounds values", file: "test/percent.test.js" }]) }));
+    assert.equal(assessNextAttempt(different).decision, "CONTINUE");
+    const third = recordAttempt(different, attempt({ patchSha256: "c".repeat(64), changedLines: changedLinesOf("+module rewrite with intl number format style percent\n"), failureSignatures: signaturesOf([{ name: "locale output" }]) }));
+    const exhausted = assessNextAttempt(third);
+    assert.equal(exhausted.decision, "STOP");
+    assert.ok(exhausted.decision === "STOP" && exhausted.status === "HUMAN_REVIEW_REQUIRED" && /MAX_REPAIR_ATTEMPTS/.test(exhausted.reason));
+  });
+
+  it("stops with HUMAN_REVIEW_REQUIRED on a repeated patch, unchanged failures or a near-identical patch", () => {
+    const first = recordAttempt(createAttemptLedger(order), attempt());
+    const repeated = assessNextAttempt(recordAttempt(first, attempt({ failureSignatures: signaturesOf([{ name: "other failure" }]) })));
+    assert.ok(repeated.decision === "STOP" && repeated.status === "HUMAN_REVIEW_REQUIRED" && /repeats an earlier patch/.test(repeated.reason));
+    const unchanged = assessNextAttempt(recordAttempt(first, attempt({ patchSha256: "d".repeat(64), changedLines: changedLinesOf("+completely different body text here\n") })));
+    assert.ok(unchanged.decision === "STOP" && /failures did not change/.test(unchanged.reason));
+    const nearIdentical = assessNextAttempt(recordAttempt(first, attempt({ patchSha256: "e".repeat(64), changedLines: changedLinesOf("+export function formatPercent(value) {\n+  return value * 100 ;\n+}\n"), failureSignatures: signaturesOf([{ name: "new failure" }]) })));
+    assert.ok(nearIdentical.decision === "STOP" && /not materially different/.test(nearIdentical.reason));
+  });
+
+  it("stops on budget exhaustion, terminal executor outcomes and boundary denial, and proposes a clean attempt", () => {
+    const base = createAttemptLedger(order);
+    const budget = assessNextAttempt(recordAttempt(base, attempt({ modelCalls: 6 })));
+    assert.ok(budget.decision === "STOP" && budget.status === "HUMAN_REVIEW_REQUIRED" && /model budget exhausted/.test(budget.reason));
+    for (const outcome of ["BUDGET_EXHAUSTED", "FAILED", "REQUIRES_REVIEW"] as const) {
+      const decision = assessNextAttempt(recordAttempt(base, attempt({ executorOutcome: outcome })));
+      assert.ok(decision.decision === "STOP" && decision.status === "HUMAN_REVIEW_REQUIRED", outcome);
+    }
+    const denied = assessNextAttempt(recordAttempt(base, attempt({ boundaryDenied: true, executorOutcome: "VERIFIED", failureSignatures: [] })));
+    assert.ok(denied.decision === "STOP" && denied.status === "HUMAN_REVIEW_REQUIRED" && /protected boundary/.test(denied.reason));
+    const clean = assessNextAttempt(recordAttempt(base, attempt({ executorOutcome: "VERIFIED", failureSignatures: [] })));
+    assert.ok(clean.decision === "STOP" && clean.status === "PROPOSE");
+  });
+});
+
+describe("h2a BSD-008 independent change review", () => {
+  it("passes a scoped, verified change and catches out-of-scope files, weak tests, duplicates and stale verification", async () => {
+    await withFixtureWorktree(async ({ worktree, base, branch, project }) => {
+      write(worktree, "src/percent.js", percentSource);
+      write(worktree, "test/percent.test.js", percentTest);
+      const order = fixtureOrder();
+      const index = await buildRepositoryIndex(project.repository, base);
+      const packaged = await buildChangePackage({ worktree, baseRevision: base, branch, workId: order.WORK_ID });
+      if (packaged.status !== "PACKAGED") throw new Error(packaged.reason);
+      const changes = await collectWorktreeChanges(worktree, base);
+      const boundary = checkChangeBoundary(changes.entries, changes.addedLines);
+      const verification = await verifyChangePackage({ worktree, project, order, changePackage: packaged.changePackage, sandbox: new LocalProcessTestSandbox() });
+      const input = { order, project, changePackage: packaged.changePackage, patch: packaged.patch, boundary, verification, index };
+      const review = reviewChange(input);
+      assert.equal(review.verdict, "PASS", JSON.stringify(review.checks.filter((item) => !item.passed)));
+      assert.match(review.REVIEW_ID, /^REV-[A-Z0-9]{10,}$/);
+      assert.equal(review.TEST_RUN_ID, verification.TEST_RUN_ID);
+      assert.equal(review.checks.length, 10);
+
+      const narrow = reviewChange({ ...input, order: fixtureOrder({ allowedScope: ["test/percent.test.js"] }) });
+      assert.equal(narrow.verdict, "REJECT");
+      assert.match(narrow.checks.find((item) => item.id === "SCOPE")?.detail ?? "", /src\/percent\.js/);
+
+      assert.equal(reviewChange({ ...input, verification: undefined } as never).verdict, "REJECT");
+      const stale: VerificationResult = { ...verification, PATCH_ID: "PATCH-STALEPATCH00" };
+      assert.equal(reviewChange({ ...input, verification: stale }).verdict, "REJECT");
+      const denied = reviewChange({ ...input, boundary: { decision: "DENY", violations: [{ path: "src/percent.js", change: "A", category: "INDIRECT_REFERENCE", reason: "references ToolGateway" }], checkedPaths: [] } });
+      assert.equal(denied.verdict, "REJECT");
+
+      const trivialPatch = `${packaged.patch}diff --git a/test/percent.test.js b/test/percent.test.js\n+  assert.ok(true);\n`;
+      assert.equal(reviewChange({ ...input, patch: trivialPatch }).verdict, "REJECT");
+      const duplicatePatch = packaged.patch.replace("export function formatPercent", "export function formatPrice");
+      const duplicate = reviewChange({ ...input, patch: duplicatePatch });
+      assert.equal(duplicate.verdict, "CHANGES_REQUIRED");
+      assert.match(duplicate.checks.find((item) => item.id === "DUPLICATE_ARCHITECTURE")?.detail ?? "", /formatPrice, which already exists in src\/format\.js/);
+      const oversized: ChangePackage = { ...packaged.changePackage, LINES_ADDED: 500 };
+      assert.equal(reviewChange({ ...input, changePackage: oversized, verification: { ...verification, PATCH_ID: oversized.PATCH_ID } }).verdict, "CHANGES_REQUIRED");
+      const failing: VerificationResult = { ...verification, passed: false, checks: verification.checks.map((item) => (item.name === "TEST" ? { ...item, status: "FAIL" as const } : item)) };
+      assert.equal(reviewChange({ ...input, verification: failing }).verdict, "CHANGES_REQUIRED");
+    });
   });
 });
