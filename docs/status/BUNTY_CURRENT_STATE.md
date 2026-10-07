@@ -49,6 +49,23 @@ Status as of 2026-10-07. Tag `bunty-baseline-freeze-v1` is on `ac151a2`.
 
 Phase 3 remains `NOT_STARTED`. No live external-data connection exists or is approved.
 
+The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`.
+
+## Phase 4 Controlled Self-Development
+
+Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. BSD-012 is `READY_FOR_APPROVAL` and has not been run. `SELF_BUILD_READY = NO` until BSD-012 passes.
+
+- BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
+- `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
+- Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
+- No frozen file changed. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
+- Regression results:
+  - `npm run check` passes: 266 tests, 0 failures.
+  - `web:build` passes.
+  - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
+
+See [PHASE_4_SELF_DEVELOPMENT.md](../self-development/PHASE_4_SELF_DEVELOPMENT.md).
+
 ## Completed Controlled Foundations
 
 - Phase 1 engineering core: command, goal, context, run/task graph, sandbox policy, Tool Gateway and verifier/evidence baseline.
@@ -193,6 +210,7 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Cross-machine restore not proven; local temporary-copy portability simulation passes.
 - Real external MCP server compatibility not proven.
 - Phase 3 capabilities not started.
+- BSD-012 controlled self-build demonstration awaits human approval.
 
 ## Known Accepted Limitations
 
@@ -240,6 +258,6 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 ## Next Approved Action
 
-Recommended next action: review Mission UX V2 locally. The next engineering work should deepen real execution persistence and role-based production auth, not Phase 3.
+Recommended next action: a human decides whether to approve the proposed BSD-012 controlled self-build demonstration.
 
-Do not start Phase 3, voice, document/productivity workflows or Jev authority promotion without explicit approval.
+Do not run BSD-012 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.

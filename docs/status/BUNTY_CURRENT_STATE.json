@@ -14,9 +14,20 @@
   "phase3_readiness": {
     "assessed_at": "2026-10-07",
     "items": {
-      "BDB-002": { "status": "DONE", "commit": "cd63b68", "doc": "docs/security/BDB_002_E2E_AUTH_RBAC_AUDIT.md" },
-      "BDB-006": { "status": "DONE", "commit": "cbd1bb5", "doc": "docs/security/BDB_006_HOSTILE_EVIDENCE_REDTEAM.md" },
-      "BDB-001": { "status": "DONE", "doc": "docs/audit/PHASE_3_READINESS_GATE.md" }
+      "BDB-002": {
+        "status": "DONE",
+        "commit": "cd63b68",
+        "doc": "docs/security/BDB_002_E2E_AUTH_RBAC_AUDIT.md"
+      },
+      "BDB-006": {
+        "status": "DONE",
+        "commit": "cbd1bb5",
+        "doc": "docs/security/BDB_006_HOSTILE_EVIDENCE_REDTEAM.md"
+      },
+      "BDB-001": {
+        "status": "DONE",
+        "doc": "docs/audit/PHASE_3_READINESS_GATE.md"
+      }
     },
     "gate": {
       "AUTH_RBAC": "PASS",
@@ -38,6 +49,39 @@
       "Nest API auth decisions not persisted; no immutable log sink",
       "No separation of duties or database RLS"
     ]
+  },
+  "phase4_self_development": {
+    "assessed_at": "2026-10-07",
+    "phase3_gate_tag": "bunty-phase3-safety-gate-v1",
+    "package": "services/self-development",
+    "doc": "docs/self-development/PHASE_4_SELF_DEVELOPMENT.md",
+    "items": {
+      "BSD-001": "PASS",
+      "BSD-002": "PASS",
+      "BSD-003": "PASS",
+      "BSD-004": "PASS",
+      "BSD-005": "PASS",
+      "BSD-006": "PASS",
+      "BSD-007": "PASS",
+      "BSD-008": "PASS",
+      "BSD-009": "PASS",
+      "BSD-010": "PASS",
+      "BSD-011": "PASS",
+      "BSD-012": "READY_FOR_APPROVAL"
+    },
+    "policy": {
+      "AUTO_IMPLEMENT": "ALLOWED",
+      "AUTO_TEST": "ALLOWED",
+      "AUTO_REPAIR": "ALLOWED",
+      "AUTO_REVIEW": "ALLOWED",
+      "AUTO_COMMIT_TO_ACCEPTED_BASELINE": "DENY",
+      "AUTO_DEPLOY": "DENY",
+      "PROTECTED_CHANGE": "DENY"
+    },
+    "accepted_change_target": "bunty/accepted/<WORK-ID> branch only; HEAD and current branch never move",
+    "frozen_files_changed": false,
+    "self_build_ready": false,
+    "live_external_data_ready": false
   },
   "frozen_baselines": {
     "frozen_at": "2026-10-07",
@@ -804,6 +848,6 @@
       "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
     }
   ],
-  "recommended_next_action": "Stop at the H1 hardened foundation baseline until explicitly instructed. The next security-hardening work would start with live IdP/MFA integration, SBOM/provenance/signature controls and production telemetry planning.",
+  "recommended_next_action": "Human decision on the proposed BSD-012 controlled self-build demonstration; do not run it without approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }
