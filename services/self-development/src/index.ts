@@ -12,3 +12,7 @@ export * from "./model-router.js";
 export * from "./orchestrator.js";
 export * from "./cli-input.js";
 export * from "./path-enforcement.js";
+export * from "./test-manifest.js";
+export * from "./resource-preflight.js";
+export * from "./baseline-attestation.js";
+export * from "./validation-plan.js";
