@@ -53,7 +53,7 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`.** `SELF_BUILD_READY = NO` until BSD-012 passes.
+Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`.** `SELF_BUILD_READY = NO` until BSD-012 passes.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
 - Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
@@ -62,8 +62,20 @@ Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `servi
   - The approved frozen change touched 5 executor files; it is opt-in, and without it the executor is unchanged.
   - REM-005 Docker evidence is `ENVIRONMENT_RESOURCE_BLOCKED`: 874 MB of free physical memory against a 2,048 MB minimum.
 - BSD-011 model tiering is a design document only (`docs/self-development/BSD_011_MODEL_TIERING_DESIGN.md`); routing code is unchanged.
-- BSD-012 Run 4 (`WORK-7644331D64D3354A99`) is a genuine FAIL. `NAMED_TESTS` missed a passing AC-01 test because the model reworded its English title. Requirements are now matched deterministically by their stable acceptance ID (`test-identity.ts`). Missing, duplicate, malformed, prefix-colliding (`AC-010`) and failing IDs are rejected, and requirements without an ID keep exact-string matching. h2c has 28 tests and host `npm run check` passes (309 tests). BSD-012 was not rerun.
-- Earlier note: Run 3 needs new human approval, and Docker evidence that passes on a host where the preflight is `OK`.
+- BSD-012 Run 3 (`WORK-717C40F9F4D731653A`) is a genuine FAIL, with 2 model calls ($0.104).
+  - Executor runs `RUN-SD08F5530AC895C71C` and `RUN-SD3C82CA1E7D4665BB` produced patches `PATCH-270CE1D6361A14EACB` and `PATCH-473DAA2F5E84E3C678`.
+  - Typecheck, `FULL_REGRESSION` and security passed both times. `NAMED_TESTS` failed both times because the required test was supplied as the file path `tests/duration-format.test.ts`. A file path can never match a test title, so `NAMED_TESTS` could never succeed.
+  - Both reviews returned `CHANGES_REQUIRED` (`REV-9B149F17B26F24B509`, `REV-83011E86F0DA10ECE9`). The run halted with its model budget used up (2/2).
+- BSD-012 Run 4 (`WORK-7644331D64D3354A99`) is a genuine FAIL, with 1 model call ($0.050).
+  - Executor run `RUN-SD5D5D2B67D7F477BF` produced patch `PATCH-D3CF9568DFB501782D`.
+  - The code, tests, `FULL_REGRESSION` and security passed. The verifier rejected AC-01 because it required the exact English title, and the model had reworded that title while keeping the ID.
+  - Review `REV-3ABCE62684AB3745DD` returned `CHANGES_REQUIRED`. The run halted with its model budget used up (1/1).
+- `WORK-F65532F1926F2C23F4` is a draft order that was planned and never run. It is not a BSD-012 run.
+- REM-007 named-test identity is PASS at commit `8eb0467`.
+  - Requirements are now matched deterministically by their stable acceptance ID (`test-identity.ts`).
+  - Missing, duplicate, malformed, prefix-colliding (`AC-010`) and failing IDs are rejected. Requirements without an ID keep exact-string matching.
+  - h2c passes 28/28, and host `npm run check` passes 309/309.
+  - BSD-012 was not rerun. Replaying the Run 4 patch with zero model calls is not supported by the current architecture.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
@@ -220,7 +232,10 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Cross-machine restore not proven; local temporary-copy portability simulation passes.
 - Real external MCP server compatibility not proven.
 - Phase 3 capabilities not started.
-- BSD-012 controlled self-build demonstration: Run 1 FAIL, Run 2 FAIL (baseline timeout). REM-001 to REM-005 are done. Run 3 awaits human approval and REM-005 Docker evidence, which is currently `ENVIRONMENT_RESOURCE_BLOCKED` on this host's free memory.
+- BSD-012 controlled self-build demonstration:
+  - Results: Run 1 FAIL (harness, input, path and worktree defects), Run 2 FAIL (Docker baseline timeout before any model call), Run 3 FAIL (required test supplied as a file path), Run 4 FAIL (exact-title matching rejected AC-01).
+  - REM-001 to REM-005 and REM-007 are done.
+  - Any further run needs new human approval. The REM-005 Docker evidence is currently `ENVIRONMENT_RESOURCE_BLOCKED` by this host's free memory.
 
 ## Known Accepted Limitations
 
@@ -271,6 +286,6 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 Recommended next action:
 
 1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
-2. A human then reviews REM-005 and decides whether to approve BSD-012 Run 3.
+2. A human then reviews REM-005 and REM-007 and decides whether to approve a further BSD-012 run. Replaying the preserved Run 4 patch with zero model calls is not supported by the current architecture; it would need a separately approved re-verification mode.
 
-Do not run BSD-012 Run 3 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.
+Do not run BSD-012 again without a new, explicit human approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.

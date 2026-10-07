@@ -130,7 +130,50 @@
       "routing_changed": false,
       "universal_model": "NONE"
     },
-    "bsd012_run3": "NOT_RUN / AWAITING_APPROVAL",
+    "bsd012_run3": {
+      "result": "FAIL",
+      "work_id": "WORK-717C40F9F4D731653A",
+      "executor_run_ids": ["RUN-SD08F5530AC895C71C", "RUN-SD3C82CA1E7D4665BB"],
+      "patch_ids": ["PATCH-270CE1D6361A14EACB", "PATCH-473DAA2F5E84E3C678"],
+      "test_run_ids": ["TRUN-5EF8E2E2A4E47A8B20", "TRUN-20AFCA025F53809410"],
+      "review_ids": ["REV-9B149F17B26F24B509", "REV-83011E86F0DA10ECE9"],
+      "review_result": "CHANGES_REQUIRED",
+      "final_status": "HUMAN_REVIEW_REQUIRED",
+      "model_calls": 2,
+      "cost_usd": 0.103616,
+      "checks": { "TYPECHECK": "PASS", "FULL_REGRESSION": "PASS", "SECURITY": "PASS", "NAMED_TESTS": "FAIL" },
+      "causes": [
+        "TEST_REQUIREMENTS supplied the file path tests/duration-format.test.ts instead of a test title, so NAMED_TESTS could never succeed",
+        "halted after both attempts: model budget exhausted (2/2 calls)"
+      ]
+    },
+    "bsd012_run4": {
+      "result": "FAIL",
+      "work_id": "WORK-7644331D64D3354A99",
+      "executor_run_id": "RUN-SD5D5D2B67D7F477BF",
+      "patch_id": "PATCH-D3CF9568DFB501782D",
+      "test_run_id": "TRUN-94168B447F3AD3DD19",
+      "review_id": "REV-3ABCE62684AB3745DD",
+      "review_result": "CHANGES_REQUIRED",
+      "final_status": "HUMAN_REVIEW_REQUIRED",
+      "model_calls": 1,
+      "cost_usd": 0.050338,
+      "checks": { "TYPECHECK": "PASS", "FULL_REGRESSION": "PASS", "SECURITY": "PASS", "NAMED_TESTS": "FAIL" },
+      "causes": [
+        "the verifier required the full English title of AC-01; the model reworded the title while keeping the ID, so AC-01 was reported missing",
+        "halted: model budget exhausted (1/1 calls)"
+      ],
+      "zero_model_replay_supported": false
+    },
+    "not_a_run": { "WORK-F65532F1926F2C23F4": "DRAFT, planned and never executed" },
+    "rem007_named_test_identity": {
+      "status": "PASS",
+      "commit": "8eb0467",
+      "matching": "deterministic stable acceptance ID (AC-NN / AC-NNN); requirements without an ID keep exact-string matching",
+      "rejects": ["MISSING_ID", "DUPLICATE_TEST_ID", "DUPLICATE_REQUIREMENT_ID", "MALFORMED_ID", "FAILING", "prefix collision such as AC-010"],
+      "tests": { "h2c": "28/28", "npm_run_check": "PASS, 309/309 tests, 0 failures" },
+      "bsd012_rerun": false
+    },
     "policy": {
       "AUTO_IMPLEMENT": "ALLOWED",
       "AUTO_TEST": "ALLOWED",
@@ -911,6 +954,6 @@
       "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
     }
   ],
-  "recommended_next_action": "On a host where self-dev preflight reports OK, run self-dev attest and collect the REM-005 Docker evidence; then a human decides on BSD-012 Run 3. Do not run Run 3 without approval.",
+  "recommended_next_action": "On a host where self-dev preflight reports OK, run self-dev attest and collect the REM-005 Docker evidence; then a human reviews REM-005 and REM-007 and decides whether to approve a further BSD-012 run. Zero-model replay of the Run 4 patch is not supported by the current architecture. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

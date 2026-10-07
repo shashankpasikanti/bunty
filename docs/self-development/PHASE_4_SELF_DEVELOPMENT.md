@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-011 model tiering DESIGN ONLY; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-011 model tiering DESIGN ONLY; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -160,7 +160,7 @@ Mechanisms that worked and are preserved: protected boundary (ALLOW, 0 violation
 
 ## BSD-012 Run 1 remediation (REM-001 to REM-004)
 
-Human approval covered only these four harness repairs. It is not approval for a second BSD-012 run, and none was made.
+Human approval covered only these four harness repairs. It was not approval for a second BSD-012 run. Run 2 was approved separately, as recorded below.
 
 | Item | Change | Evidence |
 |---|---|---|
@@ -187,7 +187,7 @@ Cause: the executor's baseline ran BUNTY's whole suite as one `npm test` command
 
 ## REM-005: staged validation
 
-Human approval (`full_rem005`) covered staged validation, including opt-in changes to 6 named frozen executor files. It is not approval for BSD-012 Run 3, and none was made. REM-005 is not solved by raising a timeout. Full regression stays mandatory before any proposal, and targeted testing only shortens the executor's inner loop.
+Human approval (`full_rem005`) covered staged validation, including opt-in changes to 6 named frozen executor files. That approval covered the remediation only, not any BSD-012 run. Runs 3 and 4 were separate, later runs, recorded below. REM-005 is not solved by raising a timeout. Full regression stays mandatory before any proposal, and targeted testing only shortens the executor's inner loop.
 
 | Stage | Where | What runs |
 |---|---|---|
@@ -232,6 +232,17 @@ Environment variables can raise these thresholds but never lower them. A missing
 - Host `npm run check` passes (301 tests).
 - Docker evidence (`artifacts/rem005-docker-evidence.json`): `ENVIRONMENT_RESOURCE_BLOCKED`. The preflight measured 874 MB of free physical memory against a 2,048 MB minimum. `self-dev attest` refused to start, exited `3`, and ledgered the block. Attesting `HEAD`, Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission in Docker were not started; they need a host with enough free memory.
 
+## BSD-012 Run 3: FAIL
+
+Run 3 (`WORK-717C40F9F4D731653A`) is a genuine FAIL and stays recorded as one. It used 2 model calls ($0.104).
+
+- **What passed.** Both attempts, executor runs `RUN-SD08F5530AC895C71C` and `RUN-SD3C82CA1E7D4665BB`, were reported `VERIFIED` by the executor. They produced `PATCH-270CE1D6361A14EACB` and `PATCH-473DAA2F5E84E3C678`. BUNTY's typecheck, `FULL_REGRESSION` and security checks passed for both.
+- **What failed.** `NAMED_TESTS` failed both times. The work order's only test requirement was the file path `tests/duration-format.test.ts`. Requirements are matched against test titles, so a file path could never succeed. This was a defect in the work-order input, not in the generated code.
+- **Outcome.** Both reviews returned `CHANGES_REQUIRED` (`REV-9B149F17B26F24B509`, `REV-83011E86F0DA10ECE9`). The run halted with its model budget used up (2/2).
+- **REM-007 does not change this.** Under REM-007 the same requirement is still reported as not found.
+
+`WORK-F65532F1926F2C23F4` is a draft order that was planned and never run. It is not a BSD-012 run.
+
 ## BSD-012 Run 4: FAIL, and the named-test identity fix
 
 Run 4 (`WORK-7644331D64D3354A99`) is a genuine FAIL and stays recorded as one. The executor (`RUN-SD5D5D2B67D7F477BF`) reported `VERIFIED`, and `FULL_REGRESSION` passed. BUNTY's `NAMED_TESTS` check then failed on AC-01 only.
@@ -255,4 +266,4 @@ Evidence: h2c now has 28 tests. It reproduces Run 4's exact strings, covers ever
 
 Model tiering is a separate design-only document, [BSD_011_MODEL_TIERING_DESIGN.md](BSD_011_MODEL_TIERING_DESIGN.md). Routing code is unchanged, and no model is made universally required.
 
-`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL, Run 4 FAIL). `SELF_BUILD_READY = NO`. Any further run needs a new, explicit human approval.
+`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL, Run 3 FAIL, Run 4 FAIL). REM-007 named-test identity is PASS at `8eb0467`. `SELF_BUILD_READY = NO`. Replaying the Run 4 patch with zero model calls is not supported by the current architecture. Any further run needs a new, explicit human approval.
