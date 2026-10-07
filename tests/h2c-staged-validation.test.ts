@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { LocalProcessTestSandbox, engineeringProjects, runGit, type SandboxRunResult, type TestSandbox } from "../services/engineering-executor/src/index.js";
+import { LocalProcessTestSandbox, engineeringProjects, mergeShardRecords, runGit, testRunPassed, type SandboxRunResult, type TestSandbox } from "../services/engineering-executor/src/index.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
 import { verifyLedger } from "../services/self-development/src/audit-ledger.js";
 import { TestManifestError, fileListManifest, parseBuntyTestManifest, runShardedSuite, unregisteredTests } from "../services/self-development/src/test-manifest.js";
@@ -94,6 +94,35 @@ describe("h2c REM-005 test manifest", () => {
     assert.equal(refused.passed, false);
     assert.match(refused.refused ?? "", /refused/);
     assert.equal((await runShardedSuite({ project, sandbox, worktree: repoRoot, sources: [] })).passed, false);
+  });
+});
+
+describe("h2c REM-005 executor shard merge", () => {
+  const result = (exitCode: number | null, stdout: string, timedOut = false): SandboxRunResult => ({ exitCode, timedOut, stdout, stderr: "", durationMs: 10, isolation: "LOCAL_PROCESS" });
+  const ok = (tests: number) => result(0, `ok 1 - fine\n# tests ${tests}\n# pass ${tests}\n# fail 0\n`);
+  const run = (shards: readonly [string, SandboxRunResult][], prepare: readonly SandboxRunResult[] = [result(0, "")]) => ({
+    prepare: prepare.map((item) => ({ command: ["npm", "run", "build"], result: item })),
+    shards: shards.map(([file, item]) => ({ file, command: ["node", "--test", file], result: item })),
+  });
+
+  it("sums shard counts, keeps per-file counts and only passes when every shard passed", () => {
+    const merged = mergeShardRecords("RUN-H2CMERGE0001", "REG", "merged", run([["a.js", ok(2)], ["b.js", ok(3)]]), repoRoot);
+    assert.equal(merged.exitCode, 0);
+    assert.equal(merged.tests, 5);
+    assert.equal(testRunPassed(merged), true);
+    assert.deepEqual(merged.shards?.map((shard) => [shard.file, shard.tests]), [["a.js", 2], ["b.js", 3]]);
+    assert.match(merged.command, /npm run build && node --test a\.js && node --test b\.js/);
+  });
+
+  it("fails the merged run for a failed prepare, a timed-out shard, a zero-test shard or no shards", () => {
+    assert.equal(mergeShardRecords("RUN-H2CMERGE0001", "REG", "m", run([], [result(2, "build failed")]), repoRoot).exitCode, 2);
+    const timedOut = mergeShardRecords("RUN-H2CMERGE0001", "REG", "m", run([["a.js", ok(2)], ["b.js", result(null, "", true)]]), repoRoot);
+    assert.equal(timedOut.exitCode, null);
+    assert.equal(timedOut.timedOut, true);
+    assert.equal(testRunPassed(timedOut), false);
+    const empty = mergeShardRecords("RUN-H2CMERGE0001", "REG", "m", run([["a.js", ok(2)], ["b.js", result(0, "# tests 0\n")]]), repoRoot);
+    assert.ok(empty.failingTests.includes("b.js reported no tests"));
+    assert.equal(mergeShardRecords("RUN-H2CMERGE0001", "REG", "m", run([]), repoRoot).exitCode, null);
   });
 });
 

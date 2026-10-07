@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultSandboxResourceLimits, redactSandboxOutput, runDockerSandboxCommand } from "../../sandbox/src/docker-sandbox-runner.js";
 import { executorRoot, sourcePathForOutput, type EngineeringProject, type ExecutionProfile } from "./project-registry.js";
+import type { ShardedRun } from "./tools.js";
 import { executorArtifactId, type TestRunRecord } from "./types.js";
 
 export function buildTestRunRecord(runId: string, suffix: string, label: string, command: readonly string[], result: SandboxRunResult, workspacePath: string, profile?: ExecutionProfile): TestRunRecord {
@@ -26,6 +27,41 @@ export function buildTestRunRecord(runId: string, suffix: string, label: string,
     stackFiles: parsed.stackFiles,
     isolation: result.isolation,
     outputExcerpt: summary.slice(0, 3000),
+  };
+}
+
+/** One record for a sharded run: counts are summed, a failed prepare or any broken shard makes the whole run fail. */
+export function mergeShardRecords(runId: string, suffix: string, label: string, run: ShardedRun, workspacePath: string, profile?: ExecutionProfile): TestRunRecord {
+  const prepared = run.prepare.map((step) => buildTestRunRecord(runId, suffix, label, step.command, step.result, workspacePath, profile));
+  const shards = run.shards.map((shard) => ({ file: shard.file, record: buildTestRunRecord(runId, suffix, label, shard.command, shard.result, workspacePath, profile) }));
+  const records = [...prepared, ...shards.map((shard) => shard.record)];
+  const prepareFailed = prepared.find((record) => record.exitCode !== 0 || record.timedOut);
+  const brokenShard = shards.find(({ record }) => record.exitCode === null || record.timedOut);
+  const failedShard = shards.find(({ record }) => record.exitCode !== 0);
+  const sum = (pick: (record: TestRunRecord) => number | undefined) => shards.reduce<number | undefined>((total, { record }) => (pick(record) === undefined ? total : (total ?? 0) + (pick(record) ?? 0)), undefined);
+  const tests = sum((record) => record.tests);
+  const pass = sum((record) => record.pass);
+  const fail = sum((record) => record.fail);
+  const exitCode = prepareFailed ? prepareFailed.exitCode : shards.length === 0 ? null : brokenShard ? null : failedShard ? failedShard.record.exitCode : 0;
+  const summaries = shards.map(({ file, record }) => `${file}: exit ${record.exitCode}${record.timedOut ? " (timed out)" : ""}, ${record.tests ?? "?"} tests, ${record.fail ?? "?"} fail`);
+  const failureExcerpts = records.filter((record) => record.exitCode !== 0 || record.timedOut).map((record) => record.outputExcerpt);
+  return {
+    testId: executorArtifactId("EVD", runId, suffix),
+    label,
+    command: records.map((record) => record.command).join(" && "),
+    exitCode,
+    timedOut: records.some((record) => record.timedOut),
+    durationMs: records.reduce((total, record) => total + record.durationMs, 0),
+    ...(tests !== undefined ? { tests } : {}),
+    ...(pass !== undefined ? { pass } : {}),
+    ...(fail !== undefined ? { fail } : {}),
+    failingTests: [...records.flatMap((record) => record.failingTests), ...shards.filter(({ record }) => record.exitCode === 0 && !record.timedOut && (record.tests ?? 0) === 0).map(({ file }) => `${file} reported no tests`)],
+    passingTests: records.flatMap((record) => record.passingTests ?? []).slice(0, 2000),
+    failingFiles: [...new Set(records.flatMap((record) => record.failingFiles))],
+    stackFiles: [...new Set(records.flatMap((record) => record.stackFiles))],
+    isolation: records[0]?.isolation ?? "LOCAL_PROCESS",
+    outputExcerpt: [...summaries, ...failureExcerpts].join("\n").slice(0, 3000),
+    shards: shards.map(({ file, record }) => ({ file, command: record.command, exitCode: record.exitCode, timedOut: record.timedOut, durationMs: record.durationMs, ...(record.tests !== undefined ? { tests: record.tests } : {}), ...(record.fail !== undefined ? { fail: record.fail } : {}) })),
   };
 }
 

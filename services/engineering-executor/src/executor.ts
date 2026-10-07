@@ -15,7 +15,7 @@ import { classifyMissionRelation, loadMissionHistory } from "./mission-history.j
 import { applyEdits, parseModelProposal, patchLimits, type AppliedEdit, type ModelProposal } from "./patch-policy.js";
 import { PolicyViolation } from "./path-policy.js";
 import { executorRoot, resolveEngineeringProject, type ExecutionProfile } from "./project-registry.js";
-import { buildTestRunRecord, detectTestSandbox, testRunPassed, type TestSandbox } from "./test-runner.js";
+import { buildTestRunRecord, detectTestSandbox, mergeShardRecords, testRunPassed, type TestSandbox } from "./test-runner.js";
 import { ExecutorToolbox } from "./tools.js";
 import {
   executorArtifactId,
@@ -36,6 +36,7 @@ import {
   type MissionHistoryMatch,
   type MissionTask,
   type RootCauseRecord,
+  type StagedValidation,
   type TestRunRecord,
   type VerifierReport,
   type WorkspaceRecord,
@@ -52,6 +53,7 @@ export interface ExecutorDeps {
   readonly writeEvidenceFile?: boolean;
   readonly baseCommit?: string;
   readonly missionHistory?: "ENFORCE" | "RECORD_ONLY";
+  readonly validation?: StagedValidation;
 }
 
 export class ExecutorAuthorizationError extends Error {
@@ -431,10 +433,18 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       return finish("NEEDS_CLARIFICATION");
     }
 
-    await emit("REPRODUCING_PROBLEM", "RUNNING", `Capturing current behaviour: ${profile.fullSuite.join(" ")} before any change (${sandbox.isolation === "DOCKER_SANDBOX" ? "Docker sandbox" : "local process"}).`);
+    const staged = deps.validation;
+    await emit("REPRODUCING_PROBLEM", "RUNNING", `Capturing current behaviour: ${staged ? `${staged.baselineFiles.length} Stage 1 shard(s) on top of baseline attestation ${staged.attestationId}` : profile.fullSuite.join(" ")} before any change (${sandbox.isolation === "DOCKER_SANDBOX" ? "Docker sandbox" : "local process"}).`);
     budget.checkRuntime();
-    const baselineRun = await box.runTests([]);
-    const baseline = buildTestRunRecord(runId, "BASELINE", "Current behaviour: full test suite before any change", baselineRun.command, baselineRun.result, box.root, profile);
+    let baseline: TestRunRecord;
+    if (staged) {
+      baseline = staged.baselineFiles.length > 0
+        ? mergeShardRecords(runId, "BASELINE", `Current behaviour: Stage 1 shards before any change (attestation ${staged.attestationId})`, await box.runShards(staged.baselineFiles), box.root, profile)
+        : mergeShardRecords(runId, "BASELINE", "Current behaviour: no Stage 1 shard was selected", { prepare: [], shards: [] }, box.root, profile);
+    } else {
+      const baselineRun = await box.runTests([]);
+      baseline = buildTestRunRecord(runId, "BASELINE", "Current behaviour: full test suite before any change", baselineRun.command, baselineRun.result, box.root, profile);
+    }
     reproduction = baseline;
     const baselineId = addEvidence({ id: baseline.testId, type: "BASELINE", title: "Current behaviour captured", summary: `${baseline.command} exited ${baseline.exitCode}; ${baseline.tests ?? "?"} tests, ${baseline.fail ?? "?"} failing${baseline.failingTests.length ? ` (pre-existing: ${baseline.failingTests.join("; ")})` : ""}.`, refs: [] });
     setTask("BASELINE", { status: "PASSED", evidence: [baselineId] });
@@ -525,8 +535,14 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
             feedback = `The acceptance tests failed: ${summarizeTest(focused)}`;
             failureOutput = focused.outputExcerpt;
           } else {
-            const regressionRun = await box.runTests([]);
-            const regression = buildTestRunRecord(runId, `TESTREG${attempt}`, `Full regression (attempt ${attempt})`, regressionRun.command, regressionRun.result, box.root, profile);
+            const selection = staged?.select(appliedChanges.map((change) => change.path), box.root);
+            let regression: TestRunRecord;
+            if (selection) {
+              regression = mergeShardRecords(runId, `TESTREG${attempt}`, `${selection.mode === "FULL" ? "Full sharded" : "Targeted"} regression (attempt ${attempt}; selection ${selection.selectionSha256.slice(0, 12)}: ${selection.reasons.join("; ").slice(0, 300)})`, await box.runShards(selection.files), box.root, profile);
+            } else {
+              const regressionRun = await box.runTests([]);
+              regression = buildTestRunRecord(runId, `TESTREG${attempt}`, `Full regression (attempt ${attempt})`, regressionRun.command, regressionRun.result, box.root, profile);
+            }
             testsRun.push(regression);
             addEvidence({ id: regression.testId, type: "BUILD_TEST", title: regression.label, summary: summarizeTest(regression), refs: [] });
             const failing = new Set(regression.failingTests.map((name) => failureSignature({ name })));
@@ -534,14 +550,14 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
             const resolved = [...baselineSignatures].filter((signature) => !failing.has(signature)).length;
             const brokenRun = regression.timedOut || regression.exitCode === null || ((regression.tests ?? 0) === 0 && regression.exitCode !== 0);
             if (regression.timedOut && newFailures.length === 0) {
-              const reason = changeBudget.stop("the full regression did not finish within the test timeout, so the candidate can neither be accepted nor blamed for a regression");
+              const reason = changeBudget.stop(`the ${selection ? `${selection.mode === "FULL" ? "full sharded" : "targeted"} regression (a shard)` : "full regression"} did not finish within the test timeout, so the candidate can neither be accepted nor blamed for a regression`);
               await emit("TESTING", "FAILED", `Stopped: ${reason}. The candidate is preserved in the worktree for review.`, [focused.testId, regression.testId]);
               return finish("REQUIRES_REVIEW", reason);
             }
             if (newFailures.length === 0 && !brokenRun) {
               setTask("TESTS", { status: "PASSED", evidence: [focused.testId] });
               setTask("REGRESSION", { status: "PASSED", evidence: [regression.testId] });
-              await emit("TESTING", "PASSED", `Acceptance tests and full regression pass after attempt ${attempt}${regression.fail ? ` (${regression.fail} pre-existing failure(s) unchanged)` : ""}.`, [focused.testId, regression.testId]);
+              await emit("TESTING", "PASSED", `Acceptance tests and ${selection?.mode === "TARGETED" ? "targeted" : "full"} regression pass after attempt ${attempt}${regression.fail ? ` (${regression.fail} pre-existing failure(s) unchanged)` : ""}.`, [focused.testId, regression.testId]);
               break;
             }
             const induced = brokenRun && newFailures.length === 0 ? [`regression run broke (exit ${regression.exitCode}${regression.timedOut ? ", timed out" : ""})`] : newFailures;
@@ -573,7 +589,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
 
     await emit("VERIFYING", "RUNNING", "Independent verifier re-checking acceptance criteria, test integrity, scope and regression.");
     verifierToolbox = new ExecutorToolbox(input.principal, space, sandbox, profile);
-    const verification = await verifyFeatureMission({ toolbox: verifierToolbox, baseline, criteria, scope });
+    const verification = await verifyFeatureMission({ toolbox: verifierToolbox, baseline, criteria, scope, ...(staged ? { validation: staged } : {}) });
     verifier = verification.report;
     criteria = [...verification.criteria];
     unverifiedFiles = verification.unverifiedFiles;

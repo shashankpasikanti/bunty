@@ -198,4 +198,34 @@ export class ExecutorToolbox {
     if (!combined) throw new PolicyViolation("COMMAND_DENIED", "No test command was resolved from the execution profile.");
     return { command: executed, result: combined };
   }
+
+  /** Prepares once, then runs each test file as its own command with its own timeout. */
+  async runShards(testFiles: readonly string[]): Promise<ShardedRun> {
+    const files = [...new Set(testFiles.map((file) => resolveInWorkspace(this.root, file).relative))];
+    const scope = `sandbox:workspace:${this.workspace.runId}`;
+    if (files.length === 0) this.deny(executorToolIds.testRun, scope, "COMMAND_DENIED", "No test shard was selected.", "run shards");
+    const shardCommands = files.map((file) => ({ file, command: [...this.profile.focusedPrefix, runnableTestPath(this.profile, file)] as readonly string[] }));
+    for (const command of [...this.profile.prepare, ...shardCommands.map((item) => item.command)]) {
+      const violation = profileCommandViolation(this.profile, command);
+      if (violation) this.deny(executorToolIds.testRun, scope, "COMMAND_DENIED", `Refusing to run ${command.join(" ")}: ${violation}.`, `run ${command.join(" ")}`);
+    }
+    const run = async (command: readonly string[]) => {
+      this.require(executorToolIds.testRun, "REVERSIBLE_WRITE", { command: [...command] }, `run ${command.join(" ")} (${this.sandbox.isolation})`, scope);
+      return this.sandbox.run(this.root, command, this.profile.commandTimeoutMs, this.profile.env);
+    };
+    const prepare: { command: readonly string[]; result: SandboxRunResult }[] = [];
+    for (const command of this.profile.prepare) {
+      const result = await run(command);
+      prepare.push({ command, result });
+      if (result.exitCode !== 0 || result.timedOut) return { prepare, shards: [] };
+    }
+    const shards: { file: string; command: readonly string[]; result: SandboxRunResult }[] = [];
+    for (const { file, command } of shardCommands) shards.push({ file, command, result: await run(command) });
+    return { prepare, shards };
+  }
+}
+
+export interface ShardedRun {
+  readonly prepare: readonly { readonly command: readonly string[]; readonly result: SandboxRunResult }[];
+  readonly shards: readonly { readonly file: string; readonly command: readonly string[]; readonly result: SandboxRunResult }[];
 }

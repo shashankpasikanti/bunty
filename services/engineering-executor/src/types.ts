@@ -177,6 +177,37 @@ export interface TestRunRecord {
   readonly stackFiles: readonly string[];
   readonly isolation: "DOCKER_SANDBOX" | "LOCAL_PROCESS";
   readonly outputExcerpt: string;
+  /** Present when the run was split into per-file shards. */
+  readonly shards?: readonly TestShardSummary[];
+}
+
+export interface TestShardSummary {
+  readonly file: string;
+  readonly command: string;
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly durationMs: number;
+  readonly tests?: number;
+  readonly fail?: number;
+}
+
+/** Which test files a candidate change must pass, decided outside the executor. FULL means every shard of the suite. */
+export interface StagedSelection {
+  readonly mode: "TARGETED" | "FULL";
+  readonly files: readonly string[];
+  readonly reasons: readonly string[];
+  readonly selectionSha256: string;
+}
+
+/**
+ * Opt-in staged validation for feature missions: a verified attestation already proves the complete baseline, so the
+ * executor runs per-file shards instead of the single full-suite command. The caller remains responsible for the
+ * complete regression before anything is proposed.
+ */
+export interface StagedValidation {
+  readonly attestationId: string;
+  readonly baselineFiles: readonly string[];
+  readonly select: (changedPaths: readonly string[], workspaceRoot: string) => StagedSelection;
 }
 
 export interface FileChangeRecord {

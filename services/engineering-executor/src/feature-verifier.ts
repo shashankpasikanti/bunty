@@ -3,15 +3,16 @@ import { countLines, featureScopeViolation } from "./feature-patch.js";
 import { failureSignature } from "./error-registry.js";
 import type { FeatureScope } from "./project-registry.js";
 import { checkTestIntegrity, type TestIntegrityReport } from "./test-integrity.js";
-import { buildTestRunRecord, testRunPassed } from "./test-runner.js";
+import { buildTestRunRecord, mergeShardRecords, testRunPassed } from "./test-runner.js";
 import type { ExecutorToolbox } from "./tools.js";
-import { executorArtifactId, type AcceptanceCriterion, type TestRunRecord, type VerifierReport, type VerifierVerdict } from "./types.js";
+import { executorArtifactId, type AcceptanceCriterion, type StagedSelection, type StagedValidation, type TestRunRecord, type VerifierReport, type VerifierVerdict } from "./types.js";
 
 export interface FeatureVerifierInput {
   readonly toolbox: ExecutorToolbox;
   readonly baseline: TestRunRecord;
   readonly criteria: readonly AcceptanceCriterion[];
   readonly scope: FeatureScope;
+  readonly validation?: StagedValidation;
 }
 
 export interface FeatureVerifierOutput {
@@ -65,21 +66,39 @@ export async function verifyFeatureMission(input: FeatureVerifierInput): Promise
   }
   checks.push({ name: "Acceptance tests pass", passed: Boolean(focused && testRunPassed(focused)), detail: focused ? `${focused.command} → exit ${focused.exitCode}; ${focused.tests ?? "?"} tests, ${focused.pass ?? "?"} pass, ${focused.fail ?? "?"} fail` : "No new or modified test proves the acceptance criteria." });
 
-  const regressionRun = await toolbox.runTests([]);
-  const regression = buildTestRunRecord(runId, "VERIFYREG", "Verifier: full regression re-run", regressionRun.command, regressionRun.result, toolbox.root, toolbox.profile);
+  let selection: StagedSelection | undefined;
+  let regression: TestRunRecord;
+  if (input.validation) {
+    selection = input.validation.select(changedFiles, toolbox.root);
+    const label = `Verifier: ${selection.mode === "FULL" ? "full sharded" : "targeted"} regression re-run (selection ${selection.selectionSha256.slice(0, 12)})`;
+    regression = mergeShardRecords(runId, "VERIFYREG", label, await toolbox.runShards(selection.files), toolbox.root, toolbox.profile);
+  } else {
+    const regressionRun = await toolbox.runTests([]);
+    regression = buildTestRunRecord(runId, "VERIFYREG", "Verifier: full regression re-run", regressionRun.command, regressionRun.result, toolbox.root, toolbox.profile);
+  }
   tests.push(regression);
   const baselineSignatures = new Set(baseline.failingTests.map((name) => failureSignature({ name })));
   const newFailures = regression.failingTests.filter((name) => !baselineSignatures.has(failureSignature({ name })));
   const regressionClean = testRunPassed(regression);
   checks.push({ name: "No patch-induced regressions", passed: newFailures.length === 0 && !regression.timedOut && regression.exitCode !== null, detail: newFailures.length === 0 ? `${regression.command} → exit ${regression.exitCode}; ${regression.tests ?? "?"} tests, ${regression.fail ?? "?"} fail${regression.fail ? " (all pre-existing)" : ""}` : `New failures: ${newFailures.join("; ")}` });
-  const testsKept = baseline.tests === undefined || regression.tests === undefined || regression.tests >= baseline.tests;
-  checks.push({ name: "Test count not reduced", passed: testsKept, detail: `before ${baseline.tests ?? "NOT_REPORTED"}, after ${regression.tests ?? "NOT_REPORTED"}` });
+  let testsKept: boolean;
+  if (selection) {
+    const after = new Map((regression.shards ?? []).map((shard) => [shard.file, shard.tests]));
+    const compared = (baseline.shards ?? []).filter((shard) => after.has(shard.file));
+    const reduced = compared.filter((shard) => shard.tests !== undefined && (after.get(shard.file) ?? 0) < shard.tests);
+    testsKept = reduced.length === 0;
+    checks.push({ name: "Test count not reduced", passed: testsKept, detail: testsKept ? `per-file counts kept for ${compared.length} shard(s) run before and after` : reduced.map((shard) => `${shard.file}: before ${shard.tests}, after ${after.get(shard.file) ?? "NOT_REPORTED"}`).join("; ") });
+  } else {
+    testsKept = baseline.tests === undefined || regression.tests === undefined || regression.tests >= baseline.tests;
+    checks.push({ name: "Test count not reduced", passed: testsKept, detail: `before ${baseline.tests ?? "NOT_REPORTED"}, after ${regression.tests ?? "NOT_REPORTED"}` });
+  }
 
   const passingNames = [...(focused?.passingTests ?? []), ...(regression.passingTests ?? [])];
   const criteria = input.criteria.map((criterion): AcceptanceCriterion => {
     if (criterion.verification === "FULL_REGRESSION") {
+      if (selection?.mode === "TARGETED") return { ...criterion, status: "NOT_MET", evidence: `${regression.testId}: TARGETED regression only (${regression.tests ?? "?"} tests, ${regression.fail ?? "?"} fail); the complete regression is not run by the executor and must be run by the caller before acceptance` };
       const met = regressionClean && newFailures.length === 0;
-      return { ...criterion, status: met ? "MET" : "NOT_MET", evidence: `${regression.testId}: ${regression.tests ?? "?"} tests, ${regression.fail ?? "?"} fail` };
+      return { ...criterion, status: met ? "MET" : "NOT_MET", evidence: `${regression.testId}: ${selection ? "full sharded regression, " : ""}${regression.tests ?? "?"} tests, ${regression.fail ?? "?"} fail` };
     }
     if (criterion.verification === "DIFF_POLICY") return { ...criterion, status: violations.length === 0 && withinBudget ? "MET" : "NOT_MET", evidence: "verifier diff checks" };
     const pattern = acceptanceTestPattern(criterion.id);
