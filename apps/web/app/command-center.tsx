@@ -228,11 +228,13 @@ function FocusMode({
   const [projectId, setProjectId] = useState(model.activeProject);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const runId = live?.mission.runId;
 
   async function submitCommand() {
     setSubmitting(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/commands", {
         method: "POST",
@@ -241,7 +243,10 @@ function FocusMode({
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.reason ?? "Command rejected.");
-      onMissionUpdated(payload as MissionApiResponse);
+      const accepted = payload as MissionApiResponse;
+      onMissionUpdated(accepted);
+      setNotice(`New mission ${accepted.mission.runId} created for ${accepted.understanding.project.name}. Nothing runs until you review it below and click Approve & Continue.`);
+      document.getElementById("focus-mission")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (caught) {
       setError(String(caught instanceof Error ? caught.message : caught));
     } finally {
@@ -303,6 +308,7 @@ function FocusMode({
                 <button className="send-button" type="button" onClick={submitCommand} disabled={submitting || command.trim().length < 8}>{submitting ? "Sending…" : "Send command"}</button>
               </div>
               {error ? <p className="composer-error" role="alert">{error}</p> : null}
+              {notice && live?.mission.status === "WAITING_FOR_APPROVAL" ? <p className="composer-notice" role="status" aria-live="polite">{notice}</p> : null}
             </div>
           </div>
         </section>

@@ -194,6 +194,7 @@ export function MissionSummary({
         {status.next ? <small>Next action: {status.next}</small> : null}
       </div>
       <dl className="mission-facts">
+        <FieldLine label="Run" value={mission.runId} mono />
         <FieldLine label="Project" value={understanding.project.name} />
         <FieldLine label="Mode" value={contract.resolvedMode} />
         <FieldLine label="Risk" value={`${understanding.risk} · ${understanding.riskCategory}`} />

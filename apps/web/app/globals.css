@@ -995,6 +995,11 @@ td { color: #d6e4f3; }
   font-size: 13px;
 }
 
+.composer-notice {
+  color: var(--green);
+  font-size: 13px;
+}
+
 .focus-mission {
   display: grid;
   gap: var(--space-section);
