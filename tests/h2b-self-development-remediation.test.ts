@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -15,8 +15,43 @@ import {
   type SelfDevInput,
 } from "../services/self-development/src/cli-input.js";
 import { createWorkOrder } from "../services/self-development/src/work-order.js";
+import { buildRepositoryIndex, type RepositoryIndex } from "../services/self-development/src/repo-index.js";
+import { runGit } from "../services/engineering-executor/src/index.js";
 
 const repoRoot = process.cwd();
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const result = await runGit(args, cwd);
+  assert.equal(result.exitCode, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+function writeFiles(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content, "utf8");
+  }
+}
+
+async function tempRepo(files: Readonly<Record<string, string>>): Promise<{ root: string; base: string; cleanup: () => void }> {
+  const root = mkdtempSync(join(tmpdir(), "bunty-h2b-"));
+  await git(root, "init", "-q", "-b", "main");
+  writeFiles(root, files);
+  await git(root, "add", "-A");
+  await git(root, "commit", "-q", "-m", "base");
+  return { root, base: await git(root, "rev-parse", "HEAD"), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const indexRepo: Record<string, string> = {
+  "packages/contracts/src/ids.ts": "export type BuntyId = string;\n",
+  "packages/ui/src/mission-control.ts": "export function missionControl(): string { return \"frozen\"; }\n",
+  "packages/ui/src/record-presentation.ts": "import type { BuntyId } from \"../../contracts/src/ids.js\";\nexport function present(id: BuntyId): string { return id; }\n",
+  "packages/ui/src/index.ts": "export * from \"./record-presentation.js\";\n",
+  "tests/record-presentation.test.ts": "import { present } from \"../packages/ui/src/index.js\";\npresent(\"x\");\n",
+  "docs/project/ui.md": "# UI presentation\nRecord presentation conventions.\n",
+};
+
+const semantic = (index: RepositoryIndex) => ({ files: index.files, modules: index.modules, testsBySource: index.testsBySource, docs: index.docs });
 
 /** The approved BSD-012 input, exactly as the human wrote it. */
 const approvedInput: SelfDevInput = {
@@ -119,6 +154,55 @@ describe("h2b REM-001 Windows CLI argument integrity", () => {
       assert.equal(received.INPUT_SHA256, canonicalInputHash(approvedInput));
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("h2b REM-002 worktree-safe repository index", () => {
+  it("NORMAL_REPOSITORY: indexes a committed revision from Git with frozen files and barrel-imported tests", async () => {
+    const repo = await tempRepo(indexRepo);
+    try {
+      const index = await buildRepositoryIndex(repo.root, "HEAD");
+      assert.equal(index.source, "GIT");
+      assert.equal(index.revision, repo.base);
+      assert.equal(index.files.find((file) => file.path === "packages/ui/src/mission-control.ts")?.frozen, true);
+      assert.ok(index.testsBySource["packages/ui/src/record-presentation.ts"]?.includes("tests/record-presentation.test.ts"));
+      assert.deepEqual(await buildRepositoryIndex(repo.root, "HEAD", { allowWorkingTreeFallback: true }), index, "the fallback is never used when Git resolves");
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("ISOLATED_WORKTREE: fails closed when Git metadata is unreachable and, only when allowed, indexes the worktree with Git parity", async () => {
+    const repo = await tempRepo(indexRepo);
+    const worktree = mkdtempSync(join(tmpdir(), "bunty-h2b-wt-"));
+    try {
+      rmSync(worktree, { recursive: true, force: true });
+      await git(repo.root, "worktree", "add", "-q", "-b", "bunty/run-h2b", worktree, "HEAD");
+      const healthy = await buildRepositoryIndex(worktree, "HEAD");
+      assert.equal(healthy.source, "GIT");
+      assert.deepEqual(semantic(healthy), semantic(await buildRepositoryIndex(repo.root, "HEAD")));
+
+      // As mounted in the executor container: .git names a host gitdir that does not exist there.
+      rmSync(join(worktree, ".git"), { force: true });
+      writeFileSync(join(worktree, ".git"), "gitdir: C:/host-only/Bunty AI/.git/worktrees/RUN-SDUNREACHABLE0\n", "utf8");
+      await assert.rejects(buildRepositoryIndex(worktree, "HEAD"), /cannot be resolved/, "governance indexing stays fail-closed");
+      await assert.rejects(buildRepositoryIndex(worktree, repo.base, { allowWorkingTreeFallback: true }), /cannot be resolved/, "a named revision is never substituted by the working tree");
+
+      const isolated = await buildRepositoryIndex(worktree, "HEAD", { allowWorkingTreeFallback: true });
+      assert.equal(isolated.source, "WORKING_TREE");
+      assert.equal(isolated.revision, "WORKING_TREE");
+      assert.deepEqual(semantic(isolated), semantic(healthy), "same paths, kinds, imports, exports, frozen/protected flags, tests and docs as Git");
+
+      writeFiles(worktree, { ".env": "OPENROUTER_API_KEY=sk-h2b-should-never-be-read\n" });
+      const withSecret = await buildRepositoryIndex(worktree, "HEAD", { allowWorkingTreeFallback: true });
+      const secret = withSecret.files.find((file) => file.path === ".env");
+      assert.equal(secret?.securitySensitive, true);
+      assert.ok(!JSON.stringify(withSecret).includes("sk-h2b-should-never-be-read"), "secret content is never read into the index");
+    } finally {
+      rmSync(worktree, { recursive: true, force: true });
+      await runGit(["worktree", "prune"], repo.root);
+      repo.cleanup();
     }
   });
 });

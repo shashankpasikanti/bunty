@@ -158,7 +158,8 @@ describe("h2a BSD-002 repository index", () => {
   });
 
   it("indexes the BUNTY repository with frozen files flagged and barrel-imported tests attributed", async () => {
-    const index = await buildRepositoryIndex(repoRoot, "HEAD");
+    const index = await buildRepositoryIndex(repoRoot, "HEAD", { allowWorkingTreeFallback: true });
+    if ((await runGit(["rev-parse", "--verify", "HEAD^{commit}"], repoRoot)).exitCode === 0) assert.equal(index.source, "GIT", "a resolvable repository is always indexed from Git");
     assert.equal(index.files.find((file) => file.path === "packages/ui/src/mission-control.ts")?.frozen, true);
     assert.equal(index.files.find((file) => file.path === "services/engineering-executor/src/executor.ts")?.frozen, true);
     assert.ok(index.testsBySource["packages/ui/src/record-presentation.ts"]?.includes("tests/record-presentation.test.ts"));

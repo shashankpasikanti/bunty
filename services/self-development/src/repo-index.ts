@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
-import { runGit } from "../../engineering-executor/src/index.js";
+import { isSecretPath, runGit } from "../../engineering-executor/src/index.js";
 import { isFrozenPath, protectedMatch } from "./protected-boundary.js";
 
 export type RepoFileKind = "SOURCE" | "TEST" | "FIXTURE" | "DOC" | "CONFIG" | "SCRIPT" | "OTHER";
@@ -20,8 +20,12 @@ export interface RepoFileEntry {
   readonly securitySensitive: boolean;
 }
 
+export type RepositoryIndexSource = "GIT" | "WORKING_TREE";
+
 export interface RepositoryIndex {
   readonly revision: string;
+  /** GIT: a committed revision. WORKING_TREE: files on disk, only when Git metadata is unreachable and the caller allowed it. */
+  readonly source: RepositoryIndexSource;
   readonly indexHash: string;
   readonly files: readonly RepoFileEntry[];
   readonly modules: readonly { readonly name: string; readonly files: number; readonly sources: number; readonly tests: number }[];
@@ -118,9 +122,25 @@ export async function resolveRevision(root: string, revision = "HEAD"): Promise<
   return result.stdout.trim();
 }
 
-/** Deterministic index of a committed revision; the working tree is never read. */
-export async function buildRepositoryIndex(root: string, revision = "HEAD"): Promise<RepositoryIndex> {
-  const commit = await resolveRevision(root, revision);
+export interface RepositoryIndexOptions {
+  /**
+   * Only for environments where Git metadata is unreachable, such as an executor worktree mounted into a container whose
+   * `.git` file points at a host path. Governance (orchestrator, CLI) never sets it, so it always indexes a committed revision.
+   */
+  readonly allowWorkingTreeFallback?: boolean;
+}
+
+const isReadable = (item: { readonly path: string; readonly bytes: number }): boolean => item.bytes <= maxIndexedBytes && (codeExtension.test(item.path) || /\.md$/i.test(item.path));
+
+/** Deterministic index of a committed revision; the working tree is never read unless the fallback is explicitly allowed. */
+export async function buildRepositoryIndex(root: string, revision = "HEAD", options: RepositoryIndexOptions = {}): Promise<RepositoryIndex> {
+  let commit: string;
+  try {
+    commit = await resolveRevision(root, revision);
+  } catch (error) {
+    if (options.allowWorkingTreeFallback && revision === "HEAD") return buildWorkingTreeIndex(root);
+    throw error;
+  }
   const tree = await runGit(["ls-tree", "-r", "-l", "--full-tree", commit], root);
   if (tree.exitCode !== 0) throw new Error(`git ls-tree failed for ${commit}.`);
   const listed = tree.stdout
@@ -130,9 +150,39 @@ export async function buildRepositoryIndex(root: string, revision = "HEAD"): Pro
     .map((match) => ({ path: match[2] ?? "", bytes: Number(match[1]) || 0 }))
     .filter((item) => !excludedPrefixes.some((prefix) => item.path.startsWith(prefix)))
     .sort((a, b) => a.path.localeCompare(b.path));
+  const blobs = await readRevisionFiles(root, commit, listed.filter(isReadable).map((item) => item.path));
+  return indexFromListing(commit, "GIT", listed, blobs);
+}
+
+const workingTreeSkippedSegments = new Set([".git", "node_modules", ".next"]);
+
+/**
+ * Indexes the files on disk with the same exclusions as the Git source. Secret paths are listed and classified but their
+ * content is never read. The revision is reported as WORKING_TREE because no commit can be proven.
+ */
+export function buildWorkingTreeIndex(root: string): RepositoryIndex {
+  const listed: { path: string; bytes: number }[] = [];
+  const walk = (relative: string): void => {
+    for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
+      if (workingTreeSkippedSegments.has(entry.name)) continue;
+      const path = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!excludedPrefixes.some((prefix) => `${path}/`.startsWith(prefix))) walk(path);
+      } else if (entry.isFile() && !excludedPrefixes.some((prefix) => path.startsWith(prefix))) {
+        listed.push({ path, bytes: statSync(join(root, path)).size });
+      }
+    }
+  };
+  walk("");
+  listed.sort((a, b) => a.path.localeCompare(b.path));
+  const contents = new Map<string, string>();
+  for (const item of listed) if (isReadable(item) && !isSecretPath(item.path)) contents.set(item.path, readFileSync(join(root, item.path), "utf8"));
+  return indexFromListing("WORKING_TREE", "WORKING_TREE", listed, contents);
+}
+
+function indexFromListing(revision: string, source: RepositoryIndexSource, listed: readonly { readonly path: string; readonly bytes: number }[], blobs: ReadonlyMap<string, string>): RepositoryIndex {
+  const commit = revision;
   const known = new Set(listed.map((item) => item.path));
-  const readable = listed.filter((item) => item.bytes <= maxIndexedBytes && (codeExtension.test(item.path) || /\.md$/i.test(item.path))).map((item) => item.path);
-  const blobs = await readRevisionFiles(root, commit, readable);
   const files: RepoFileEntry[] = [];
   const docs: { path: string; title: string; keywords: string[] }[] = [];
   for (const item of listed) {
@@ -175,9 +225,9 @@ export async function buildRepositoryIndex(root: string, revision = "HEAD"): Pro
     moduleMap.set(file.module, current);
   }
   const modules = [...moduleMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, counts]) => ({ name, ...counts }));
-  const body = { revision: commit, files, modules, testsBySource, docs };
+  const body = { revision: commit, source, files, modules, testsBySource, docs };
   const indexHash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
-  return { revision: commit, indexHash, files, modules, testsBySource, docs };
+  return { revision: commit, source, indexHash, files, modules, testsBySource, docs };
 }
 
 export function indexPath(root: string, revision: string): string {
