@@ -31,6 +31,7 @@
     "mission:self": "npm run build && node scripts/executor-self-missions.mjs",
     "mission:feature": "npm run build && node scripts/executor-feature-missions.mjs",
     "jev:experiment": "npm run build && node scripts/run-jev-experiment.mjs",
+    "self-dev": "npm run build && node scripts/self-dev.mjs",
     "check": "npm run typecheck && npm run test && npm run security"
   },
   "dependencies": {

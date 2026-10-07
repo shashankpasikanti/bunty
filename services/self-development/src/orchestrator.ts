@@ -1,0 +1,244 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
+import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
+import { stableEvidenceHash } from "../../../packages/evidence/src/index.js";
+import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
+import {
+  engineeringProjects,
+  ensureProjectRepository,
+  runEngineeringMission,
+  type BudgetSnapshot,
+  type EngineeringProject,
+  type ExecutorDeps,
+  type TestSandbox,
+} from "../../engineering-executor/src/index.js";
+import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
+import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "./approval-gate.js";
+import { AuditLedger } from "./audit-ledger.js";
+import { buildChangePackage, type ChangePackage } from "./change-package.js";
+import { reviewChange, type ChangeReview } from "./change-review.js";
+import { buildContextRecord, executorGoalFor, type ContextRecord } from "./context-builder.js";
+import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision } from "./model-router.js";
+import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
+import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
+import { verifyChangePackage, type VerificationResult } from "./verification.js";
+import { readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
+
+export interface RunWorkOrderOptions {
+  readonly root: string;
+  readonly order: WorkOrder;
+  /** The human who submits the work order; must hold RUN_WRITE on the project. */
+  readonly requester: AuthenticatedPrincipal;
+  readonly executorDeps?: Omit<ExecutorDeps, "budgetLimits" | "baseCommit">;
+  readonly verificationSandbox?: TestSandbox;
+  readonly now?: () => string;
+}
+
+export interface WorkOrderProposal {
+  readonly order: WorkOrder;
+  readonly projectRepository: string;
+  readonly worktree: string;
+  readonly implementer: AuthenticatedPrincipal;
+  readonly tenantId: BuntyId<"ORG">;
+  readonly changePackage: ChangePackage;
+  readonly review: ChangeReview;
+  readonly verification: VerificationResult;
+  readonly patchPath: string;
+}
+
+export interface WorkOrderRun {
+  readonly order: WorkOrder;
+  readonly ledgerPath: string;
+  readonly revision?: string;
+  readonly context?: ContextRecord;
+  readonly attempts: AttemptLedger;
+  readonly runs: readonly { readonly runId: BuntyId<"RUN">; readonly planId?: BuntyId<"PLAN">; readonly outcome: string; readonly worktree?: string }[];
+  readonly boundary?: BoundaryResult;
+  readonly changePackage?: ChangePackage;
+  readonly verification?: VerificationResult;
+  readonly review?: ChangeReview;
+  readonly usage: ModelUsageRecord;
+  readonly proposalPath?: string;
+  readonly stopReason: string;
+}
+
+export function proposalPath(root: string, workId: BuntyId<"WORK">): string {
+  return join(root, "artifacts", "self-dev", workId, "proposal.json");
+}
+
+function projectFor(order: WorkOrder, root: string): EngineeringProject {
+  const project = engineeringProjects(root).find((item) => item.id === order.PROJECT_ID);
+  if (!project) throw new Error(`${order.PROJECT_ID} is not a registered engineering project.`);
+  return project;
+}
+
+/**
+ * Runs one work order through BASELINE, ISOLATED CHANGE, DIFF, VALIDATION and REVIEW, then stops at PROPOSED for a human decision
+ * or at HUMAN_REVIEW_REQUIRED. Every step is written to the work order's hash-chained ledger. Nothing is committed or deployed.
+ */
+export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOrderRun> {
+  const { root, requester } = options;
+  let order = options.order;
+  const ledger = AuditLedger.forWorkOrder(root, order.WORK_ID, options.now);
+  const project = projectFor(order, root);
+  const routes: RouteDecision[] = (["INDEX", "CONTEXT", "BOUNDARY", "PLANNING", "PATCHING", "VERIFICATION", "REVIEW"] as const).map((task) => routeTask(task));
+  const snapshots: BudgetSnapshot[] = [];
+  let attempts = createAttemptLedger(order);
+  const runs: { runId: BuntyId<"RUN">; planId?: BuntyId<"PLAN">; outcome: string; worktree?: string }[] = [];
+  const finish = (extra: Partial<WorkOrderRun> & { stopReason: string }): WorkOrderRun => {
+    const usage = recordModelUsage(order, snapshots, routes);
+    ledger.append("USAGE_RECORDED", { WORK_ID: order.WORK_ID }, usage);
+    if (usage.status === "HUMAN_REVIEW_REQUIRED" && order.STATUS === "PROPOSED") {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: `over budget: ${usage.overBudget.join("; ")}` });
+    }
+    return { order, ledgerPath: ledger.path, attempts, runs, usage, ...extra };
+  };
+
+  const tenantId = requester.scope.tenantId;
+  const requesterDecision = new AuthorizationEngine().evaluate(requester, {
+    action: "RUN_WRITE",
+    resource: { kind: "RUN", resourceId: order.WORK_ID, tenantId, projectId: order.PROJECT_ID, sensitivity: "INTERNAL" },
+  });
+  if (requesterDecision.decision !== "ALLOW" || requester.serviceId !== undefined || requester.userId !== order.REQUESTER) {
+    ledger.append("WORK_REFUSED", { WORK_ID: order.WORK_ID }, { reason: requesterDecision.decision !== "ALLOW" ? requesterDecision.reason : "the requester must be the human named in the work order" });
+    if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
+    return finish({ stopReason: "requester not authorized" });
+  }
+
+  const baseline = await ensureProjectRepository(project);
+  const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
+  writeRepositoryIndex(root, index);
+  const closure = protectedDependencyClosure(index);
+  const validation = validateWorkOrder(order, closure);
+  if (!validation.valid) {
+    ledger.append("WORK_REJECTED", { WORK_ID: order.WORK_ID }, { issues: validation.issues });
+    if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
+    return finish({ revision: index.revision, stopReason: `invalid work order: ${validation.issues.join(" ")}` });
+  }
+  if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure);
+  if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);
+  ledger.append("BASELINE", { WORK_ID: order.WORK_ID }, { order, revision: index.revision, indexHash: index.indexHash, protectedDependencies: closure.size, routes, uncommittedChangesExcluded: baseline.uncommittedChanges });
+
+  const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
+  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure);
+  ledger.append("CONTEXT_BUILT", { WORK_ID: order.WORK_ID, CONTEXT_ID: context.CONTEXT_ID }, context);
+  order = transitionWorkOrder(order, "RUNNING");
+
+  const implementer = implementerPrincipal(order, tenantId);
+  const handoff = executorGoalFor(order, context);
+  let lastFeedback: string[] = [];
+  let latest: { boundary?: BoundaryResult; changePackage?: ChangePackage; patch?: string; verification?: VerificationResult; review?: ChangeReview; worktree?: string } = {};
+
+  for (;;) {
+    const decision = assessNextAttempt(attempts);
+    if (decision.decision === "STOP") {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: decision.reason, attempts: attempts.attempts.length });
+      return finish({ ...latest, revision: index.revision, context, stopReason: decision.reason });
+    }
+    const attemptNumber = attempts.attempts.length + 1;
+    const seed = stableEvidenceHash(`${order.WORK_ID}:${attemptNumber}:${options.now?.() ?? new Date().toISOString()}`);
+    const runId = createBuntyId("RUN", `SD${seed}`);
+    const usedCalls = attempts.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
+    const limits = executorBudgetFor(order);
+    const result = await runEngineeringMission(
+      {
+        principal: implementer,
+        projectId: order.PROJECT_ID,
+        runId,
+        traceId: createBuntyId("TRACE", `SD${seed}`),
+        approval: { id: createBuntyId("APP", `SD${order.WORK_ID}${attemptNumber}`), state: "GRANTED", actionClass: "REVERSIBLE_WRITE", scope: order.PROJECT_ID, projectId: order.PROJECT_ID, runId },
+        goal: handoff.goal,
+        restrictions: [...handoff.restrictions, ...lastFeedback],
+        root,
+      },
+      { ...options.executorDeps, budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
+    );
+    snapshots.push(result.budget);
+    const planId = result.plan ? createBuntyId("PLAN", stableEvidenceHash(`${runId}:${result.plan.summary}`)) : undefined;
+    const worktree = result.workspace?.internalPath;
+    runs.push({ runId, ...(planId ? { planId } : {}), outcome: result.outcome, ...(worktree ? { worktree } : {}) });
+    ledger.append("EXECUTOR_RUN", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { runId, attempt: attemptNumber, executorOutcome: result.outcome, plan: result.plan, budget: result.budget, branch: result.workspace?.branch });
+
+    if (!worktree || !result.workspace || result.workspace.sourceCommit !== index.revision) {
+      attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      continue;
+    }
+
+    const changes = await collectWorktreeChanges(worktree, index.revision);
+    const boundary = checkChangeBoundary(changes.entries, changes.addedLines, closure);
+    ledger.append("BOUNDARY_CHECKED", { WORK_ID: order.WORK_ID }, boundary);
+    latest = { boundary, worktree };
+    if (boundary.decision === "DENY") {
+      attempts = recordAttempt(attempts, { executorOutcome: result.outcome, changedLines: "", failureSignatures: [], rootCause: "protected boundary crossed", boundaryDenied: true, modelCalls: result.budget.modelCalls });
+      continue;
+    }
+
+    const packaged = await buildChangePackage({ worktree, baseRevision: index.revision, branch: result.workspace.branch, workId: order.WORK_ID, artifactDir: join(root, "artifacts", "self-dev", order.WORK_ID) });
+    if (packaged.status !== "PACKAGED") {
+      ledger.append("PATCH_REFUSED", { WORK_ID: order.WORK_ID }, { status: packaged.status, reason: packaged.reason, redactions: packaged.redactions });
+      attempts = recordAttempt(attempts, { executorOutcome: packaged.status === "REJECTED_SECRET_CONTENT" ? "REQUIRES_REVIEW" : result.outcome, changedLines: "", failureSignatures: signaturesOf([{ name: packaged.status }]), rootCause: packaged.reason, boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      continue;
+    }
+    const { changePackage, patch } = packaged;
+    ledger.append("PATCH_CREATED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, changePackage);
+
+    const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(options.verificationSandbox ? { sandbox: options.verificationSandbox } : {}) });
+    ledger.append("VERIFIED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID }, verification);
+    const review = reviewChange({ order, project, changePackage, patch, boundary, verification, index });
+    ledger.append("REVIEWED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID, REVIEW_ID: review.REVIEW_ID }, review);
+    latest = { boundary, changePackage, patch, verification, review, worktree };
+
+    if (review.verdict === "PASS") {
+      order = transitionWorkOrder(order, "PROPOSED");
+      const proposal: WorkOrderProposal = { order, projectRepository: project.repository, worktree, implementer, tenantId, changePackage, review, verification, patchPath: changePackage.patchPath ?? "" };
+      const path = proposalPath(root, order.WORK_ID);
+      mkdirSync(join(root, "artifacts", "self-dev", order.WORK_ID), { recursive: true });
+      writeFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`, "utf8");
+      ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path });
+      attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      return finish({ ...latest, revision: index.revision, context, proposalPath: path, stopReason: "PROPOSED: awaiting a human decision" });
+    }
+    const failures = [
+      ...verification.checks.flatMap((check) => (check.failingTests ?? []).map((name) => ({ name, file: check.name }))),
+      ...review.checks.filter((check) => !check.passed).map((check) => ({ name: `${check.id}: ${check.detail}` })),
+    ];
+    lastFeedback = [`Previous attempt ${attemptNumber} was not accepted by BUNTY's review: ${review.checks.filter((check) => !check.passed).map((check) => `${check.id} (${check.detail.slice(0, 200)})`).join("; ")}`];
+    const reviewOutcome = review.verdict === "REJECT" ? "REQUIRES_REVIEW" : result.outcome === "VERIFIED" ? "PARTIAL" : result.outcome;
+    attempts = recordAttempt(attempts, { executorOutcome: reviewOutcome, patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: signaturesOf(failures), rootCause: review.checks.find((check) => !check.passed)?.detail ?? "review did not pass", boundaryDenied: false, modelCalls: result.budget.modelCalls });
+  }
+}
+
+export function loadProposal(root: string, workId: BuntyId<"WORK">): WorkOrderProposal {
+  const path = proposalPath(root, workId);
+  if (!existsSync(path)) throw new Error(`No proposal exists for ${workId}.`);
+  return JSON.parse(readFileSync(path, "utf8")) as WorkOrderProposal;
+}
+
+/** Records a human decision on a PROPOSED work order through the approval gate and the ledger. */
+export async function decideWorkOrder(input: { readonly root: string; readonly workId: BuntyId<"WORK">; readonly principal: AuthenticatedPrincipal | undefined; readonly decision: "APPROVE" | "REJECT"; readonly reason?: string; readonly now?: () => string }): Promise<{ readonly approval: ApprovalRecord; readonly order: WorkOrder }> {
+  const proposal = loadProposal(input.root, input.workId);
+  const patch = readFileSync(proposal.patchPath, "utf8");
+  const approval = await decideChangePackage({
+    order: proposal.order,
+    changePackage: proposal.changePackage,
+    patch,
+    review: proposal.review,
+    decision: input.decision,
+    principal: input.principal,
+    implementer: proposal.implementer,
+    tenantId: proposal.tenantId,
+    repository: proposal.projectRepository,
+    worktree: proposal.worktree,
+    ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.now ? { now: input.now } : {}),
+  });
+  const ledger = AuditLedger.forWorkOrder(input.root, input.workId, input.now);
+  ledger.append(`DECISION_${approval.outcome}`, { WORK_ID: input.workId, PATCH_ID: approval.PATCH_ID, REVIEW_ID: approval.REVIEW_ID, APPROVAL_ID: approval.APPROVAL_ID, ...(approval.COMMIT_ID ? { COMMIT_ID: approval.COMMIT_ID } : {}) }, approval);
+  if (approval.outcome === "DENIED") return { approval, order: proposal.order };
+  const order = transitionWorkOrder(proposal.order, approval.outcome === "APPROVED" ? "ACCEPTED" : "REJECTED");
+  writeFileSync(proposalPath(input.root, input.workId), `${JSON.stringify({ ...proposal, order, approval }, null, 2)}\n`, "utf8");
+  return { approval, order };
+}

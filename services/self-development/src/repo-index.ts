@@ -85,7 +85,7 @@ export function keywordsOf(text: string, limit = 12): string[] {
 }
 
 /** Reads many blobs at one revision through a single `git cat-file --batch` process. */
-function readBlobs(root: string, revision: string, paths: readonly string[]): Promise<Map<string, string>> {
+export function readRevisionFiles(root: string, revision: string, paths: readonly string[]): Promise<Map<string, string>> {
   return new Promise((resolveBlobs, reject) => {
     const child = spawn("git", ["cat-file", "--batch"], { cwd: root, windowsHide: true, env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "", GIT_TERMINAL_PROMPT: "0", NODE_ENV: "production" } as NodeJS.ProcessEnv });
     const chunks: Buffer[] = [];
@@ -132,7 +132,7 @@ export async function buildRepositoryIndex(root: string, revision = "HEAD"): Pro
     .sort((a, b) => a.path.localeCompare(b.path));
   const known = new Set(listed.map((item) => item.path));
   const readable = listed.filter((item) => item.bytes <= maxIndexedBytes && (codeExtension.test(item.path) || /\.md$/i.test(item.path))).map((item) => item.path);
-  const blobs = await readBlobs(root, commit, readable);
+  const blobs = await readRevisionFiles(root, commit, readable);
   const files: RepoFileEntry[] = [];
   const docs: { path: string; title: string; keywords: string[] }[] = [];
   for (const item of listed) {

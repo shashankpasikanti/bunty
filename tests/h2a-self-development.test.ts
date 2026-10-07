@@ -18,6 +18,12 @@ import { verifyChangePackage, verificationCommandViolation, type VerificationRes
 import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptRecord } from "../services/self-development/src/anti-thrashing.js";
 import { reviewChange } from "../services/self-development/src/change-review.js";
 import type { ChangePackage } from "../services/self-development/src/change-package.js";
+import { PHASE4_POLICY, decideChangePackage, implementerPrincipal, policyAllows, requestAutomaticCommit, requestAutomaticDeploy } from "../services/self-development/src/approval-gate.js";
+import { AuditLedger, readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
+import { TIER_POLICY, recordModelUsage, routeTask } from "../services/self-development/src/model-router.js";
+import { decideWorkOrder, loadProposal, runWorkOrder } from "../services/self-development/src/orchestrator.js";
+import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
+import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { createWorkOrder, readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
 import { buildContextRecord, executorGoalFor } from "../services/self-development/src/context-builder.js";
@@ -491,5 +497,207 @@ describe("h2a BSD-008 independent change review", () => {
       const failing: VerificationResult = { ...verification, passed: false, checks: verification.checks.map((item) => (item.name === "TEST" ? { ...item, status: "FAIL" as const } : item)) };
       assert.equal(reviewChange({ ...input, verification: failing }).verdict, "CHANGES_REQUIRED");
     });
+  });
+});
+
+describe("h2a BSD-010 self-development audit ledger", () => {
+  it("chains entries, sanitizes secrets, detects tampering and refuses to extend a tampered ledger", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunty-h2a-ledger-"));
+    try {
+      const ledger = new AuditLedger(join(dir, "ledger.jsonl"), () => "2026-10-07T00:00:00.000Z");
+      ledger.append("BASELINE", { WORK_ID: "WORK-LEDGERTEST01" }, { revision: "abc" });
+      ledger.append("PATCH_CREATED", { WORK_ID: "WORK-LEDGERTEST01", PATCH_ID: "PATCH-LEDGERTEST1" }, { note: `key sk-${"b".repeat(30)}`, apiKey: "plain-value" });
+      ledger.append("REVIEWED", { WORK_ID: "WORK-LEDGERTEST01", REVIEW_ID: "REV-LEDGERTEST01" });
+      const entries = readLedger(ledger.path);
+      assert.deepEqual(verifyLedger(entries), { valid: true, entries: 3 });
+      assert.equal(entries[1]?.prevHash, entries[0]?.hash);
+      const raw = readFileSync(ledger.path, "utf8");
+      assert.doesNotMatch(raw, /sk-b{30}/);
+      assert.doesNotMatch(raw, /plain-value/);
+      assert.deepEqual(ledger.linkedIds(), { WORK_ID: ["WORK-LEDGERTEST01"], PATCH_ID: ["PATCH-LEDGERTEST1"], REVIEW_ID: ["REV-LEDGERTEST01"] });
+
+      writeFileSync(ledger.path, raw.replace('"revision":"abc"', '"revision":"abd"'), "utf8");
+      const tampered = verifyLedger(readLedger(ledger.path));
+      assert.equal(tampered.valid, false);
+      assert.equal(tampered.brokenAt, 1);
+      assert.throws(() => ledger.append("APPROVAL", { WORK_ID: "WORK-LEDGERTEST01" }), /failed verification/);
+      const lines = raw.trim().split("\n");
+      writeFileSync(ledger.path, `${[lines[0], lines[2]].join("\n")}\n`, "utf8");
+      assert.match(verifyLedger(readLedger(ledger.path)).reason ?? "", /sequence/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("h2a BSD-011 cost and model router", () => {
+  it("keeps index, context, boundary, review and verification deterministic and refuses Jev authority", () => {
+    for (const task of ["INDEX", "SEARCH", "CONTEXT", "BOUNDARY", "REVIEW", "VERIFICATION"] as const) assert.equal(TIER_POLICY[task], "DETERMINISTIC");
+    assert.equal(routeTask("PATCHING").tier, "STRONG");
+    for (const task of ["PATCHING", "PLANNING", "REVIEW", "VERIFICATION"] as const) {
+      const route = routeTask(task, { requestedModel: "typesafe-jev" });
+      assert.equal(route.status, "REFUSED", task);
+      assert.match(route.reason, /Jev/);
+    }
+    assert.equal(routeTask("REVIEW", { requestedModel: "openrouter" }).status, "REFUSED");
+    const cheap = routeTask("PLANNING", { preferTier: "CHEAP" });
+    assert.deepEqual([cheap.tier, cheap.status], ["CHEAP", "UNAVAILABLE"]);
+  });
+
+  it("records usage per work order and requires human review when over budget", () => {
+    const order = fixtureOrder({ modelBudget: { maxModelCalls: 2, maxInputTokens: 1000, maxCostUsd: 0.1 } });
+    const limits = { maxModelCalls: 2, maxRetries: 1, maxRuntimeMs: 1000 };
+    const within = recordModelUsage(order, [{ modelCalls: 1, inputTokens: 400, outputTokens: 100, costUsd: 0.01, elapsedMs: 5, retries: 0, limits }], [routeTask("PATCHING")]);
+    assert.deepEqual([within.modelCalls, within.inputTokens, within.outputTokens, within.costUsd, within.status], [1, 400, 100, 0.01, "WITHIN_BUDGET"]);
+    const over = recordModelUsage(order, [{ modelCalls: 2, inputTokens: 900, elapsedMs: 5, retries: 0, limits }, { modelCalls: 1, inputTokens: 300, costUsd: 0.2, elapsedMs: 5, retries: 0, limits }], []);
+    assert.equal(over.status, "HUMAN_REVIEW_REQUIRED");
+    assert.equal(over.overBudget.length, 3);
+  });
+});
+
+describe("h2a BSD-009 approval gate and end-to-end work order (fixture, scripted model)", () => {
+  const tenantId = "ORG-SELFDEVTENANT" as BuntyId<"ORG">;
+  const human = (userId: BuntyId<"USR">, roles: AuthenticatedPrincipal["roles"]): AuthenticatedPrincipal => ({ userId, sessionId: `SES-${userId.slice(4)}` as BuntyId<"SES">, roles, scope: { tenantId, projectIds: ["PRJ-FIXTURECLEAN0"] } });
+  const requester = human("USR-HUMANREQUESTER", ["DEVELOPER"]);
+  const reviewer = human("USR-HUMANREVIEWER0", ["REVIEWER"]);
+  const goal = "Add a formatPercent helper to the format module that formats a ratio as a percentage string.";
+  const anchor = 'export function formatPrice(amount, currency = "USD") {';
+  const helper = "export function formatPercent(ratio) {\n  return `${Math.round(ratio * 100)}%`;\n}\n\n";
+  const testFile = [
+    'import assert from "node:assert/strict";',
+    'import { test } from "node:test";',
+    'import { formatPercent } from "../src/format.js";',
+    "",
+    'test("AC-01 formats a ratio as a percentage string", () => {',
+    '  assert.equal(formatPercent(0.125), "13%");',
+    "});",
+    "",
+    'test("AC-02 formatPercent of one half returns 50%", () => {',
+    '  assert.equal(formatPercent(0.5), "50%");',
+    "});",
+    "",
+  ].join("\n");
+  const scripted = () =>
+    JSON.stringify({
+      plan: {
+        summary: "Add formatPercent next to formatPrice with focused tests.",
+        currentBehavior: "src/format.js only exports formatPrice.",
+        gap: "No helper turns a ratio into a percentage string.",
+        gapKnown: true,
+        tasks: [{ title: "Add helper", files: ["src/format.js"] }, { title: "Add tests", files: ["test/format-percent.test.js"] }],
+        expectedFiles: 2,
+        expectedChangedLines: 16,
+        criteriaCoverage: [{ id: "AC-01", test: "AC-01 formats a ratio as a percentage string" }, { id: "AC-02", test: "AC-02 formatPercent of one half returns 50%" }],
+      },
+      edits: [{ file: "src/format.js", search: anchor, replace: `${helper}${anchor}`, reason: "Scripted edit." }],
+      newFiles: [{ path: "test/format-percent.test.js", content: testFile, reason: "Scripted test." }],
+    });
+  const order = (overrides: Partial<WorkOrderDraft> = {}) =>
+    createWorkOrder(draft({
+      projectId: "PRJ-FIXTURECLEAN0",
+      goal,
+      acceptanceCriteria: ["formatPercent of one half returns 50%"],
+      allowedScope: ["src/format.js", "test/format-percent.test.js"],
+      maxFiles: 2,
+      testRequirements: ["formats a ratio as a percentage string", "returns 50%"],
+      createdAt: new Date().toISOString(),
+      ...overrides,
+    }));
+  const deps = (responses: number) => ({ model: new ScriptedModelAdapter(Array.from({ length: responses }, scripted)), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const });
+
+  async function cleanup(result: { order: { WORK_ID: BuntyId<"WORK"> }; runs: readonly { runId: BuntyId<"RUN"> }[]; revision?: string }) {
+    const project = cleanProject();
+    for (const run of result.runs) await removeRunWorktree(project, run.runId, repoRoot);
+    await runGit(["branch", "-D", `bunty/accepted/${result.order.WORK_ID}`], project.repository);
+    rmSync(join(repoRoot, "artifacts", "self-dev", result.order.WORK_ID), { recursive: true, force: true });
+  }
+
+  it("states the Phase 4 policy and refuses automatic commit and deploy", () => {
+    assert.deepEqual(PHASE4_POLICY, { AUTO_IMPLEMENT: "ALLOWED", AUTO_TEST: "ALLOWED", AUTO_REPAIR: "ALLOWED", AUTO_REVIEW: "ALLOWED", AUTO_COMMIT_TO_ACCEPTED_BASELINE: "DENY", AUTO_DEPLOY: "DENY", PROTECTED_CHANGE: "DENY" });
+    assert.equal(requestAutomaticCommit().allowed, false);
+    assert.equal(requestAutomaticDeploy().allowed, false);
+    assert.equal(policyAllows("PROTECTED_CHANGE").allowed, false);
+    const implementer = implementerPrincipal(order(), tenantId);
+    assert.deepEqual(implementer.roles, ["DEVELOPER"]);
+    assert.deepEqual(implementer.scope.projectIds, ["PRJ-FIXTURECLEAN0"]);
+    assert.ok(implementer.serviceId);
+  });
+
+  it("runs a work order to PROPOSED, denies the implementer and non-approvers, and approval creates only the accepted branch", async () => {
+    const project = cleanProject();
+    const result = await runWorkOrder({ root: repoRoot, order: order(), requester, executorDeps: deps(3), verificationSandbox: new LocalProcessTestSandbox() });
+    try {
+      assert.equal(result.order.STATUS, "PROPOSED", `${result.stopReason} ${JSON.stringify(result.review?.checks.filter((check) => !check.passed))}`);
+      assert.equal(result.review?.verdict, "PASS");
+      assert.equal(result.verification?.passed, true);
+      assert.equal(result.usage.modelCalls, 1);
+      assert.equal(result.usage.status, "WITHIN_BUDGET");
+      assert.deepEqual(result.changePackage?.FILES_CHANGED.map((file) => file.path).sort(), ["src/format.js", "test/format-percent.test.js"]);
+      const linked = new AuditLedger(result.ledgerPath).linkedIds();
+      for (const key of ["WORK_ID", "CONTEXT_ID", "PLAN_ID", "PATCH_ID", "TEST_RUN_ID", "REVIEW_ID"] as const) assert.ok(linked[key]?.length, `ledger links ${key}`);
+
+      const proposal = loadProposal(repoRoot, result.order.WORK_ID);
+      const headBefore = await git(project.repository, "rev-parse", "HEAD");
+      const branchBefore = await git(project.repository, "symbolic-ref", "HEAD");
+      const workId = result.order.WORK_ID;
+      for (const [label, principal, pattern] of [
+        ["implementer", proposal.implementer, /implementer cannot decide/],
+        ["developer without APPROVAL_GRANT", requester, /APPROVAL_GRANT denied/],
+        ["unauthenticated", undefined, /authenticated human/],
+        ["other project", { ...reviewer, scope: { tenantId, projectIds: ["PRJ-FIXTUREDEFECT"] } }, /Project scope mismatch/],
+      ] as const) {
+        const denied = await decideWorkOrder({ root: repoRoot, workId, principal, decision: "APPROVE" });
+        assert.equal(denied.approval.outcome, "DENIED", label);
+        assert.match(denied.approval.reason, pattern, label);
+      }
+      const patch = readFileSync(proposal.patchPath, "utf8");
+      const base = { order: proposal.order, changePackage: proposal.changePackage, review: proposal.review, implementer: proposal.implementer, tenantId, repository: proposal.projectRepository, worktree: proposal.worktree, principal: reviewer };
+      assert.match((await decideChangePackage({ ...base, patch: `${patch}+tampered\n`, decision: "APPROVE" })).reason, /patchSha256/);
+      assert.match((await decideChangePackage({ ...base, patch, review: { ...proposal.review, verdict: "CHANGES_REQUIRED" }, decision: "APPROVE" })).reason, /only PASS/);
+      const rejected = await decideChangePackage({ ...base, patch, decision: "REJECT", reason: "not now" });
+      assert.equal(rejected.outcome, "REJECTED");
+      assert.equal(await git(proposal.worktree, "rev-parse", "HEAD"), proposal.changePackage.BASE_REVISION, "reject leaves the worktree untouched");
+
+      const approved = await decideWorkOrder({ root: repoRoot, workId, principal: reviewer, decision: "APPROVE" });
+      assert.equal(approved.approval.outcome, "APPROVED", approved.approval.reason);
+      assert.equal(approved.order.STATUS, "ACCEPTED");
+      assert.equal(approved.approval.acceptedBranch, `bunty/accepted/${workId}`);
+      assert.equal(await git(project.repository, "rev-parse", `bunty/accepted/${workId}`), approved.approval.COMMIT_ID);
+      assert.equal(await git(project.repository, "rev-parse", `${approved.approval.COMMIT_ID}^`), proposal.changePackage.BASE_REVISION);
+      assert.equal(await git(project.repository, "rev-parse", "HEAD"), headBefore, "repository HEAD is never moved");
+      assert.equal(await git(project.repository, "symbolic-ref", "HEAD"), branchBefore, "current branch is unchanged");
+      const ledgerEntries = readLedger(result.ledgerPath);
+      assert.equal(verifyLedger(ledgerEntries).valid, true);
+      assert.ok(ledgerEntries.some((entry) => entry.ids.APPROVAL_ID && entry.ids.COMMIT_ID === approved.approval.COMMIT_ID));
+      assert.ok(ledgerEntries.filter((entry) => entry.event === "DECISION_DENIED").length >= 4);
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("stops a thrashing work order with HUMAN_REVIEW_REQUIRED instead of retrying the same patch", async () => {
+    const result = await runWorkOrder({ root: repoRoot, order: order({ testRequirements: ["handles negative ratios"], maxRepairAttempts: 2 }), requester, executorDeps: deps(6), verificationSandbox: new LocalProcessTestSandbox() });
+    try {
+      assert.equal(result.order.STATUS, "HUMAN_REVIEW_REQUIRED");
+      assert.equal(result.review?.verdict, "CHANGES_REQUIRED");
+      assert.equal(result.runs.length, 2);
+      assert.match(result.stopReason, /repeats an earlier patch/);
+      assert.ok(readLedger(result.ledgerPath).some((entry) => entry.event === "HALTED"));
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("refuses work orders from unauthorized requesters or with protected scope before any change is made", async () => {
+    const outsider = await runWorkOrder({ root: repoRoot, order: order(), requester: { ...requester, roles: ["READ_ONLY"] } });
+    assert.equal(outsider.order.STATUS, "REJECTED");
+    assert.equal(outsider.runs.length, 0);
+    const service = await runWorkOrder({ root: repoRoot, order: order(), requester: { ...requester, serviceId: "SVC-SOMESERVICE00" } });
+    assert.equal(service.order.STATUS, "REJECTED");
+    const invalid = await runWorkOrder({ root: repoRoot, order: order({ allowedScope: ["src/format.js", "scripts/deploy.mjs"] }), requester });
+    assert.equal(invalid.order.STATUS, "REJECTED");
+    assert.equal(invalid.runs.length, 0);
+    assert.match(invalid.stopReason, /ALLOWED_SCOPE/);
+    for (const item of [outsider, service, invalid]) rmSync(join(repoRoot, "artifacts", "self-dev", item.order.WORK_ID), { recursive: true, force: true });
   });
 });

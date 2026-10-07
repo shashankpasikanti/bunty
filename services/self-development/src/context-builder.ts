@@ -116,7 +116,7 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
 
   const docs = index.docs
     .map((doc) => ({ doc, score: doc.keywords.filter((word) => terms.has(word)).length }))
-    .filter((item) => item.score > 0)
+    .filter((item) => item.score >= 2)
     .sort((a, b) => b.score - a.score || a.doc.path.localeCompare(b.doc.path));
   for (const [position, item] of docs.entries()) {
     if (position >= limits.maxDocs) {
@@ -149,11 +149,10 @@ export function executorGoalFor(order: WorkOrder, context: ContextRecord): { rea
     "",
     "Acceptance criteria:",
     ...order.ACCEPTANCE_CRITERIA.map((item, position) => `${position + 1}. ${item}`),
-    "",
-    `Required passing tests: ${order.TEST_REQUIREMENTS.join("; ")}`,
   ].join("\n");
   const restrictions = [
     `Only change files inside: ${order.ALLOWED_SCOPE.join(", ")}`,
+    `Test names must include: ${order.TEST_REQUIREMENTS.join("; ")}`,
     ...(order.PROHIBITED_SCOPE.length ? [`Never change: ${order.PROHIBITED_SCOPE.join(", ")}`] : []),
     `Change at most ${order.MAX_FILES} files.`,
     ...(editable.length ? [`Start with: ${editable.join(", ")}`] : []),
