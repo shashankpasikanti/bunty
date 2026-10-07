@@ -89,6 +89,11 @@ export interface EvidenceLinkage {
   readonly claimId?: BuntyId<"FND"> | BuntyId<"DEC">;
 }
 
+export interface EvidenceClaim {
+  readonly subject: string;
+  readonly value: string;
+}
+
 export interface EvidenceItem {
   readonly id: BuntyId<"EVD">;
   readonly kind: EvidenceKind;
@@ -103,6 +108,7 @@ export interface EvidenceItem {
   readonly confidence?: number;
   readonly supportsClaimId?: BuntyId<"FND"> | BuntyId<"DEC">;
   readonly conflictsWithEvidenceIds?: readonly BuntyId<"EVD">[];
+  readonly claim?: EvidenceClaim;
 }
 
 export type EvidenceValidationIssue =
@@ -200,6 +206,67 @@ const SECRET_PATTERNS: readonly { readonly pattern: RegExp; readonly label: stri
   { pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/, label: "MODEL_PROVIDER_KEY" },
   { pattern: /\b(?:password|secret|token)\s*=\s*[^;\s]+/i, label: "INLINE_SECRET" },
 ];
+
+const TRUST_RANK: Readonly<Record<EvidenceTrustLevel, number>> = {
+  TRUSTED_POLICY: 5,
+  TRUSTED_PROJECT: 4,
+  AUTHORIZED_INTERNAL: 3,
+  RETRIEVED_EVIDENCE: 2,
+  UNTRUSTED_EVIDENCE: 1,
+};
+
+/** The highest trust a source type can carry, whatever the item claims about itself. */
+const SOURCE_TYPE_TRUST_CEILING: Readonly<Record<EvidenceSourceType, EvidenceTrustLevel>> = {
+  POLICY: "TRUSTED_POLICY",
+  PROJECT_DOCUMENT: "TRUSTED_PROJECT",
+  RUNTIME_STATE: "AUTHORIZED_INTERNAL",
+  USER_INPUT: "AUTHORIZED_INTERNAL",
+  CONVERSATION_HISTORY: "AUTHORIZED_INTERNAL",
+  RETRIEVED_DOCUMENT: "RETRIEVED_EVIDENCE",
+  TOOL_RESULT: "UNTRUSTED_EVIDENCE",
+  EXTERNAL_DOCUMENT: "UNTRUSTED_EVIDENCE",
+};
+
+export function trustRank(level: EvidenceTrustLevel): number {
+  return TRUST_RANK[level];
+}
+
+export function lowerTrust(left: EvidenceTrustLevel, right: EvidenceTrustLevel): EvidenceTrustLevel {
+  return TRUST_RANK[left] <= TRUST_RANK[right] ? left : right;
+}
+
+export function effectiveEvidenceTrust(item: Pick<EvidenceItem, "trustLevel" | "source">): EvidenceTrustLevel {
+  let trust = lowerTrust(item.trustLevel, SOURCE_TYPE_TRUST_CEILING[item.source.sourceType] ?? "UNTRUSTED_EVIDENCE");
+  const classified = item.source.trustMetadata?.trustClassification;
+  if (classified !== undefined) trust = lowerTrust(trust, classified);
+  return trust;
+}
+
+export function effectiveAuthorityClass(item: Pick<EvidenceItem, "source">, policy?: SourceAuthorityPolicy): SourceAuthorityClass {
+  const metadata = item.source.trustMetadata;
+  if (metadata === undefined) return "UNKNOWN";
+  if (policy === undefined) return metadata.authorityClass;
+  const derived = classifySourceAuthority(metadata.originProvider, policy);
+  return authorityRank(derived) <= authorityRank(metadata.authorityClass) ? derived : metadata.authorityClass;
+}
+
+function conflictingClaimEvidenceIds(evidence: readonly EvidenceItem[]): ReadonlySet<BuntyId<"EVD">> {
+  const valuesBySubject = new Map<string, Map<string, BuntyId<"EVD">[]>>();
+  for (const item of evidence) {
+    if (item.claim === undefined) continue;
+    const subject = item.claim.subject.trim().toLowerCase();
+    const value = item.claim.value.trim().toLowerCase();
+    const values = valuesBySubject.get(subject) ?? new Map<string, BuntyId<"EVD">[]>();
+    values.set(value, [...(values.get(value) ?? []), item.id]);
+    valuesBySubject.set(subject, values);
+  }
+  const conflicting = new Set<BuntyId<"EVD">>();
+  for (const values of valuesBySubject.values()) {
+    if (values.size < 2) continue;
+    for (const ids of values.values()) ids.forEach((id) => conflicting.add(id));
+  }
+  return conflicting;
+}
 
 export function stableEvidenceHash(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
@@ -347,7 +414,10 @@ export function evaluateEvidenceSufficiency(
 ): EvidenceSufficiencyResult {
   const validEvidence = evidence.filter((item) => validateEvidenceItem(item, requestedScope).valid);
   const usableEvidence = validEvidence.filter((item) => item.kind === "FACT" || item.kind === "OBSERVATION");
-  const conflictingEvidence = validEvidence.filter((item) => item.kind === "CONFLICT" || (item.conflictsWithEvidenceIds?.length ?? 0) > 0);
+  const claimConflicts = conflictingClaimEvidenceIds(validEvidence);
+  const conflictingEvidence = validEvidence.filter(
+    (item) => item.kind === "CONFLICT" || (item.conflictsWithEvidenceIds?.length ?? 0) > 0 || claimConflicts.has(item.id),
+  );
 
   if (conflictingEvidence.length > 0) {
     return {
@@ -402,14 +472,16 @@ export function assessEvidenceClaim(input: {
   readonly claim: string;
   readonly supportingEvidence: readonly EvidenceItem[];
   readonly contradictingEvidence: readonly EvidenceItem[];
+  /** When supplied, source authority is re-derived from the provider instead of trusting the self-declared class. */
+  readonly authorityPolicy?: SourceAuthorityPolicy;
 }): EvidenceClaimAssessment {
   const supportingEvidenceIds = input.supportingEvidence.map((item) => item.id);
   const contradictingEvidenceIds = input.contradictingEvidence.map((item) => item.id);
   const allEvidence = [...input.supportingEvidence, ...input.contradictingEvidence];
-  const strongestAuthority = strongestAuthorityClass(allEvidence);
+  const strongestAuthority = strongestAuthorityClass(allEvidence, input.authorityPolicy);
   const freshest = freshestEvidenceState(allEvidence);
-  const strongestSupport = strongestAuthorityClass(input.supportingEvidence);
-  const strongestContradiction = strongestAuthorityClass(input.contradictingEvidence);
+  const strongestSupport = strongestAuthorityClass(input.supportingEvidence, input.authorityPolicy);
+  const strongestContradiction = strongestAuthorityClass(input.contradictingEvidence, input.authorityPolicy);
 
   if (supportingEvidenceIds.length === 0 && contradictingEvidenceIds.length === 0) {
     return {
@@ -556,12 +628,16 @@ function authorityRank(authority: SourceAuthorityClass): number {
   }
 }
 
-function evidenceAuthority(item: EvidenceItem): SourceAuthorityClass {
-  return item.source.trustMetadata?.authorityClass ?? (item.trustLevel === "AUTHORIZED_INTERNAL" ? "AUTHORITATIVE_INTERNAL" : "UNKNOWN");
+function evidenceAuthority(item: EvidenceItem, policy?: SourceAuthorityPolicy): SourceAuthorityClass {
+  if (item.source.trustMetadata !== undefined) return effectiveAuthorityClass(item, policy);
+  return item.trustLevel === "AUTHORIZED_INTERNAL" ? "AUTHORITATIVE_INTERNAL" : "UNKNOWN";
 }
 
-function strongestAuthorityClass(items: readonly EvidenceItem[]): SourceAuthorityClass {
-  return items.reduce<SourceAuthorityClass>((strongest, item) => (authorityRank(evidenceAuthority(item)) > authorityRank(strongest) ? evidenceAuthority(item) : strongest), "UNKNOWN");
+function strongestAuthorityClass(items: readonly EvidenceItem[], policy?: SourceAuthorityPolicy): SourceAuthorityClass {
+  return items.reduce<SourceAuthorityClass>((strongest, item) => {
+    const authority = evidenceAuthority(item, policy);
+    return authorityRank(authority) > authorityRank(strongest) ? authority : strongest;
+  }, "UNKNOWN");
 }
 
 function freshestEvidenceState(items: readonly EvidenceItem[]): SourceFreshness {

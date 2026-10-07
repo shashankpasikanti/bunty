@@ -5,8 +5,10 @@ import {
   type EvidenceTrustLevel,
   type SourceReference,
   isScopeAuthorized,
+  lowerTrust,
   sanitizeEvidenceContent,
   stableEvidenceHash,
+  trustRank,
 } from "../../evidence/src/index.js";
 import { type ContextCandidate, assembleContextPackage } from "../../context/src/index.js";
 import { containsPromptInjection } from "../../security/src/index.js";
@@ -69,7 +71,8 @@ export type MemoryWriteDecisionReason =
   | "REJECTED_UNTRUSTED_INSTRUCTION"
   | "REJECTED_LOW_CONFIDENCE_INFERENCE"
   | "REJECTED_TRANSIENT_FILLER"
-  | "REJECTED_MALFORMED";
+  | "REJECTED_MALFORMED"
+  | "REJECTED_UNAUTHORIZED_PROMOTION";
 
 export interface MemoryLinkage {
   readonly runId: BuntyId<"RUN">;
@@ -353,23 +356,26 @@ export class BuntyMemoryEngine {
   }
 
   memoryToContextCandidates(memories: readonly MemoryRecord[]): readonly ContextCandidate[] {
-    return memories.map((memory) => ({
-      id: `memory-${memory.id}`,
-      source: {
-        sourceId: memory.source.sourceId,
-        title: memory.source.title,
-        ref: memory.source.ref,
-      },
-      content: memory.content,
-      layer: memory.memoryType === "POLICY_MEMORY" ? "ORG_PROJECT_POLICY" : "TRUSTED_PROJECT_FACTS",
-      stateKind: "MEMORY",
-      trustLevel: memory.trustLevel,
-      sensitivity: memory.sensitivity,
-      authorizationScope: memory.authorizationScope,
-      freshness: memory.status === "ACTIVE" ? "RECENT" : "STALE",
-      relevance: `Memory ${memory.id} selected from ${memory.memoryType} with confidence ${memory.confidence}.`,
-      sanitizationState: "SANITIZED",
-    }));
+    return memories.map((memory) => {
+      const evidenceBacked = EVIDENCE_ORIGINS.includes(memory.origin) || trustRank(memory.trustLevel) < trustRank("AUTHORIZED_INTERNAL");
+      return {
+        id: `memory-${memory.id}`,
+        source: {
+          sourceId: memory.source.sourceId,
+          title: memory.source.title,
+          ref: memory.source.ref,
+        },
+        content: memory.content,
+        layer: evidenceBacked ? "RETRIEVED_EVIDENCE" : memory.memoryType === "POLICY_MEMORY" ? "ORG_PROJECT_POLICY" : "TRUSTED_PROJECT_FACTS",
+        stateKind: "MEMORY",
+        trustLevel: evidenceBacked ? lowerTrust(memory.trustLevel, "RETRIEVED_EVIDENCE") : memory.trustLevel,
+        sensitivity: memory.sensitivity,
+        authorizationScope: memory.authorizationScope,
+        freshness: memory.status === "ACTIVE" ? "RECENT" : "STALE",
+        relevance: `Memory ${memory.id} selected from ${memory.memoryType} with confidence ${memory.confidence}.`,
+        sanitizationState: "SANITIZED",
+      };
+    });
   }
 
   buildContextFromMemory(input: {
@@ -619,11 +625,18 @@ function baseIntent(
   };
 }
 
+const EVIDENCE_ORIGINS: readonly MemoryOrigin[] = ["RAG_EVIDENCE", "TOOL_OBSERVATION"];
+const POLICY_AUTHORING_ORIGINS: readonly MemoryOrigin[] = ["POLICY", "USER_INSTRUCTION", "HUMAN_CORRECTION"];
+
 function validateMemoryCandidate(candidate: MemoryCandidate): MemoryWriteDecisionReason {
   if (candidate.content.trim().length === 0 || !candidate.source.sourceId || !candidate.linkage.runId) return "REJECTED_MALFORMED";
   const sanitized = sanitizeEvidenceContent(candidate.content);
   if (sanitized.sanitization.redactions.length > 0 || candidate.sensitivity === "RESTRICTED") return "REJECTED_SECRET";
-  if (containsPromptInjection(candidate.content) && candidate.trustLevel === "UNTRUSTED_EVIDENCE") return "REJECTED_UNTRUSTED_INSTRUCTION";
+  const evidenceOrigin = EVIDENCE_ORIGINS.includes(candidate.origin);
+  if (candidate.memoryType === "POLICY_MEMORY" && !POLICY_AUTHORING_ORIGINS.includes(candidate.origin)) return "REJECTED_UNAUTHORIZED_PROMOTION";
+  if (containsPromptInjection(candidate.content) && (evidenceOrigin || trustRank(candidate.trustLevel) <= trustRank("RETRIEVED_EVIDENCE"))) {
+    return "REJECTED_UNTRUSTED_INSTRUCTION";
+  }
   if (candidate.origin !== "USER_INSTRUCTION" && candidate.confidence < 0.6) return "REJECTED_LOW_CONFIDENCE_INFERENCE";
   if (/^(ok|thanks|hello|hi)$/i.test(candidate.content.trim())) return "REJECTED_TRANSIENT_FILLER";
   return "ACCEPTED";
