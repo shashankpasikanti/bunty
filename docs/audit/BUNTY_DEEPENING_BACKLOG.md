@@ -85,3 +85,25 @@ These items are recorded as backlog only. They are not scheduled and must not be
 | BNTY-BL-002 | Memory provenance | Resolve readable source names for memory provenance | Backlog only, not scheduled |
 | BNTY-BL-003 | Record readability | Deep plain-English interpretation for Run, Task, Trace and Approval records | Backlog only, not scheduled |
 | BNTY-BL-004 | Developer workflow | Developer workstation and resource performance | Backlog only, not scheduled |
+
+## Phase 4 Controlled Self-Development Backlog
+
+Date: 2026-10-07
+Baseline: `bunty-phase3-safety-gate-v1` (`4bfb5ad`). Phase 3B (external-system enablement) is not started; `LIVE_EXTERNAL_DATA_READY = NO`.
+
+All Phase 4 code lives in `services/self-development/` and wraps the frozen Engineering Executor V2 through its public API. It changes no frozen file.
+
+| ID | Item | Reuses | Gap closed by Phase 4 |
+|---|---|---|---|
+| BSD-001 | Self-development work order | `MissionClassification`, `AcceptanceCriterion` (executor types) | Structured work order with 15 required fields; nothing runs unless it is `READY` |
+| BSD-002 | Repository intelligence | `git ls-files` via `runGit`, `isTestFile`, `isSecretPath` | Persistent deterministic index: modules, import graph, test mapping, frozen and security classification, architecture docs |
+| BSD-003 | Minimal context builder | `estimateContextTokens`, executor bounded file selection (`selectFeatureFiles`) | Auditable `ContextRecord` (CONTEXT_ID, selected and rejected files with reasons, token estimate) |
+| BSD-004 | Protected change boundary | `writeViolation`, `selfProtectedPaths` | `PROTECTED_CHANGE = DENY` covering Phase 3 controls, frozen files, renames, deletes, the dependency closure of protected files and indirect references |
+| BSD-005 | Patch executor | `runEngineeringMission`, `createRunWorktree` (isolated worktree and branch) | Change package with PATCH_ID, WORK_ID, BASE_REVISION, file and line stats and patch hash |
+| BSD-006 | Verification harness | `detectTestSandbox`, `parseTapOutput`, `testFileMetrics`/`compareTestMetrics` | BUNTY re-runs typecheck, tests (including Phase 3 suites) and security itself; named-test and test-integrity checks |
+| BSD-007 | Anti-thrashing controller | `ChangeBudget`, `failureSignature`, `similarity`, `MissionBudget` | Cross-attempt ledger, material-difference check, MAX_REPAIR_ATTEMPTS, stop with `HUMAN_REVIEW_REQUIRED` |
+| BSD-008 | Independent change review | Repository index, boundary, verification results | Deterministic review of work order vs diff vs criteria vs tests vs boundary; does not trust the executor's verdict |
+| BSD-009 | Human approval gate | `AuthorizationEngine` (`APPROVAL_GRANT`) | Post-implementation accept/reject by a human who is not the implementer; no auto-commit to the baseline, no auto-deploy |
+| BSD-010 | Self-development audit trail | `sanitizeEvidenceContent`, `createBuntyId` | Hash-chained ledger linking WORK, PLAN, CONTEXT, PATCH, TEST_RUN, REVIEW, APPROVAL and COMMIT IDs |
+| BSD-011 | Cost / model router | `ModelRegistry`, executor `BudgetSnapshot` | Deterministic-first tier policy, per-work-order usage and cost record, Jev authority refused |
+| BSD-012 | Controlled self-build demonstration | Everything above | Proposed only; runs after explicit human approval |
