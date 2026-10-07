@@ -39,6 +39,16 @@ As of 2026-10-07 the following baselines are frozen. Do not refactor or revisit 
 
 Remaining items BNTY-BL-001 to BNTY-BL-004 are backlog only in `docs/audit/BUNTY_DEEPENING_BACKLOG.md`.
 
+## Phase 3 Safety & External-Data Readiness
+
+Status as of 2026-10-07. Tag `bunty-baseline-freeze-v1` is on `ac151a2`.
+
+- BDB-002 end-to-end auth/RBAC: DONE (`cd63b68`). Request authentication fails closed unless `BUNTY_AUTH_MODE=development` is set explicitly, and allow/deny decisions are audited. See [BDB_002_E2E_AUTH_RBAC_AUDIT.md](../security/BDB_002_E2E_AUTH_RBAC_AUDIT.md).
+- BDB-006 hostile evidence red-team: DONE (`cbd1bb5`). The corpus has 61 fixtures across 9 surfaces and 7 attacks. Trust-boundary fixes are in security, context, memory and evidence. See [BDB_006_HOSTILE_EVIDENCE_REDTEAM.md](../security/BDB_006_HOSTILE_EVIDENCE_REDTEAM.md).
+- BDB-001 readiness gate: all seven controls PASS for the local controlled scope. **`LIVE_EXTERNAL_DATA_READY = NO`**. See [PHASE_3_READINESS_GATE.md](../audit/PHASE_3_READINESS_GATE.md).
+
+Phase 3 remains `NOT_STARTED`. No live external-data connection exists or is approved.
+
 ## Completed Controlled Foundations
 
 - Phase 1 engineering core: command, goal, context, run/task graph, sandbox policy, Tool Gateway and verifier/evidence baseline.

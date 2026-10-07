@@ -63,6 +63,15 @@ Phase 3 should not start as production implementation until BDB-001, BDB-002 and
 
 Technology Radar can be planned next, but implementation should begin only after a separate Phase 3 readiness document states which P1 hardening items are complete, deferred or consciously accepted.
 
+### Phase 3 Safety & External-Data Readiness status (2026-10-07)
+
+| ID | Status | Evidence |
+|---|---|---|
+| BDB-002 | DONE (local controlled scope; no production IdP/MFA) | `cd63b68`, [BDB_002_E2E_AUTH_RBAC_AUDIT.md](../security/BDB_002_E2E_AUTH_RBAC_AUDIT.md), `tests/h1f-e2e-auth-rbac.test.ts` |
+| BDB-006 | DONE (deterministic corpus; no live web-scale run) | `cbd1bb5`, [BDB_006_HOSTILE_EVIDENCE_REDTEAM.md](../security/BDB_006_HOSTILE_EVIDENCE_REDTEAM.md), `tests/h1g-hostile-evidence-redteam.test.ts` |
+| BDB-001 | DONE: gate decision `LIVE_EXTERNAL_DATA_READY = NO` | [PHASE_3_READINESS_GATE.md](PHASE_3_READINESS_GATE.md) |
+| BDB-003, BDB-004, BDB-005 | OPEN, not risk-accepted; block live external data | see table above |
+
 ## BUNTY Post-Executor-V2 Backlog
 
 Date: 2026-10-07

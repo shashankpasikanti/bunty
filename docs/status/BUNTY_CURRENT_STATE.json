@@ -11,6 +11,34 @@
   "current_phase": "H1_HARDENED_FOUNDATION_COMPLETE/MISSION_UX_V2_IMPLEMENTED_LOCAL/NOT_PRODUCTION_PROVEN",
   "security_ready": false,
   "phase3_state": "NOT_STARTED",
+  "phase3_readiness": {
+    "assessed_at": "2026-10-07",
+    "items": {
+      "BDB-002": { "status": "DONE", "commit": "cd63b68", "doc": "docs/security/BDB_002_E2E_AUTH_RBAC_AUDIT.md" },
+      "BDB-006": { "status": "DONE", "commit": "cbd1bb5", "doc": "docs/security/BDB_006_HOSTILE_EVIDENCE_REDTEAM.md" },
+      "BDB-001": { "status": "DONE", "doc": "docs/audit/PHASE_3_READINESS_GATE.md" }
+    },
+    "gate": {
+      "AUTH_RBAC": "PASS",
+      "PROJECT_ISOLATION": "PASS",
+      "TOOL_AUTHORIZATION": "PASS",
+      "HOSTILE_EVIDENCE": "PASS",
+      "PROMPT_INJECTION_DEFENSE": "PASS",
+      "AUDITABILITY": "PASS",
+      "FAIL_CLOSED": "PASS",
+      "LIVE_EXTERNAL_DATA_READY": "NO"
+    },
+    "blocking": [
+      "No explicit user approval for live external data",
+      "BDB-003, BDB-004, BDB-005 open and not risk-accepted",
+      "No production IdP/MFA; production auth mode fails closed",
+      "No ingestion connector, outbound allow-list, rate limiter or configured authority policy",
+      "Heuristic English-only injection detection",
+      "Frozen executor prompt blocks lack delimiter escaping",
+      "Nest API auth decisions not persisted; no immutable log sink",
+      "No separation of duties or database RLS"
+    ]
+  },
   "frozen_baselines": {
     "frozen_at": "2026-10-07",
     "rule": "No refactor or revisit without a reproduced defect or an explicitly approved new phase",
