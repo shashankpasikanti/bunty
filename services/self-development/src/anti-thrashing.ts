@@ -4,11 +4,17 @@ import type { WorkOrder } from "./work-order.js";
 /** Two patches whose changed lines are at least this similar are treated as the same attempt. */
 export const MATERIAL_DIFFERENCE_THRESHOLD = 0.85;
 
-export const STOP_OUTCOMES: readonly ExecutorOutcome[] = ["BUDGET_EXHAUSTED", "FAILED", "REQUIRES_REVIEW", "INTERRUPTED", "INCONCLUSIVE"];
+/**
+ * PATH_REJECTED: the governance layer rejected the attempt before acceptance because it proposed or produced an unapproved
+ * path. It is repairable, but only within MAX_REPAIR_ATTEMPTS, the model budget and the unchanged-failure stop.
+ */
+export type AttemptOutcome = ExecutorOutcome | "PATH_REJECTED";
+
+export const STOP_OUTCOMES: readonly AttemptOutcome[] = ["BUDGET_EXHAUSTED", "FAILED", "REQUIRES_REVIEW", "INTERRUPTED", "INCONCLUSIVE"];
 
 export interface AttemptRecord {
   readonly attempt: number;
-  readonly executorOutcome?: ExecutorOutcome;
+  readonly executorOutcome?: AttemptOutcome;
   readonly patchSha256?: string;
   /** Only the added and removed lines of the patch, used for the material-difference check. */
   readonly changedLines: string;

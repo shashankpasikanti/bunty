@@ -20,6 +20,7 @@ import { buildChangePackage, type ChangePackage } from "./change-package.js";
 import { reviewChange, type ChangeReview } from "./change-review.js";
 import { buildContextRecord, executorGoalFor, type ContextRecord } from "./context-builder.js";
 import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision } from "./model-router.js";
+import { PathEnforcingModelAdapter, checkApprovedChangeSet, type PathViolation, type RejectedProposal } from "./path-enforcement.js";
 import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
 import { verifyChangePackage, type VerificationResult } from "./verification.js";
@@ -66,6 +67,17 @@ export interface WorkOrderRun {
 export function proposalPath(root: string, workId: BuntyId<"WORK">): string {
   return join(root, "artifacts", "self-dev", workId, "proposal.json");
 }
+
+function rejectedUsageSnapshot(rejected: RejectedProposal, limits: BudgetSnapshot["limits"]): BudgetSnapshot {
+  // The executor already counted the call; only the tokens and cost of the rejected completion are added here.
+  return { modelCalls: 0, inputTokens: rejected.inputTokens, outputTokens: rejected.outputTokens, costUsd: rejected.costUsd, elapsedMs: 0, retries: 0, limits };
+}
+
+function pathFeedback(attempt: number, order: WorkOrder, violations: readonly PathViolation[]): string {
+  return `Attempt ${attempt} was rejected before acceptance: ${violations.map((item) => `${item.path} (${item.code})`).join(", ")}. Create or change exactly these paths and no others: ${order.ALLOWED_SCOPE.join(", ")}.`;
+}
+
+const crossesBoundary = (violations: readonly PathViolation[]): boolean => violations.some((item) => item.code === "PROTECTED_PATH" || item.code === "PATH_TRAVERSAL");
 
 function projectFor(order: WorkOrder, root: string): EngineeringProject {
   const project = engineeringProjects(root).find((item) => item.id === order.PROJECT_ID);
@@ -128,6 +140,8 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
 
   const implementer = implementerPrincipal(order, tenantId);
   const handoff = executorGoalFor(order, context);
+  const { model: suppliedModel, modelFactory, ...otherDeps } = options.executorDeps ?? {};
+  const codingModel = suppliedModel ?? modelFactory?.();
   let lastFeedback: string[] = [];
   let latest: { boundary?: BoundaryResult; changePackage?: ChangePackage; patch?: string; verification?: VerificationResult; review?: ChangeReview; worktree?: string } = {};
 
@@ -143,6 +157,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const runId = createBuntyId("RUN", `SD${seed}`);
     const usedCalls = attempts.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
     const limits = executorBudgetFor(order);
+    const guard = codingModel ? new PathEnforcingModelAdapter(codingModel, order, closure) : undefined;
     const result = await runEngineeringMission(
       {
         principal: implementer,
@@ -154,13 +169,23 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
         restrictions: [...handoff.restrictions, ...lastFeedback],
         root,
       },
-      { ...options.executorDeps, budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
+      { ...otherDeps, ...(guard ? { model: guard } : {}), budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
     );
-    snapshots.push(result.budget);
+    snapshots.push(result.budget, ...(guard?.rejected ?? []).map((item) => rejectedUsageSnapshot(item, result.budget.limits)));
     const planId = result.plan ? createBuntyId("PLAN", stableEvidenceHash(`${runId}:${result.plan.summary}`)) : undefined;
     const worktree = result.workspace?.internalPath;
     runs.push({ runId, ...(planId ? { planId } : {}), outcome: result.outcome, ...(worktree ? { worktree } : {}) });
     ledger.append("EXECUTOR_RUN", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { runId, attempt: attemptNumber, executorOutcome: result.outcome, plan: result.plan, budget: result.budget, branch: result.workspace?.branch });
+
+    const rejectedProposals = guard?.rejected ?? [];
+    if (rejectedProposals.length > 0) {
+      const violations = rejectedProposals.flatMap((item) => item.violations);
+      const proposedPaths = [...new Set(rejectedProposals.flatMap((item) => item.proposedPaths))].sort();
+      ledger.append("PATH_REJECTED", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { stage: "MODEL_PROPOSAL", runId, attempt: attemptNumber, approvedPaths: order.ALLOWED_SCOPE, proposedPaths, violations, appliedToWorktree: false });
+      lastFeedback = [pathFeedback(attemptNumber, order, violations)];
+      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: proposedPaths.join("\n"), failureSignatures: signaturesOf(violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `proposed unapproved path(s): ${proposedPaths.join(", ")}`, boundaryDenied: crossesBoundary(violations), modelCalls: result.budget.modelCalls });
+      continue;
+    }
 
     if (!worktree || !result.workspace || result.workspace.sourceCommit !== index.revision) {
       attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls });
@@ -173,6 +198,14 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     latest = { boundary, worktree };
     if (boundary.decision === "DENY") {
       attempts = recordAttempt(attempts, { executorOutcome: result.outcome, changedLines: "", failureSignatures: [], rootCause: "protected boundary crossed", boundaryDenied: true, modelCalls: result.budget.modelCalls });
+      continue;
+    }
+    const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure);
+    ledger.append("APPROVED_PATHS_CHECKED", { WORK_ID: order.WORK_ID }, approvedPaths);
+    if (approvedPaths.decision === "DENY") {
+      ledger.append("PATH_REJECTED", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { stage: "WORKTREE_DIFF", runId, attempt: attemptNumber, approvedPaths: order.ALLOWED_SCOPE, changedPaths: approvedPaths.checkedPaths, violations: approvedPaths.violations, appliedToWorktree: true, acceptedForVerification: false });
+      lastFeedback = [pathFeedback(attemptNumber, order, approvedPaths.violations)];
+      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: [...changes.addedLines.entries()].map(([path, lines]) => `${path}\n${lines.join("\n")}`).join("\n"), failureSignatures: signaturesOf(approvedPaths.violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `changed unapproved path(s): ${approvedPaths.violations.map((item) => item.path).join(", ")}`, boundaryDenied: crossesBoundary(approvedPaths.violations), modelCalls: result.budget.modelCalls });
       continue;
     }
 

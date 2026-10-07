@@ -11,3 +11,4 @@ export * from "./audit-ledger.js";
 export * from "./model-router.js";
 export * from "./orchestrator.js";
 export * from "./cli-input.js";
+export * from "./path-enforcement.js";

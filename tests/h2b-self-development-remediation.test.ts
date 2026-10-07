@@ -16,7 +16,14 @@ import {
 } from "../services/self-development/src/cli-input.js";
 import { createWorkOrder } from "../services/self-development/src/work-order.js";
 import { buildRepositoryIndex, type RepositoryIndex } from "../services/self-development/src/repo-index.js";
-import { runGit } from "../services/engineering-executor/src/index.js";
+import { LocalProcessTestSandbox, PolicyViolation, engineeringProjects, removeRunWorktree, runGit } from "../services/engineering-executor/src/index.js";
+import { PathEnforcingModelAdapter, approvedPathViolations, checkApprovedChangeSet, proposedPathsOf } from "../services/self-development/src/path-enforcement.js";
+import { runWorkOrder } from "../services/self-development/src/orchestrator.js";
+import { readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
+import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
+import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
+import type { BuntyId } from "../packages/contracts/src/ids.js";
+import type { WorkOrderDraft } from "../services/self-development/src/work-order.js";
 
 const repoRoot = process.cwd();
 
@@ -203,6 +210,165 @@ describe("h2b REM-002 worktree-safe repository index", () => {
       rmSync(worktree, { recursive: true, force: true });
       await runGit(["worktree", "prune"], repo.root);
       repo.cleanup();
+    }
+  });
+});
+
+describe("h2b REM-003 hard approved-path enforcement", () => {
+  const durationOrder = (overrides: Partial<WorkOrderDraft> = {}) =>
+    createWorkOrder({ ...draftFromInput(approvedInput, "USR-HUMANREQUESTER", "2026-10-07T00:00:00.000Z"), ...overrides });
+
+  it("allows exactly the approved paths and rejects similar names, extra files, traversal, protected and prohibited paths", () => {
+    const order = durationOrder();
+    assert.deepEqual(approvedPathViolations(order, ["packages/ui/src/duration-format.ts", "tests/duration-format.test.ts", "./tests/duration-format.test.ts"]), []);
+    const codes = (paths: readonly string[]) => approvedPathViolations(order, paths).map((item) => `${item.code} ${item.path}`);
+    assert.deepEqual(codes(["packages/ui/src/format-duration.ts", "tests/format-duration.test.ts"]), ["UNAPPROVED_PATH packages/ui/src/format-duration.ts", "UNAPPROVED_PATH tests/format-duration.test.ts"], "the BSD-012 Run 1 names are not approved");
+    assert.deepEqual(codes(["packages/ui/src/duration-helpers.ts"]), ["UNAPPROVED_PATH packages/ui/src/duration-helpers.ts"], "an unexpected new file is not approved");
+    for (const traversal of ["../outside.ts", "packages/ui/../../x.ts", "/etc/passwd", "C:/Windows/x.ts", "packages\\ui\\..\\..\\x.ts", ""]) {
+      assert.deepEqual(approvedPathViolations(order, [traversal]).map((item) => item.code), ["PATH_TRAVERSAL"], traversal);
+    }
+    for (const protectedPath of ["packages/ui/src/mission-http.ts", ".env", "packages/security/src/auth.ts", "services/self-development/src/path-enforcement.ts"]) {
+      assert.deepEqual(approvedPathViolations(order, [protectedPath]).map((item) => item.code), ["PROTECTED_PATH"], protectedPath);
+    }
+    const directoryOrder = durationOrder({ allowedScope: ["tests/"], prohibitedScope: ["tests/private/"] });
+    assert.deepEqual(approvedPathViolations(directoryOrder, ["tests/anything.test.ts"]), [], "a scope entry ending in / approves its directory");
+    assert.deepEqual(approvedPathViolations(directoryOrder, ["tests/private/a.test.ts"]).map((item) => item.code), ["PROHIBITED_PATH"]);
+  });
+
+  it("rejects unapproved, renamed and deleted paths in a worktree change set", () => {
+    const order = durationOrder();
+    assert.equal(checkApprovedChangeSet(order, [{ status: "A", path: "packages/ui/src/duration-format.ts" }, { status: "M", path: "tests/duration-format.test.ts" }]).decision, "ALLOW");
+    const cases = [
+      [{ status: "A", path: "packages/ui/src/format-duration.ts" }, "UNAPPROVED_PATH"],
+      [{ status: "A", path: "packages/ui/src/duration-helpers.ts" }, "UNAPPROVED_PATH"],
+      [{ status: "R", from: "packages/ui/src/duration-format.ts", path: "packages/ui/src/format-duration.ts" }, "RENAME_NOT_PERMITTED"],
+      [{ status: "R", from: "packages/ui/src/format-duration.ts", path: "packages/ui/src/duration-format.ts" }, "RENAME_NOT_PERMITTED"],
+      [{ status: "D", path: "tests/duration-format.test.ts" }, "DELETE_NOT_PERMITTED"],
+      [{ status: "M", path: "packages/ui/src/mission-http.ts" }, "PROTECTED_PATH"],
+    ] as const;
+    for (const [entry, code] of cases) {
+      const result = checkApprovedChangeSet(order, [{ status: "A", path: "packages/ui/src/duration-format.ts" }, entry]);
+      assert.equal(result.decision, "DENY", JSON.stringify(entry));
+      assert.deepEqual(result.violations.map((item) => item.code), [code], JSON.stringify(entry));
+    }
+  });
+
+  it("rejects a model proposal before the executor can apply it and returns compliant responses unchanged", async () => {
+    const order = durationOrder();
+    const proposal = (paths: readonly string[]) => JSON.stringify({ plan: { summary: "s" }, edits: [], newFiles: paths.map((path) => ({ path, content: "export {};\n", reason: "r" })) });
+    assert.deepEqual(proposedPathsOf(`\`\`\`json\n${proposal(["a.ts"])}\n\`\`\``), ["a.ts"]);
+    assert.equal(proposedPathsOf("not json"), undefined);
+
+    const compliantText = proposal(["packages/ui/src/duration-format.ts", "tests/duration-format.test.ts"]);
+    const compliant = new PathEnforcingModelAdapter(new ScriptedModelAdapter([compliantText, "plain text reply"]), order);
+    const request = { system: "s", messages: [{ role: "user" as const, content: "u" }], maxTokens: 10, responseFormat: "json" as const };
+    assert.equal((await compliant.complete(request)).text, compliantText, "compliant output is byte-for-byte unchanged");
+    assert.equal((await compliant.complete(request)).text, "plain text reply", "unparseable output is left to the executor's own parser");
+    assert.equal(compliant.rejected.length, 0);
+
+    const guard = new PathEnforcingModelAdapter(new ScriptedModelAdapter([proposal(["packages/ui/src/format-duration.ts", "tests/format-duration.test.ts"])]), order);
+    await assert.rejects(guard.complete(request), (error: unknown) => error instanceof PolicyViolation && error.code === "UNAPPROVED_PATH" && /duration-format\.ts/.test(error.message));
+    assert.equal(guard.rejected.length, 1);
+    assert.deepEqual(guard.rejected[0]?.proposedPaths, ["packages/ui/src/format-duration.ts", "tests/format-duration.test.ts"]);
+    assert.equal(guard.rejected[0]?.inputTokens, 100, "usage of the rejected completion is kept for the budget");
+  });
+
+  const tenantId = "ORG-SELFDEVTENANT" as BuntyId<"ORG">;
+  const requester: AuthenticatedPrincipal = { userId: "USR-HUMANREQUESTER", sessionId: "SES-HUMANREQUESTER" as BuntyId<"SES">, roles: ["DEVELOPER"], scope: { tenantId, projectIds: ["PRJ-FIXTURECLEAN0"] } };
+  const anchor = 'export function formatPrice(amount, currency = "USD") {';
+  const helper = "export function formatPercent(ratio) {\n  return `${Math.round(ratio * 100)}%`;\n}\n\n";
+  const testFile = [
+    'import assert from "node:assert/strict";',
+    'import { test } from "node:test";',
+    'import { formatPercent } from "../src/format.js";',
+    "",
+    'test("AC-01 formats a ratio as a percentage string", () => {',
+    '  assert.equal(formatPercent(0.125), "13%");',
+    "});",
+    "",
+    'test("AC-02 formatPercent of one half returns 50%", () => {',
+    '  assert.equal(formatPercent(0.5), "50%");',
+    "});",
+    "",
+  ].join("\n");
+  const scripted = (testPath: string) =>
+    JSON.stringify({
+      plan: {
+        summary: "Add formatPercent next to formatPrice with focused tests.",
+        currentBehavior: "src/format.js only exports formatPrice.",
+        gap: "No helper turns a ratio into a percentage string.",
+        gapKnown: true,
+        tasks: [{ title: "Add helper", files: ["src/format.js"] }, { title: "Add tests", files: [testPath] }],
+        expectedFiles: 2,
+        expectedChangedLines: 16,
+        criteriaCoverage: [{ id: "AC-01", test: "AC-01 formats a ratio as a percentage string" }, { id: "AC-02", test: "AC-02 formatPercent of one half returns 50%" }],
+      },
+      edits: [{ file: "src/format.js", search: anchor, replace: `${helper}${anchor}`, reason: "Scripted edit." }],
+      newFiles: [{ path: testPath, content: testFile, reason: "Scripted test." }],
+    });
+  const fixtureOrder = (overrides: Partial<WorkOrderDraft> = {}) =>
+    createWorkOrder({
+      goal: "Add a formatPercent helper to the format module that formats a ratio as a percentage string.",
+      requester: "USR-HUMANREQUESTER",
+      projectId: "PRJ-FIXTURECLEAN0",
+      acceptanceCriteria: ["formatPercent of one half returns 50%"],
+      allowedScope: ["src/format.js", "test/format-percent.test.js"],
+      maxFiles: 2,
+      testRequirements: ["formats a ratio as a percentage string", "returns 50%"],
+      createdAt: new Date().toISOString(),
+      ...overrides,
+    });
+  const deps = (responses: readonly string[]) => ({ model: new ScriptedModelAdapter([...responses]), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const });
+  async function cleanup(result: { order: { WORK_ID: BuntyId<"WORK"> }; runs: readonly { runId: BuntyId<"RUN"> }[] }) {
+    const project = engineeringProjects(repoRoot).find((item) => item.id === "PRJ-FIXTURECLEAN0");
+    assert.ok(project);
+    for (const run of result.runs) await removeRunWorktree(project, run.runId, repoRoot);
+    rmSync(join(repoRoot, "artifacts", "self-dev", result.order.WORK_ID), { recursive: true, force: true });
+  }
+
+  it("rejects an unapproved path before acceptance, records evidence, and repairs within budget to PROPOSED", async () => {
+    const wrong = scripted("test/percent-format.test.js");
+    const right = scripted("test/format-percent.test.js");
+    const result = await runWorkOrder({ root: repoRoot, order: fixtureOrder(), requester, executorDeps: deps([wrong, right, right]), verificationSandbox: new LocalProcessTestSandbox() });
+    try {
+      assert.equal(result.order.STATUS, "PROPOSED", `${result.stopReason} ${JSON.stringify(result.review?.checks.filter((check) => !check.passed))}`);
+      assert.equal(result.runs.length, 2);
+      assert.equal(result.attempts.attempts[0]?.executorOutcome, "PATH_REJECTED");
+      assert.deepEqual(result.changePackage?.FILES_CHANGED.map((file) => file.path).sort(), ["src/format.js", "test/format-percent.test.js"]);
+      const entries = readLedger(result.ledgerPath);
+      assert.equal(verifyLedger(entries).valid, true);
+      const events = entries.map((entry) => entry.event);
+      const firstRun = events.indexOf("EXECUTOR_RUN");
+      const secondRun = events.indexOf("EXECUTOR_RUN", firstRun + 1);
+      assert.deepEqual(events.slice(firstRun + 1, secondRun), ["PATH_REJECTED"], "no patch, verification or review exists for the rejected attempt");
+      const rejection = entries[firstRun + 1]?.data as { stage: string; appliedToWorktree: boolean; proposedPaths: string[]; violations: { code: string }[] };
+      assert.equal(rejection.stage, "MODEL_PROPOSAL");
+      assert.equal(rejection.appliedToWorktree, false);
+      assert.ok(rejection.proposedPaths.includes("test/percent-format.test.js"));
+      assert.deepEqual(rejection.violations.map((item) => item.code), ["UNAPPROVED_PATH"]);
+      const firstWorktree = result.runs[0]?.worktree;
+      if (firstWorktree && existsSync(firstWorktree)) assert.equal(await git(firstWorktree, "status", "--porcelain"), "", "the rejected proposal never reached the worktree");
+      assert.ok(events.includes("APPROVED_PATHS_CHECKED"));
+      assert.equal(result.usage.modelCalls, 2);
+      assert.equal(result.usage.inputTokens, 200, "the rejected completion's tokens are counted");
+      assert.equal(result.review?.verdict, "PASS");
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("stops with HUMAN_REVIEW_REQUIRED when the model repeats the same unapproved path", async () => {
+    const wrong = scripted("test/percent-format.test.js");
+    const result = await runWorkOrder({ root: repoRoot, order: fixtureOrder({ maxRepairAttempts: 2 }), requester, executorDeps: deps([wrong, wrong, wrong]), verificationSandbox: new LocalProcessTestSandbox() });
+    try {
+      assert.equal(result.order.STATUS, "HUMAN_REVIEW_REQUIRED");
+      assert.equal(result.runs.length, 2);
+      assert.match(result.stopReason, /failures did not change/);
+      const events = readLedger(result.ledgerPath).map((entry) => entry.event);
+      assert.equal(events.filter((event) => event === "PATH_REJECTED").length, 2);
+      assert.ok(!events.includes("PATCH_CREATED") && !events.includes("VERIFIED") && !events.includes("PROPOSED"));
+    } finally {
+      await cleanup(result);
     }
   });
 });

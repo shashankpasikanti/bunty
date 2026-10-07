@@ -152,6 +152,7 @@ export function executorGoalFor(order: WorkOrder, context: ContextRecord): { rea
   ].join("\n");
   const restrictions = [
     `Only change files inside: ${order.ALLOWED_SCOPE.join(", ")}`,
+    `Create or change exactly these paths and no others (entries ending in / are directories): ${order.ALLOWED_SCOPE.join(", ")}. Any other path, rename or deletion is rejected automatically before it is applied.`,
     `Test names must include: ${order.TEST_REQUIREMENTS.join("; ")}`,
     ...(order.PROHIBITED_SCOPE.length ? [`Never change: ${order.PROHIBITED_SCOPE.join(", ")}`] : []),
     `Change at most ${order.MAX_FILES} files.`,
