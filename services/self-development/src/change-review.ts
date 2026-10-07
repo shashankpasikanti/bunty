@@ -10,7 +10,7 @@ import type { WorkOrder } from "./work-order.js";
 export type ReviewVerdict = "PASS" | "CHANGES_REQUIRED" | "REJECT";
 
 export interface ReviewCheck {
-  readonly id: "SCOPE" | "PROHIBITED_SCOPE" | "MAX_FILES" | "BOUNDARY" | "CRITERIA_COVERAGE" | "VERIFICATION" | "TEST_INTEGRITY" | "SUSPICIOUS_TEST_EDITS" | "DUPLICATE_ARCHITECTURE" | "COMPLEXITY";
+  readonly id: "SCOPE" | "PROHIBITED_SCOPE" | "MAX_FILES" | "BOUNDARY" | "CRITERIA_COVERAGE" | "VERIFICATION" | "FULL_REGRESSION" | "TEST_INTEGRITY" | "SUSPICIOUS_TEST_EDITS" | "DUPLICATE_ARCHITECTURE" | "COMPLEXITY";
   readonly passed: boolean;
   /** The verdict this check forces when it fails. */
   readonly onFail: Exclude<ReviewVerdict, "PASS">;
@@ -95,6 +95,14 @@ export function reviewChange(input: ReviewInput): ChangeReview {
   else {
     const failed = verification.checks.filter((item) => item.status === "FAIL").map((item) => item.name);
     check("VERIFICATION", failed.length === 0, "CHANGES_REQUIRED", failed.length ? `failed checks: ${failed.join(", ")}` : `${verification.TEST_RUN_ID}: ${verification.checks.map((item) => `${item.name}=${item.status}`).join(", ")}`);
+  }
+  const regressionCheck = verification?.checks.find((item) => item.name === "FULL_REGRESSION");
+  if (project.id === "PRJ-PHASE1000" || regressionCheck) {
+    const evidence = verification?.fullRegression;
+    if (!verification || !regressionCheck || !evidence) check("FULL_REGRESSION", false, "REJECT", "no complete sharded regression evidence for this patch");
+    else if (evidence.PATCH_ID !== changePackage.PATCH_ID || evidence.revision !== changePackage.BASE_REVISION) check("FULL_REGRESSION", false, "REJECT", `full regression evidence is for ${evidence.PATCH_ID} at ${evidence.revision.slice(0, 12)}, not ${changePackage.PATCH_ID} at ${changePackage.BASE_REVISION.slice(0, 12)}`);
+    else if (!/^[0-9a-f]{64}$/.test(evidence.attestationBodySha256) || !evidence.attestationId) check("FULL_REGRESSION", false, "REJECT", "full regression is not bound to a baseline attestation");
+    else check("FULL_REGRESSION", regressionCheck.status === "PASS" && evidence.passed, "CHANGES_REQUIRED", regressionCheck.status === "PASS" && evidence.passed ? `${evidence.shards.length} shard(s), ${evidence.totals.tests} tests against ${evidence.attestationId}` : evidence.issues.join("; ") || regressionCheck.detail);
   }
   check("TEST_INTEGRITY", verification?.testIntegrity.passed ?? false, "REJECT", verification?.testIntegrity.violations.join("; ") || (verification ? "no test weakened" : "not checked"));
 

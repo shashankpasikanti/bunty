@@ -5,14 +5,19 @@ import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids
 import { stableEvidenceHash } from "../../../packages/evidence/src/index.js";
 import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
 import {
+  detectTestSandbox,
   engineeringProjects,
   ensureProjectRepository,
   runEngineeringMission,
   type BudgetSnapshot,
   type EngineeringProject,
   type ExecutorDeps,
+  type StagedValidation,
   type TestSandbox,
 } from "../../engineering-executor/src/index.js";
+import { sandboxIdentity, verifyAttestation } from "./baseline-attestation.js";
+import { systemResourceProbe, type ResourcePreflight, type ResourceProbe } from "./resource-preflight.js";
+import { createSelector, securityShardsFor, stage1Files } from "./validation-plan.js";
 import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
 import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "./approval-gate.js";
 import { AuditLedger } from "./audit-ledger.js";
@@ -23,7 +28,7 @@ import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision 
 import { PathEnforcingModelAdapter, checkApprovedChangeSet, type PathViolation, type RejectedProposal } from "./path-enforcement.js";
 import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
-import { verifyChangePackage, type VerificationResult } from "./verification.js";
+import { verifyChangePackage, type StagedVerification, type VerificationResult } from "./verification.js";
 import { readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
 
 export interface RunWorkOrderOptions {
@@ -34,6 +39,10 @@ export interface RunWorkOrderOptions {
   readonly executorDeps?: Omit<ExecutorDeps, "budgetLimits" | "baseCommit">;
   readonly verificationSandbox?: TestSandbox;
   readonly now?: () => string;
+  /** Staged validation is always on for BUNTY's own repository; other projects may opt in. */
+  readonly stagedValidation?: boolean;
+  /** Resource check before the run and before the full regression; BUNTY defaults to measuring this machine. */
+  readonly resourceProbe?: ResourceProbe;
 }
 
 export interface WorkOrderProposal {
@@ -62,7 +71,13 @@ export interface WorkOrderRun {
   readonly usage: ModelUsageRecord;
   readonly proposalPath?: string;
   readonly stopReason: string;
+  readonly attestationId?: string;
+  readonly resourcePreflights?: readonly ResourcePreflight[];
+  /** Validation was refused for lack of resources: neither a pass nor a failure of the change. */
+  readonly environmentBlocked?: boolean;
 }
+
+export const ENVIRONMENT_RESOURCE_BLOCKED = "ENVIRONMENT_RESOURCE_BLOCKED";
 
 export function proposalPath(root: string, workId: BuntyId<"WORK">): string {
   return join(root, "artifacts", "self-dev", workId, "proposal.json");
@@ -98,6 +113,8 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   const snapshots: BudgetSnapshot[] = [];
   let attempts = createAttemptLedger(order);
   const runs: { runId: BuntyId<"RUN">; planId?: BuntyId<"PLAN">; outcome: string; worktree?: string }[] = [];
+  const preflights: ResourcePreflight[] = [];
+  let attestationId: string | undefined;
   const finish = (extra: Partial<WorkOrderRun> & { stopReason: string }): WorkOrderRun => {
     const usage = recordModelUsage(order, snapshots, routes);
     ledger.append("USAGE_RECORDED", { WORK_ID: order.WORK_ID }, usage);
@@ -105,7 +122,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
       ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: `over budget: ${usage.overBudget.join("; ")}` });
     }
-    return { order, ledgerPath: ledger.path, attempts, runs, usage, ...extra };
+    return { order, ledgerPath: ledger.path, attempts, runs, usage, ...(attestationId ? { attestationId } : {}), ...(preflights.length ? { resourcePreflights: [...preflights] } : {}), ...extra };
   };
 
   const tenantId = requester.scope.tenantId;
@@ -118,6 +135,20 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
     return finish({ stopReason: "requester not authorized" });
   }
+
+  const staged = project.id === "PRJ-PHASE1000" || options.stagedValidation === true;
+  const probe = options.resourceProbe ?? (project.id === "PRJ-PHASE1000" ? systemResourceProbe(root, project.profile.sandbox.memory) : undefined);
+  const resourcesBlocked = async (stage: string): Promise<ResourcePreflight | undefined> => {
+    if (!staged || !probe) return undefined;
+    const result = await probe(stage);
+    preflights.push(result);
+    ledger.append("RESOURCE_PREFLIGHT", { WORK_ID: order.WORK_ID }, result);
+    if (result.status === "OK") return undefined;
+    ledger.append(ENVIRONMENT_RESOURCE_BLOCKED, { WORK_ID: order.WORK_ID }, { stage, issues: result.issues });
+    return result;
+  };
+  const blockedBeforeRun = await resourcesBlocked("RUN");
+  if (blockedBeforeRun) return finish({ stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRun.issues.join("; ")}`, environmentBlocked: true });
 
   const baseline = await ensureProjectRepository(project);
   const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
@@ -133,6 +164,32 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);
   ledger.append("BASELINE", { WORK_ID: order.WORK_ID }, { order, revision: index.revision, indexHash: index.indexHash, protectedDependencies: closure.size, routes, uncommittedChangesExcluded: baseline.uncommittedChanges });
 
+  let sharedSandbox: TestSandbox | undefined;
+  let validationDeps: StagedValidation | undefined;
+  let stagedVerification: StagedVerification | undefined;
+  if (staged) {
+    sharedSandbox = options.executorDeps?.sandbox ?? options.verificationSandbox ?? (await detectTestSandbox(root, project));
+    const identity = await sandboxIdentity(project, sharedSandbox);
+    const check = await verifyAttestation({ root, project, revision: index.revision, identity });
+    ledger.append("ATTESTATION_CHECKED", { WORK_ID: order.WORK_ID }, { valid: check.valid, revision: index.revision, attestationId: check.attestation?.attestationId, bodySha256: check.attestation?.bodySha256, identity, issues: check.issues });
+    if (!check.valid || !check.attestation || !check.facts) return finish({ revision: index.revision, stopReason: `BASELINE_ATTESTATION_INVALID: ${check.issues.map((issue) => `${issue.code} (${issue.detail})`).join("; ")}` });
+    const { attestation, facts } = check;
+    let security: readonly string[];
+    let baselineFiles: readonly string[];
+    try {
+      security = securityShardsFor(project.id, facts.manifest);
+      baselineFiles = stage1Files(index, facts.manifest, order.ALLOWED_SCOPE, security);
+    } catch (error) {
+      const reason = `${(error as { code?: string }).code ?? "VALIDATION_PLAN_INVALID"}: ${(error as Error).message}`;
+      ledger.append("VALIDATION_REFUSED", { WORK_ID: order.WORK_ID }, { reason });
+      return finish({ revision: index.revision, stopReason: reason });
+    }
+    attestationId = attestation.attestationId;
+    validationDeps = { attestationId: attestation.attestationId, baselineFiles, select: createSelector({ index, manifest: facts.manifest, baseRevision: index.revision, testPattern: project.profile.featureScope.testFilePattern, security }) };
+    stagedVerification = { attestation, manifest: facts.manifest };
+    ledger.append("VALIDATION_PLANNED", { WORK_ID: order.WORK_ID }, { attestationId: attestation.attestationId, manifestSha256: facts.manifest.sha256, stage1: baselineFiles, security, fullRegressionShards: facts.manifest.shards.length, attestedTests: attestation.totals.tests });
+  }
+
   const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
   const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure);
   ledger.append("CONTEXT_BUILT", { WORK_ID: order.WORK_ID, CONTEXT_ID: context.CONTEXT_ID }, context);
@@ -140,7 +197,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
 
   const implementer = implementerPrincipal(order, tenantId);
   const handoff = executorGoalFor(order, context);
-  const { model: suppliedModel, modelFactory, ...otherDeps } = options.executorDeps ?? {};
+  const { model: suppliedModel, modelFactory, validation: _callerValidation, ...otherDeps } = options.executorDeps ?? {};
   const codingModel = suppliedModel ?? modelFactory?.();
   let lastFeedback: string[] = [];
   let latest: { boundary?: BoundaryResult; changePackage?: ChangePackage; patch?: string; verification?: VerificationResult; review?: ChangeReview; worktree?: string } = {};
@@ -169,7 +226,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
         restrictions: [...handoff.restrictions, ...lastFeedback],
         root,
       },
-      { ...otherDeps, ...(guard ? { model: guard } : {}), budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
+      { ...otherDeps, ...(sharedSandbox ? { sandbox: sharedSandbox } : {}), ...(validationDeps ? { validation: validationDeps } : {}), ...(guard ? { model: guard } : {}), budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
     );
     snapshots.push(result.budget, ...(guard?.rejected ?? []).map((item) => rejectedUsageSnapshot(item, result.budget.limits)));
     const planId = result.plan ? createBuntyId("PLAN", stableEvidenceHash(`${runId}:${result.plan.summary}`)) : undefined;
@@ -218,7 +275,14 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const { changePackage, patch } = packaged;
     ledger.append("PATCH_CREATED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, changePackage);
 
-    const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(options.verificationSandbox ? { sandbox: options.verificationSandbox } : {}) });
+    const blockedBeforeRegression = await resourcesBlocked("STAGE_4");
+    if (blockedBeforeRegression) {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `${ENVIRONMENT_RESOURCE_BLOCKED} before the full regression; the patch is neither passed nor failed` });
+      return finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true });
+    }
+    const verificationSandbox = options.verificationSandbox ?? sharedSandbox;
+    const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(verificationSandbox ? { sandbox: verificationSandbox } : {}), ...(stagedVerification ? { staged: stagedVerification } : {}) });
     ledger.append("VERIFIED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID }, verification);
     const review = reviewChange({ order, project, changePackage, patch, boundary, verification, index });
     ledger.append("REVIEWED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID, REVIEW_ID: review.REVIEW_ID }, review);

@@ -76,6 +76,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
   rule("GATE-SECURITY-TESTS-H1G", "SECURITY_GATE", "tests/h1g-", "BDB-006 red-team tests"),
   rule("GATE-SECURITY-TESTS-H2A", "SECURITY_GATE", "tests/h2a-", "Phase 4 self-development governance tests"),
   rule("GATE-SECURITY-TESTS-H2B", "SECURITY_GATE", "tests/h2b-", "Phase 4 BSD-012 remediation governance tests"),
+  rule("GATE-SECURITY-TESTS-H2C", "SECURITY_GATE", "tests/h2c-", "Phase 4 REM-005 staged validation governance tests"),
   rule("GATE-ADVERSARIAL", "SECURITY_GATE", "tests/phase1-adversarial.test.ts", "adversarial regression tests"),
   rule("GATE-GATEWAY", "SECURITY_GATE", "tests/phase1b-gateway.test.ts", "Tool Gateway regression tests"),
   rule("GATE-ARCHITECTURE", "SECURITY_GATE", "tests/security-architecture.test.ts", "security architecture regression tests"),

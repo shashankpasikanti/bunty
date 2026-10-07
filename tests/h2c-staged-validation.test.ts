@@ -10,6 +10,17 @@ import { TestManifestError, fileListManifest, parseBuntyTestManifest, runSharded
 import { DEFAULT_RESOURCE_THRESHOLDS, evaluateResources, memoryMb, resourceThresholds, type ResourceReadings } from "../services/self-development/src/resource-preflight.js";
 import { PHASE3_SECURITY_SHARDS, ValidationPlanError, securityShardsFor, selectValidation, stage1Files } from "../services/self-development/src/validation-plan.js";
 import { attestationBodyHash, attestationLedger, attestationPath, createAttestation, sandboxIdentity, verifyAttestation, type BaselineAttestation } from "../services/self-development/src/baseline-attestation.js";
+import { ENVIRONMENT_RESOURCE_BLOCKED, runWorkOrder } from "../services/self-development/src/orchestrator.js";
+import { createWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
+import { readLedger } from "../services/self-development/src/audit-ledger.js";
+import { reviewChange } from "../services/self-development/src/change-review.js";
+import { approvedPathViolations } from "../services/self-development/src/path-enforcement.js";
+import { removeRunWorktree } from "../services/engineering-executor/src/index.js";
+import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
+import type { ResourcePreflight } from "../services/self-development/src/resource-preflight.js";
+import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
+import type { BuntyId } from "../packages/contracts/src/ids.js";
+import { spawnSync } from "node:child_process";
 
 const repoRoot = process.cwd();
 const projects = engineeringProjects(repoRoot);
@@ -331,5 +342,189 @@ describe("h2c REM-005 baseline attestation", () => {
     } finally {
       run.cleanup();
     }
+  });
+});
+
+describe("h2c REM-005 staged self-development run", () => {
+  const tenantId = "ORG-SELFDEVTENANT" as BuntyId<"ORG">;
+  const requester: AuthenticatedPrincipal = { userId: "USR-HUMANREQUESTER" as BuntyId<"USR">, sessionId: "SES-HUMANREQUESTER" as BuntyId<"SES">, roles: ["DEVELOPER"], scope: { tenantId, projectIds: ["PRJ-FIXTURECLEAN0"] } };
+  const anchor = 'export function formatPrice(amount, currency = "USD") {';
+  const helper = "export function formatPercent(ratio) {\n  return `${Math.round(ratio * 100)}%`;\n}\n\n";
+  const testFile = [
+    'import assert from "node:assert/strict";',
+    'import { test } from "node:test";',
+    'import { formatPercent } from "../src/format.js";',
+    "",
+    'test("AC-01 formats a ratio as a percentage string", () => {',
+    '  assert.equal(formatPercent(0.125), "13%");',
+    "});",
+    "",
+    'test("AC-02 formatPercent of one half returns 50%", () => {',
+    '  assert.equal(formatPercent(0.5), "50%");',
+    "});",
+    "",
+  ].join("\n");
+  const scripted = () =>
+    JSON.stringify({
+      plan: {
+        summary: "Add formatPercent next to formatPrice with focused tests.",
+        currentBehavior: "src/format.js only exports formatPrice.",
+        gap: "No helper turns a ratio into a percentage string.",
+        gapKnown: true,
+        tasks: [{ title: "Add helper", files: ["src/format.js"] }, { title: "Add tests", files: ["test/format-percent.test.js"] }],
+        expectedFiles: 2,
+        expectedChangedLines: 16,
+        criteriaCoverage: [{ id: "AC-01", test: "AC-01 formats a ratio as a percentage string" }, { id: "AC-02", test: "AC-02 formatPercent of one half returns 50%" }],
+      },
+      edits: [{ file: "src/format.js", search: anchor, replace: `${helper}${anchor}`, reason: "Scripted edit." }],
+      newFiles: [{ path: "test/format-percent.test.js", content: testFile, reason: "Scripted test." }],
+    });
+  const order = (overrides: Partial<WorkOrderDraft> = {}) =>
+    createWorkOrder({
+      goal: "Add a formatPercent helper to the format module that formats a ratio as a percentage string.",
+      requester: "USR-HUMANREQUESTER",
+      projectId: "PRJ-FIXTURECLEAN0",
+      acceptanceCriteria: ["formatPercent of one half returns 50%"],
+      allowedScope: ["src/format.js", "test/format-percent.test.js"],
+      maxFiles: 2,
+      testRequirements: ["formats a ratio as a percentage string", "returns 50%"],
+      createdAt: new Date().toISOString(),
+      ...overrides,
+    });
+  const probe = (blockedAt: readonly string[] = []) => {
+    const stages: string[] = [];
+    const run = async (stage: string): Promise<ResourcePreflight> => {
+      stages.push(stage);
+      return evaluateResources(blockedAt.includes(stage) ? { freePhysicalMb: 500, totalPhysicalMb: 8000, commitAvailableMb: 9000, dockerReachable: true, dockerMemoryMb: 4000, diskFreeMb: 50000 } : { freePhysicalMb: 8000, totalPhysicalMb: 16000, commitAvailableMb: 12000, dockerReachable: true, dockerMemoryMb: 8000, diskFreeMb: 50000 }, DEFAULT_RESOURCE_THRESHOLDS, stage);
+    };
+    return { run, stages };
+  };
+  const staged = (responses: number, resourceProbe = probe().run) => ({
+    root: repoRoot,
+    requester,
+    stagedValidation: true,
+    resourceProbe,
+    executorDeps: { model: new ScriptedModelAdapter(Array.from({ length: responses }, scripted)), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const },
+    verificationSandbox: new LocalProcessTestSandbox(),
+  });
+  async function cleanup(result: { order: { WORK_ID: BuntyId<"WORK"> }; runs: readonly { runId: BuntyId<"RUN"> }[] }) {
+    for (const run of result.runs) await removeRunWorktree(fixture(), run.runId, repoRoot);
+    rmSync(join(repoRoot, "artifacts", "self-dev", result.order.WORK_ID), { recursive: true, force: true });
+  }
+  const head = async () => git(fixture().repository, "rev-parse", "HEAD");
+
+  it("refuses to start without a valid attestation for the base revision: no model call, order not run", async () => {
+    rmSync(attestationPath(repoRoot, "PRJ-FIXTURECLEAN0", await head()), { force: true });
+    const result = await runWorkOrder({ ...staged(1), order: order() });
+    try {
+      assert.match(result.stopReason, /^BASELINE_ATTESTATION_INVALID: ATTESTATION_MISSING/);
+      assert.equal(result.order.STATUS, "READY");
+      assert.equal(result.runs.length, 0);
+      assert.equal(result.usage.modelCalls, 0);
+      assert.ok(readLedger(result.ledgerPath).some((entry) => entry.event === "ATTESTATION_CHECKED" && (entry.data as { valid: boolean }).valid === false));
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("returns ENVIRONMENT_RESOURCE_BLOCKED before the run without touching the order, the repository or a model", async () => {
+    const resources = probe(["RUN"]);
+    const draft = order();
+    const result = await runWorkOrder({ ...staged(1, resources.run), order: draft });
+    try {
+      assert.equal(result.environmentBlocked, true);
+      assert.match(result.stopReason, new RegExp(`^${ENVIRONMENT_RESOURCE_BLOCKED}: free physical memory`));
+      assert.equal(result.order.STATUS, draft.STATUS);
+      assert.equal(result.runs.length, 0);
+      assert.equal(result.usage.modelCalls, 0);
+      assert.deepEqual(resources.stages, ["RUN"]);
+      const events = readLedger(result.ledgerPath).map((entry) => entry.event);
+      assert.ok(events.includes("RESOURCE_PREFLIGHT"));
+      assert.ok(events.includes(ENVIRONMENT_RESOURCE_BLOCKED));
+      assert.ok(!events.includes("BASELINE"));
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("attests, runs Stage 1 and targeted shards in the executor, then the complete sharded regression before proposing", async () => {
+    const attested = await createAttestation({ root: repoRoot, project: fixture(), sandbox: new LocalProcessTestSandbox(), operator: "USR-HUMANREQUESTER" });
+    assert.equal(attested.attestation.status, "PASS");
+    const resources = probe();
+    const local = new LocalProcessTestSandbox();
+    const commands: (readonly string[])[] = [];
+    const recording: TestSandbox = { isolation: "LOCAL_PROCESS", run: (workspace, command, timeoutMs, env) => (commands.push(command), local.run(workspace, command, timeoutMs, env)) };
+    const options = staged(3, resources.run);
+    const result = await runWorkOrder({ ...options, executorDeps: { ...options.executorDeps, sandbox: recording }, verificationSandbox: recording, order: order() });
+    try {
+      assert.equal(result.order.STATUS, "PROPOSED", `${result.stopReason} ${JSON.stringify(result.review?.checks.filter((check) => !check.passed))}`);
+      assert.equal(result.attestationId, attested.attestation.attestationId);
+      const fullSuite = fixture().profile.fullSuite.join(" ");
+      assert.ok(commands.length > 0);
+      assert.ok(commands.every((command) => command.join(" ") !== fullSuite && /\.test\.js$/.test(command.at(-1) ?? "")), "every command runs named test files, never the single full-suite command");
+      assert.deepEqual(resources.stages, ["RUN", "STAGE_4"]);
+      const status = Object.fromEntries(result.verification?.checks.map((check) => [check.name, check.status]) ?? []);
+      assert.equal(status.FULL_REGRESSION, "PASS");
+      assert.equal(status.TEST, undefined, "the single full-suite command is replaced, not run twice");
+      const evidence = result.verification?.fullRegression;
+      assert.ok(evidence);
+      assert.equal(evidence.PATCH_ID, result.changePackage?.PATCH_ID);
+      assert.equal(evidence.attestationBodySha256, attested.attestation.bodySha256);
+      assert.deepEqual(evidence.newTests, ["test/format-percent.test.js"]);
+      assert.equal(evidence.shards.length, attested.attestation.shards.length + 1);
+      assert.ok(evidence.totals.tests >= attested.attestation.totals.tests + 2);
+      assert.ok(result.review?.checks.some((check) => check.id === "FULL_REGRESSION" && check.passed));
+      const events = readLedger(result.ledgerPath).map((entry) => entry.event);
+      for (const event of ["RESOURCE_PREFLIGHT", "ATTESTATION_CHECKED", "VALIDATION_PLANNED", "EXECUTOR_RUN", "VERIFIED", "REVIEWED", "PROPOSED"]) assert.ok(events.includes(event), event);
+      assert.ok(events.indexOf("VALIDATION_PLANNED") < events.indexOf("EXECUTOR_RUN"));
+
+      const verification = result.verification;
+      const input = { order: result.order, project: fixture(), changePackage: result.changePackage!, patch: readFileSync(result.changePackage!.patchPath!, "utf8"), boundary: result.boundary!, verification, index: await buildRepositoryIndex(fixture().repository, await head()) };
+      const verdictOf = (check: string, changes: object) => reviewChange({ ...input, verification: { ...verification, ...changes } as never }).checks.find((item) => item.id === check);
+      assert.equal(verdictOf("FULL_REGRESSION", { fullRegression: undefined })?.onFail, "REJECT");
+      assert.equal(verdictOf("FULL_REGRESSION", { fullRegression: undefined })?.passed, false);
+      assert.equal(verdictOf("FULL_REGRESSION", { fullRegression: { ...evidence, PATCH_ID: "PATCH-OTHERPATCH00" } })?.passed, false);
+      assert.equal(verdictOf("FULL_REGRESSION", { fullRegression: { ...evidence, attestationBodySha256: "" } })?.passed, false);
+      const failed = verdictOf("FULL_REGRESSION", { fullRegression: { ...evidence, passed: false, issues: ["test/format.test.js failed"] } });
+      assert.equal(failed?.passed, false);
+      assert.equal(failed?.onFail, "CHANGES_REQUIRED");
+      const bunty = projects.find((item) => item.id === "PRJ-PHASE1000");
+      assert.ok(bunty);
+      const withoutRegression = { ...verification, checks: verification!.checks.filter((check) => check.name !== "FULL_REGRESSION"), fullRegression: undefined };
+      assert.equal(reviewChange({ ...input, project: bunty, verification: withoutRegression as never }).checks.find((item) => item.id === "FULL_REGRESSION")?.passed, false);
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("stops at HUMAN_REVIEW_REQUIRED, neither passed nor failed, when resources drop before the full regression", async () => {
+    const resources = probe(["STAGE_4"]);
+    const result = await runWorkOrder({ ...staged(3, resources.run), order: order() });
+    try {
+      assert.equal(result.environmentBlocked, true);
+      assert.equal(result.order.STATUS, "HUMAN_REVIEW_REQUIRED");
+      assert.equal(result.verification, undefined);
+      assert.equal(result.review, undefined);
+      assert.deepEqual(resources.stages, ["RUN", "STAGE_4"]);
+      assert.match(result.stopReason, new RegExp(`^${ENVIRONMENT_RESOURCE_BLOCKED}`));
+    } finally {
+      await cleanup(result);
+    }
+  });
+
+  it("protects the h2c governance tests and refuses CLI attestation when resources are inadequate", () => {
+    const protectedOrder = order({ allowedScope: ["tests/"] });
+    assert.deepEqual(approvedPathViolations(protectedOrder, ["tests/h2c-staged-validation.test.ts"]).map((item) => item.code), ["PROTECTED_PATH"]);
+    const cli = join(repoRoot, "scripts", "self-dev.mjs");
+    const env = { ...process.env, BUNTY_AUTH_MODE: "development", BUNTY_PREFLIGHT_MIN_FREE_MB: "99999999" };
+    const preflight = spawnSync(process.execPath, [cli, "preflight", "--project", "PRJ-FIXTURECLEAN0"], { cwd: repoRoot, env, encoding: "utf8" });
+    assert.equal(preflight.status, 3, preflight.stderr);
+    assert.match(preflight.stdout, /ENVIRONMENT_RESOURCE_BLOCKED/);
+    const before = attestationLedger(repoRoot).entries().length;
+    const attest = spawnSync(process.execPath, [cli, "attest", "--as", "USR-HUMANREQUESTER", "--project", "PRJ-FIXTURECLEAN0"], { cwd: repoRoot, env, encoding: "utf8" });
+    assert.equal(attest.status, 3, attest.stderr);
+    assert.match(attest.stdout, /attestation not started \(neither PASS nor FAIL\)/);
+    const added = attestationLedger(repoRoot).entries().slice(before).map((entry) => entry.event);
+    assert.deepEqual(added, ["RESOURCE_PREFLIGHT", "ENVIRONMENT_RESOURCE_BLOCKED"]);
   });
 });

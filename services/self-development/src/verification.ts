@@ -14,10 +14,12 @@ import {
   type EngineeringProject,
   type TestSandbox,
 } from "../../engineering-executor/src/index.js";
+import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
+import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
 
-export type CheckName = "TYPECHECK" | "TEST" | "SECURITY" | "WEB_BUILD" | "LINT" | "NAMED_TESTS";
+export type CheckName = "TYPECHECK" | "TEST" | "FULL_REGRESSION" | "SECURITY" | "WEB_BUILD" | "LINT" | "NAMED_TESTS";
 export type CheckStatus = "PASS" | "FAIL" | "SKIPPED_NOT_APPLICABLE" | "NOT_CONFIGURED";
 
 export interface VerificationCheck {
@@ -47,7 +49,29 @@ export interface VerificationResult {
   readonly checks: readonly VerificationCheck[];
   readonly testIntegrity: TestIntegrityResult;
   readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[] };
+  /** Stage 4 evidence: the complete sharded regression of this patch, compared against the baseline attestation. */
+  readonly fullRegression?: FullRegressionEvidence;
   readonly passed: boolean;
+}
+
+export interface FullRegressionEvidence {
+  readonly PATCH_ID: BuntyId<"PATCH">;
+  readonly attestationId: string;
+  readonly attestationBodySha256: string;
+  readonly revision: string;
+  readonly manifestSha256: string;
+  readonly newTests: readonly string[];
+  readonly shards: readonly Omit<ShardResult, "passingTests">[];
+  readonly totals: { readonly tests: number; readonly pass: number; readonly fail: number };
+  readonly attestedTests: number;
+  readonly issues: readonly string[];
+  readonly passed: boolean;
+}
+
+/** Inputs for the staged full regression; without them BUNTY's own verification cannot pass. */
+export interface StagedVerification {
+  readonly attestation: BaselineAttestation;
+  readonly manifest: TestManifest;
 }
 
 /** Exact commands BUNTY may run when it verifies its own repository; nothing else is executed. */
@@ -101,6 +125,7 @@ export interface VerifyOptions {
   readonly root?: string;
   readonly sandbox?: TestSandbox;
   readonly now?: () => number;
+  readonly staged?: StagedVerification;
 }
 
 /**
@@ -141,9 +166,55 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     };
   };
 
+  let fullRegression: FullRegressionEvidence | undefined;
+  const runFullRegression = async (): Promise<VerificationCheck> => {
+    const staged = options.staged;
+    if (!staged) return { name: "FULL_REGRESSION", status: "FAIL", detail: "no verified baseline attestation was supplied, so the complete regression cannot be run and compared" };
+    const { attestation, manifest } = staged;
+    const issues: string[] = [];
+    if (attestation.revision !== changePackage.BASE_REVISION) issues.push(`attestation revision ${attestation.revision.slice(0, 12)} is not the patch base ${changePackage.BASE_REVISION.slice(0, 12)}`);
+    if (attestation.manifestSha256 !== manifest.sha256) issues.push("the attestation was produced for a different test manifest");
+    if (attestation.status !== "PASS") issues.push(`attestation status ${attestation.status}`);
+    const registered = new Set(manifest.shards.map((shard) => shard.source));
+    const newTests = changePackage.FILES_CHANGED.filter((file) => file.status !== "D" && profile.featureScope.testFilePattern.test(file.path) && !registered.has(file.path)).map((file) => file.path).sort();
+    const sources = [...manifest.shards.map((shard) => shard.source), ...newTests];
+    const result = issues.length > 0 ? undefined : await runShardedSuite({ project, sandbox, worktree, sources, deadline, now });
+    if (result) {
+      if (result.refused) issues.push(result.refused);
+      for (const step of result.prepare) if (step.exitCode !== 0 || step.timedOut) issues.push(`${step.command} failed (exit ${step.exitCode}${step.timedOut ? ", timed out" : ""})`);
+      if (result.shards.length !== sources.length) issues.push(`${result.shards.length} of ${sources.length} shards ran`);
+      const attested = new Map(attestation.shards.map((shard) => [shard.source, shard.tests ?? 0]));
+      for (const shard of result.shards) {
+        passingNames.push(...shard.passingTests);
+        if (shard.timedOut) issues.push(`${shard.source} timed out`);
+        else if (shard.exitCode !== 0 || (shard.fail ?? 0) > 0) issues.push(`${shard.source} failed (exit ${shard.exitCode}, ${shard.fail ?? "?"} failing)`);
+        const before = attested.get(shard.source);
+        if (before !== undefined && (shard.tests ?? 0) < before) issues.push(`${shard.source} ran ${shard.tests ?? 0} tests, attested ${before}`);
+        if (before === undefined && (shard.tests ?? 0) === 0) issues.push(`new test ${shard.source} ran no tests`);
+      }
+      if (result.totals.tests < attestation.totals.tests) issues.push(`${result.totals.tests} tests in total, attested ${attestation.totals.tests}`);
+    }
+    const shards = (result?.shards ?? []).map(({ passingTests: _passing, ...shard }) => shard);
+    const totals = result?.totals ?? { tests: 0, pass: 0, fail: 0 };
+    fullRegression = { PATCH_ID: changePackage.PATCH_ID, attestationId: attestation.attestationId, attestationBodySha256: attestation.bodySha256, revision: attestation.revision, manifestSha256: manifest.sha256, newTests, shards, totals, attestedTests: attestation.totals.tests, issues, passed: issues.length === 0 };
+    return {
+      name: "FULL_REGRESSION",
+      status: issues.length === 0 ? "PASS" : "FAIL",
+      command: `${profile.prepare.map((step) => step.join(" ")).join(" && ") || "(no prepare)"} then ${sources.length} shard(s): ${[...profile.focusedPrefix, "<test file>"].join(" ")}`,
+      exitCode: issues.length === 0 ? 0 : 1,
+      timedOut: shards.some((shard) => shard.timedOut),
+      durationMs: shards.reduce((sum, shard) => sum + shard.durationMs, 0) + (result?.prepare ?? []).reduce((sum, step) => sum + step.durationMs, 0),
+      tests: totals.tests,
+      pass: totals.pass,
+      fail: totals.fail,
+      failingTests: shards.flatMap((shard) => shard.failingTests).slice(0, 20),
+      detail: issues.length === 0 ? `${shards.length} shard(s), ${totals.tests} tests (attested ${attestation.totals.tests}${newTests.length ? `, plus new ${newTests.join(", ")}` : ""}) against ${attestation.attestationId}` : issues.slice(0, 10).join("; "),
+    };
+  };
+
   const notApplicable = (name: CheckName, detail: string): VerificationCheck => ({ name, status: "SKIPPED_NOT_APPLICABLE", detail });
   checks.push(isBunty ? await run("TYPECHECK", BUNTY_VERIFICATION_COMMANDS.TYPECHECK) : notApplicable("TYPECHECK", "the project has no typecheck step"));
-  checks.push(await run("TEST", isBunty ? BUNTY_VERIFICATION_COMMANDS.TEST : profile.fullSuite));
+  checks.push(isBunty || options.staged ? await runFullRegression() : await run("TEST", profile.fullSuite));
   checks.push(isBunty ? await run("SECURITY", BUNTY_VERIFICATION_COMMANDS.SECURITY) : notApplicable("SECURITY", "the project has no security gate"));
   const touchesWeb = changePackage.FILES_CHANGED.some((file) => file.path.startsWith("apps/web/"));
   checks.push(isBunty && touchesWeb ? await run("WEB_BUILD", BUNTY_VERIFICATION_COMMANDS.WEB_BUILD) : notApplicable("WEB_BUILD", "no apps/web file changed"));
@@ -171,6 +242,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     checks,
     testIntegrity,
     namedTests: { required, satisfied, missing },
+    ...(fullRegression ? { fullRegression } : {}),
     passed,
   };
 }

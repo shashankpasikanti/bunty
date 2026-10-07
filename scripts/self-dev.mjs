@@ -4,8 +4,15 @@ import { fileURLToPath } from "node:url";
 import { createCodingModelAdapter, loadModelEnv } from "../dist/intelligence/models/src/index.js";
 import { detectTestSandbox, engineeringProjects, ensureProjectRepository } from "../dist/services/engineering-executor/src/index.js";
 import {
+  RESOURCE_BLOCKED_EXIT_CODE,
   SelfDevInputError,
+  attestationLedger,
   buildContextRecord,
+  createAttestation,
+  formatPreflight,
+  sandboxIdentity,
+  systemResourceProbe,
+  verifyAttestation,
   buildRepositoryIndex,
   canonicalInputHash,
   createWorkOrder,
@@ -40,7 +47,12 @@ function usage() {
       maxModelCalls (1-6, optional) lowers the work order's model-call budget; it can never raise it
   node scripts/self-dev.mjs plan --as USR-... --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [...]
       text flags are refused with SHELL_ARGUMENT_MUTATION if a shell (for example cmd.exe via npm run) altered them
+  node scripts/self-dev.mjs preflight [--project PRJ-PHASE1000]
+      checks memory, commit, Docker and disk, and whether HEAD has a valid baseline attestation; exit 3 = ENVIRONMENT_RESOURCE_BLOCKED
+  node scripts/self-dev.mjs attest --as USR-... [--project PRJ-PHASE1000] [--revision HEAD]
+      Stage 0: runs the complete baseline once in a fresh Docker worktree and records a ledgered attestation
   node scripts/self-dev.mjs run --as USR-... --work WORK-...
+      BUNTY work orders refuse to start without enough resources and a valid attestation for the base revision
   node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT [--reason "..."]
 
 Identity: production identity is not configured (fail-closed). Local use requires BUNTY_AUTH_MODE=development explicitly,
@@ -135,6 +147,7 @@ async function run() {
   if (result.review) console.log(`REVIEW_ID: ${result.review.REVIEW_ID} — ${result.review.verdict}`);
   console.log(`Model usage: ${result.usage.modelCalls} call(s), ${result.usage.inputTokens} input / ${result.usage.outputTokens} output tokens, $${result.usage.costUsd} (${result.usage.status})`);
   console.log(`Ledger: ${result.ledgerPath}`);
+  if (result.environmentBlocked) process.exitCode = RESOURCE_BLOCKED_EXIT_CODE;
   if (result.order.STATUS === "PROPOSED") console.log(`Next (a human reviewer, not the requester's automation): npm run self-dev -- decide --as USR-<REVIEWER> --roles REVIEWER --work ${order.WORK_ID} --decision APPROVE|REJECT`);
 }
 
@@ -149,6 +162,51 @@ async function decide() {
   if (approval.outcome === "DENIED") process.exitCode = 1;
 }
 
-const commands = { plan, run, decide };
+function selectedProject() {
+  const project = engineeringProjects(root).find((item) => item.id === (flags.project ?? "PRJ-PHASE1000"));
+  if (!project) fail(`${flags.project} is not registered.`);
+  return project;
+}
+
+async function preflight() {
+  const project = selectedProject();
+  const result = await systemResourceProbe(root, project.profile.sandbox.memory)("PREFLIGHT");
+  console.log(formatPreflight(result));
+  if (result.status !== "OK") {
+    process.exitCode = RESOURCE_BLOCKED_EXIT_CODE;
+    return;
+  }
+  const baseline = await ensureProjectRepository(project);
+  const sandbox = await detectTestSandbox(root, project);
+  const check = await verifyAttestation({ root, project, revision: baseline.headCommit, identity: await sandboxIdentity(project, sandbox) });
+  console.log(`Attestation for ${project.id} at ${baseline.headCommit.slice(0, 10)} (${sandbox.isolation}): ${check.valid ? `VALID ${check.attestation.attestationId}` : "INVALID"}`);
+  for (const issue of check.issues) console.log(`  - ${issue.code}: ${issue.detail}`);
+  if (!check.valid) process.exitCode = 1;
+}
+
+async function attest() {
+  const operator = humanPrincipal(["DEVELOPER"]).userId;
+  const project = selectedProject();
+  const ledger = attestationLedger(root);
+  const resources = await systemResourceProbe(root, project.profile.sandbox.memory)("ATTEST");
+  ledger.append("RESOURCE_PREFLIGHT", {}, resources);
+  console.log(formatPreflight(resources));
+  if (resources.status !== "OK") {
+    ledger.append("ENVIRONMENT_RESOURCE_BLOCKED", {}, { stage: "ATTEST", projectId: project.id, issues: resources.issues });
+    console.log("ENVIRONMENT_RESOURCE_BLOCKED: attestation not started (neither PASS nor FAIL).");
+    process.exitCode = RESOURCE_BLOCKED_EXIT_CODE;
+    return;
+  }
+  const sandbox = await detectTestSandbox(root, project);
+  if (project.id === "PRJ-PHASE1000" && sandbox.isolation !== "DOCKER_SANDBOX") fail("BUNTY attestations require the Docker sandbox.");
+  console.log(`Attesting ${project.id} at ${flags.revision ?? "HEAD"} in ${sandbox.isolation}; every shard runs once with its own timeout.`);
+  const { attestation, path } = await createAttestation({ root, project, sandbox, operator, preflight: resources, ...(flags.revision ? { revision: flags.revision } : {}) });
+  console.log(`${attestation.attestationId}: ${attestation.status} — ${attestation.totals.shards} shard(s), ${attestation.totals.tests} tests, ${attestation.totals.fail} failing; revision ${attestation.revision.slice(0, 10)}`);
+  for (const failure of attestation.failures) console.log(`  - ${failure}`);
+  console.log(`Attestation: ${path}`);
+  if (attestation.status !== "PASS") process.exitCode = 1;
+}
+
+const commands = { plan, run, decide, preflight, attest };
 if (!commands[command]) usage();
 else await commands[command]();
