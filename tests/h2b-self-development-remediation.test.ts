@@ -19,6 +19,7 @@ import { buildRepositoryIndex, type RepositoryIndex } from "../services/self-dev
 import { LocalProcessTestSandbox, PolicyViolation, engineeringProjects, removeRunWorktree, runGit } from "../services/engineering-executor/src/index.js";
 import { PathEnforcingModelAdapter, approvedPathViolations, checkApprovedChangeSet, proposedPathsOf } from "../services/self-development/src/path-enforcement.js";
 import { runWorkOrder } from "../services/self-development/src/orchestrator.js";
+import { DEFAULT_CONTEXT_LIMITS, buildContextRecord, executorGoalFor } from "../services/self-development/src/context-builder.js";
 import { readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
 import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
 import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
@@ -369,6 +370,79 @@ describe("h2b REM-003 hard approved-path enforcement", () => {
       assert.ok(!events.includes("PATCH_CREATED") && !events.includes("VERIFIED") && !events.includes("PROPOSED"));
     } finally {
       await cleanup(result);
+    }
+  });
+});
+
+describe("h2b REM-004 new-file context selection", () => {
+  const kitRepo: Record<string, string> = {
+    "packages/kit/src/contracts/units.ts": "export type Millis = number;\nexport type Bytes = number;\n",
+    "packages/kit/src/byte-format.ts": "import type { Bytes } from \"./contracts/units.js\";\nexport function formatBytes(value: Bytes): string { return `${value}B`; }\n",
+    "packages/kit/src/percent-format.ts": "export function formatPercent(value: number): string { return `${Math.round(value * 100)}%`; }\n",
+    "packages/kit/src/auth-guard.ts": "export function formatGuard(): string { return \"guard\"; }\n",
+    "packages/kit/src/big-table.ts": `export const TABLE = [${"1,".repeat(9_000)}];\n`,
+    "packages/kit/src/index.ts": "export * from \"./byte-format.js\";\nexport * from \"./percent-format.js\";\n",
+    "tests/byte-format.test.ts": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { formatBytes } from \"../packages/kit/src/byte-format.js\";\ntest(\"formatBytes renders bytes\", () => assert.equal(formatBytes(3), \"3B\"));\n",
+    "tests/percent-format.test.ts": "import { test } from \"node:test\";\nimport { formatPercent } from \"../packages/kit/src/percent-format.js\";\ntest(\"formatPercent\", () => { formatPercent(1); });\n",
+    "tests/unrelated.test.ts": "import { test } from \"node:test\";\ntest(\"unrelated\", () => {});\n",
+  };
+  const kitOrder = (scope: readonly string[]) =>
+    createWorkOrder(draftFromInput({ ...approvedInput, scope: [...scope] }, "USR-HUMANREQUESTER", "2026-10-07T00:00:00.000Z"));
+
+  it("selects bounded, explained, read-only examples for approved files that do not exist yet", async () => {
+    const repo = await tempRepo(kitRepo);
+    try {
+      const index = await buildRepositoryIndex(repo.root, "HEAD");
+      const read = (path: string) => readFileSync(join(repo.root, path), "utf8");
+      const order = kitOrder(["packages/kit/src/duration-format.ts", "tests/duration-format.test.ts"]);
+      const context = buildContextRecord(index, order, read);
+      const examples = context.FILES_SELECTED.filter((item) => item.role === "EXAMPLE_PATTERN");
+      const why = (path: string) => examples.find((item) => item.path === path)?.why ?? "";
+
+      assert.deepEqual(examples.map((item) => item.path).sort(), ["packages/kit/src/byte-format.ts", "packages/kit/src/contracts/units.ts", "packages/kit/src/percent-format.ts", "tests/percent-format.test.ts"]);
+      assert.ok(examples.length <= (DEFAULT_CONTEXT_LIMITS.maxExamples ?? 0), "example cap holds");
+      assert.match(why("packages/kit/src/percent-format.ts"), /^neighbouring module in packages\/kit\/src\/ for new file packages\/kit\/src\/duration-format\.ts/);
+      assert.match(why("packages/kit/src/contracts/units.ts"), /^contract\/type imported by example packages\/kit\/src\/byte-format\.ts/);
+      assert.match(why("tests/percent-format.test.ts"), /^test convention for new test tests\/duration-format\.test\.ts: existing test of example/);
+      for (const item of examples) assert.match(item.why, /read-only/);
+
+      const rejection = (path: string) => context.FILES_REJECTED.find((item) => item.path === path)?.why ?? "";
+      assert.match(rejection("packages/kit/src/auth-guard.ts"), /protected \(APPROVAL_POLICY\)/, "protected files are never examples");
+      assert.match(rejection("packages/kit/src/big-table.ts"), /not a representative example/);
+      assert.ok(!context.FILES_SELECTED.some((item) => item.path === "tests/unrelated.test.ts" || item.path === "packages/kit/src/big-table.ts"), "context stays minimal");
+      for (const item of context.FILES_SELECTED) assert.ok(!context.FILES_REJECTED.some((rejected) => rejected.path === item.path), `${item.path} is not both selected and rejected`);
+
+      assert.deepEqual(context.PACKAGE_STRUCTURE.map((item) => [item.newFile, item.directory]), [["packages/kit/src/duration-format.ts", "packages/kit/src"], ["tests/duration-format.test.ts", "tests"]]);
+      assert.ok(context.PACKAGE_STRUCTURE[0]?.existingFiles.includes("packages/kit/src/index.ts"));
+
+      const restrictions = executorGoalFor(order, context).restrictions.join("\n");
+      assert.match(restrictions, /Pattern examples for the new files \(read-only, never modify\): .*percent-format\.ts/);
+      assert.deepEqual(buildContextRecord(index, order, read), context, "selection is deterministic");
+
+      const capped = buildContextRecord(index, order, read, { ...DEFAULT_CONTEXT_LIMITS, maxExamples: 1 });
+      assert.equal(capped.FILES_SELECTED.filter((item) => item.role === "EXAMPLE_PATTERN").length, 1);
+      assert.ok(capped.FILES_REJECTED.some((item) => /example cap of 1 reached/.test(item.why)));
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("falls back to the smallest unprotected test convention and leaves existing-file orders unchanged", async () => {
+    const repo = await tempRepo(kitRepo);
+    try {
+      const index = await buildRepositoryIndex(repo.root, "HEAD");
+      const read = (path: string) => readFileSync(join(repo.root, path), "utf8");
+      const testOnly = buildContextRecord(index, kitOrder(["tests/duration-format.test.ts"]), read);
+      const examples = testOnly.FILES_SELECTED.filter((item) => item.role === "EXAMPLE_PATTERN");
+      assert.deepEqual(examples.map((item) => item.path), ["tests/percent-format.test.ts"], "a name-related test is preferred, then the smallest");
+      assert.match(examples[0]?.why ?? "", /smallest unprotected test in tests\//);
+
+      const existing = buildContextRecord(index, kitOrder(["packages/kit/src/byte-format.ts", "tests/byte-format.test.ts"]), read);
+      assert.ok(!existing.FILES_SELECTED.some((item) => item.role === "EXAMPLE_PATTERN"));
+      assert.deepEqual(existing.PACKAGE_STRUCTURE, []);
+      assert.equal(existing.FILES_SELECTED.find((item) => item.path === "packages/kit/src/contracts/units.ts")?.role, "READ_ONLY_DEPENDENCY");
+    } finally {
+      repo.cleanup();
     }
   });
 });

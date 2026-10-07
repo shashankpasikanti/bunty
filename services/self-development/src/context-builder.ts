@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { estimateContextTokens } from "../../../packages/context/src/index.js";
 import { protectedMatch } from "./protected-boundary.js";
@@ -10,11 +11,23 @@ export interface ContextLimits {
   readonly maxTokens: number;
   readonly maxDocs: number;
   readonly minScore: number;
+  /** Read-only pattern examples for approved files that do not exist yet. */
+  readonly maxExamples?: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { maxFiles: 8, maxTokens: 24_000, maxDocs: 2, minScore: 3 };
+export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { maxFiles: 8, maxTokens: 24_000, maxDocs: 2, minScore: 3, maxExamples: 4 };
 
-export type ContextRole = "EDITABLE" | "READ_ONLY_DEPENDENCY" | "READ_ONLY_TEST" | "REFERENCE_DOC";
+/** Example modules larger than this are not representative patterns and would crowd the token budget. */
+const MAX_EXAMPLE_BYTES = 16_000;
+
+export type ContextRole = "EDITABLE" | "READ_ONLY_DEPENDENCY" | "READ_ONLY_TEST" | "REFERENCE_DOC" | "EXAMPLE_PATTERN";
+
+export interface PackageStructure {
+  readonly newFile: string;
+  readonly directory: string;
+  /** Existing files in the directory (names only, capped); no content is included. */
+  readonly existingFiles: readonly string[];
+}
 
 export interface SelectedContextFile {
   readonly path: string;
@@ -37,6 +50,7 @@ export interface ContextRecord {
   readonly QUERY_TERMS: readonly string[];
   readonly FILES_SELECTED: readonly SelectedContextFile[];
   readonly FILES_REJECTED: readonly RejectedContextFile[];
+  readonly PACKAGE_STRUCTURE: readonly PackageStructure[];
   readonly TOKEN_ESTIMATE: number;
   readonly LIMITS: ContextLimits;
 }
@@ -54,6 +68,105 @@ function relevance(file: RepoFileEntry, terms: ReadonlySet<string>): { score: nu
   for (const part of splitIdentifier(file.path)) if (terms.has(part)) { score += 4; hits.add(part); }
   for (const name of file.exports) for (const part of splitIdentifier(name)) if (terms.has(part)) { score += 2; hits.add(part); }
   return { score, hits: [...hits].sort() };
+}
+
+const isTestPath = (path: string): boolean => /\.test\.[cm]?[jt]sx?$/i.test(path);
+const baseTerms = (path: string): string[] => splitIdentifier(posix.basename(path).replace(/\.test(?=\.)/i, "").replace(/\.[^.]+$/, ""));
+const isContractPath = (path: string): boolean => /(^|\/)contracts?\/|(^|\/)types?\.[cm]?ts$/.test(path);
+
+/**
+ * "No implementation file exists yet" is not "no useful context exists". For every approved file that is absent at the
+ * revision, selects a few read-only pattern examples: neighbouring utility-like modules (widening from the directory to the
+ * package to name-related modules), one contract or type they import, and one test convention. Each selection states why.
+ */
+function selectNewFileExamples(
+  index: RepositoryIndex,
+  order: WorkOrder,
+  limits: ContextLimits,
+  closure: ReadonlyMap<string, string> | undefined,
+  selected: SelectedContextFile[],
+  rejected: RejectedContextFile[],
+  trySelect: (path: string, role: ContextRole, why: string, score: number) => void,
+): PackageStructure[] {
+  const byPath = new Map(index.files.map((file) => [file.path, file]));
+  const newFiles = order.ALLOWED_SCOPE.filter((entry) => !entry.endsWith("/") && !byPath.has(entry)).sort((a, b) => Number(isTestPath(a)) - Number(isTestPath(b)) || a.localeCompare(b));
+  const structure: PackageStructure[] = [];
+  const maxExamples = limits.maxExamples ?? 0;
+  let examples = 0;
+  const neighbours: string[] = [];
+  const rejectOnce = (path: string, why: string) => {
+    if (!rejected.some((item) => item.path === path) && !selected.some((item) => item.path === path)) rejected.push({ path, why });
+  };
+  const usable = (file: RepoFileEntry): boolean => {
+    const reason = protectedMatch(file.path, closure);
+    if (reason) {
+      rejectOnce(file.path, `example candidate is protected (${reason.category}): ${reason.reason}`);
+      return false;
+    }
+    return !inScope(order, file.path) && !order.PROHIBITED_SCOPE.some((entry) => file.path === entry || file.path.startsWith(entry));
+  };
+  const example = (path: string, why: string): boolean => {
+    if (selected.some((item) => item.path === path)) return false;
+    if (examples >= maxExamples) {
+      rejectOnce(path, `example cap of ${maxExamples} reached`);
+      return false;
+    }
+    const before = selected.length;
+    trySelect(path, "EXAMPLE_PATTERN", why, 0);
+    if (selected.length === before) return false;
+    examples += 1;
+    return true;
+  };
+
+  for (const target of newFiles) {
+    const directory = posix.dirname(target);
+    const targetTerms = new Set(baseTerms(target));
+    const overlap = (file: RepoFileEntry) => baseTerms(file.path).filter((term) => targetTerms.has(term)).length;
+    structure.push({ newFile: target, directory, existingFiles: index.files.filter((file) => posix.dirname(file.path) === directory).map((file) => file.path).slice(0, 40) });
+
+    if (!isTestPath(target)) {
+      const utilityLike = (file: RepoFileEntry) => file.kind === "SOURCE" && file.exports.length > 0 && file.bytes <= MAX_EXAMPLE_BYTES;
+      const rank = (a: RepoFileEntry, b: RepoFileEntry) => overlap(b) - overlap(a) || a.imports.length - b.imports.length || a.bytes - b.bytes || a.path.localeCompare(b.path);
+      const tiers: [string, (file: RepoFileEntry) => boolean][] = [
+        [`neighbouring module in ${directory}/`, (file) => posix.dirname(file.path) === directory],
+        [`module in the same package (${byPath.get(target)?.module ?? directory.split("/").slice(0, 2).join("/")})`, (file) => file.path.startsWith(`${directory.split("/").slice(0, 2).join("/")}/`)],
+        ["representative utility module with a related name", (file) => overlap(file) > 0 && file.imports.length <= 2],
+        [`representative self-contained module in ${directory.split("/")[0] ?? directory}/`, (file) => file.path.startsWith(`${directory.split("/")[0] ?? directory}/`) && file.imports.length <= 1 && file.bytes >= 500 && file.bytes <= 8_000],
+      ];
+      const chosen: string[] = [];
+      for (const [label, inTier] of tiers) {
+        if (chosen.length >= 2) break;
+        const candidates = index.files.filter((file) => file.kind === "SOURCE" && inTier(file) && !chosen.includes(file.path));
+        for (const file of candidates) {
+          if (!utilityLike(file) && posix.dirname(file.path) === directory && !protectedMatch(file.path, closure)) rejectOnce(file.path, `not a representative example (${file.bytes} bytes, ${file.exports.length} exports)`);
+        }
+        for (const file of candidates.filter(utilityLike).filter(usable).sort(rank)) {
+          if (chosen.length >= 2) break;
+          if (example(file.path, `${label} for new file ${target}: ${file.exports.length} export(s), ${file.imports.length} local import(s), ${file.bytes} bytes; shows module and export conventions (read-only)`)) chosen.push(file.path);
+        }
+      }
+      neighbours.push(...chosen);
+      const contract = chosen.flatMap((path) => (byPath.get(path)?.imports ?? []).map((dependency) => ({ path, dependency }))).find(({ dependency }) => isContractPath(dependency) && byPath.get(dependency) && usable(byPath.get(dependency) as RepoFileEntry));
+      if (contract) example(contract.dependency, `contract/type imported by example ${contract.path}; one hop only (read-only)`);
+      continue;
+    }
+
+    const fromNeighbour = neighbours
+      .flatMap((path) => (index.testsBySource[path] ?? []).map((test) => ({ path, test })))
+      .map((item) => ({ ...item, file: byPath.get(item.test) }))
+      .filter((item): item is { path: string; test: string; file: RepoFileEntry } => item.file !== undefined && usable(item.file))
+      .sort((a, b) => a.file.bytes - b.file.bytes || a.test.localeCompare(b.test))[0];
+    if (fromNeighbour) {
+      example(fromNeighbour.test, `test convention for new test ${target}: existing test of example ${fromNeighbour.path} (read-only)`);
+      continue;
+    }
+    const sameDirectory = index.files
+      .filter((file) => file.kind === "TEST" && posix.dirname(file.path) === directory && file.bytes <= MAX_EXAMPLE_BYTES)
+      .filter(usable)
+      .sort((a, b) => overlap(b) - overlap(a) || a.bytes - b.bytes || a.path.localeCompare(b.path))[0];
+    if (sameDirectory) example(sameDirectory.path, `test convention for new test ${target}: smallest unprotected test in ${directory}/ (${sameDirectory.bytes} bytes; read-only)`);
+  }
+  return structure;
 }
 
 /**
@@ -114,6 +227,8 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
     }
   }
 
+  const structure = selectNewFileExamples(index, order, limits, closure, selected, rejected, trySelect);
+
   const docs = index.docs
     .map((doc) => ({ doc, score: doc.keywords.filter((word) => terms.has(word)).length }))
     .filter((item) => item.score >= 2)
@@ -134,7 +249,8 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
     INDEX_HASH: index.indexHash,
     QUERY_TERMS: [...terms].sort(),
     FILES_SELECTED: selected,
-    FILES_REJECTED: rejected.sort((a, b) => a.path.localeCompare(b.path)),
+    FILES_REJECTED: rejected.filter((item) => !selected.some((chosen) => chosen.path === item.path)).sort((a, b) => a.path.localeCompare(b.path)),
+    PACKAGE_STRUCTURE: structure,
     TOKEN_ESTIMATE: tokens,
     LIMITS: limits,
   };
@@ -143,7 +259,8 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
 /** The executor receives the work order as a goal plus restrictions; the context record names the files it should read first. */
 export function executorGoalFor(order: WorkOrder, context: ContextRecord): { readonly goal: string; readonly restrictions: readonly string[] } {
   const editable = context.FILES_SELECTED.filter((item) => item.role === "EDITABLE").map((item) => item.path);
-  const readOnly = context.FILES_SELECTED.filter((item) => item.role !== "EDITABLE").map((item) => item.path);
+  const readOnly = context.FILES_SELECTED.filter((item) => item.role !== "EDITABLE" && item.role !== "EXAMPLE_PATTERN").map((item) => item.path);
+  const examples = context.FILES_SELECTED.filter((item) => item.role === "EXAMPLE_PATTERN").map((item) => item.path);
   const goal = [
     order.GOAL,
     "",
@@ -158,6 +275,7 @@ export function executorGoalFor(order: WorkOrder, context: ContextRecord): { rea
     `Change at most ${order.MAX_FILES} files.`,
     ...(editable.length ? [`Start with: ${editable.join(", ")}`] : []),
     ...(readOnly.length ? [`Read-only context: ${readOnly.join(", ")}`] : []),
+    ...(examples.length ? [`Pattern examples for the new files (read-only, never modify): ${examples.join(", ")}`] : []),
     "Do not modify, delete or weaken existing tests; add new tests for new behaviour.",
     "Do not touch security, authentication, approval, audit, secrets, configuration or frozen files.",
   ];
