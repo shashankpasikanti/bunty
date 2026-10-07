@@ -202,11 +202,12 @@ describe("h2b REM-002 worktree-safe repository index", () => {
       assert.equal(isolated.revision, "WORKING_TREE");
       assert.deepEqual(semantic(isolated), semantic(healthy), "same paths, kinds, imports, exports, frozen/protected flags, tests and docs as Git");
 
-      writeFiles(worktree, { ".env": "OPENROUTER_API_KEY=sk-h2b-should-never-be-read\n" });
+      const fakeKey = `sk-${"h2b".repeat(10)}`;
+      writeFiles(worktree, { ".env": `OPENROUTER_API_KEY=${fakeKey}\n` });
       const withSecret = await buildRepositoryIndex(worktree, "HEAD", { allowWorkingTreeFallback: true });
       const secret = withSecret.files.find((file) => file.path === ".env");
       assert.equal(secret?.securitySensitive, true);
-      assert.ok(!JSON.stringify(withSecret).includes("sk-h2b-should-never-be-read"), "secret content is never read into the index");
+      assert.ok(!JSON.stringify(withSecret).includes(fakeKey), "secret content is never read into the index");
     } finally {
       rmSync(worktree, { recursive: true, force: true });
       await runGit(["worktree", "prune"], repo.root);
@@ -228,7 +229,7 @@ describe("h2b REM-003 hard approved-path enforcement", () => {
     for (const traversal of ["../outside.ts", "packages/ui/../../x.ts", "/etc/passwd", "C:/Windows/x.ts", "packages\\ui\\..\\..\\x.ts", ""]) {
       assert.deepEqual(approvedPathViolations(order, [traversal]).map((item) => item.code), ["PATH_TRAVERSAL"], traversal);
     }
-    for (const protectedPath of ["packages/ui/src/mission-http.ts", ".env", "packages/security/src/auth.ts", "services/self-development/src/path-enforcement.ts"]) {
+    for (const protectedPath of ["packages/ui/src/mission-http.ts", ".env", "packages/security/src/auth.ts", "services/self-development/src/path-enforcement.ts", "tests/h2b-self-development-remediation.test.ts"]) {
       assert.deepEqual(approvedPathViolations(order, [protectedPath]).map((item) => item.code), ["PROTECTED_PATH"], protectedPath);
     }
     const directoryOrder = durationOrder({ allowedScope: ["tests/"], prohibitedScope: ["tests/private/"] });

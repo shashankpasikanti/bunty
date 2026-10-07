@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 READY_FOR_APPROVAL (not run)
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -21,12 +21,14 @@ BUNTY can now plan, implement, test, repair and review a bounded change to a reg
 | Item | Module | What it does |
 |---|---|---|
 | BSD-001 | `work-order.ts` | 15-field `WorkOrder` (`WORK_ID` … `STATUS`). `validateWorkOrder()` fails closed: scope must be inside the project feature scope and must neither be nor contain a protected path; `RISK_LEVEL HIGH` is refused; `REQUIRES_HUMAN_APPROVAL` must be `true`; budgets are capped. Only legal status transitions are allowed. |
-| BSD-002 | `repo-index.ts` | Deterministic index of a committed revision through `git ls-tree` and one `git cat-file --batch`. Records modules, imports, exports, tests per source (following barrels), docs with keywords, and frozen, protected and security-sensitive flags. Written to `artifacts/self-dev/index/<rev>.json`. The working tree is never read. |
-| BSD-003 | `context-builder.ts` | `CONTEXT_ID` record listing each selected file with its role (`EDITABLE`, `READ_ONLY_DEPENDENCY`, `READ_ONLY_TEST`, `REFERENCE_DOC`), why it was selected and its token cost. Every rejected candidate has a reason. Hard caps on files, tokens and docs. |
+| BSD-002 | `repo-index.ts` | Deterministic index of a committed revision through `git ls-tree` and one `git cat-file --batch`. Records modules, imports, exports, tests per source (following barrels), docs with keywords, and frozen, protected and security-sensitive flags. Written to `artifacts/self-dev/index/<rev>.json`. By default the working tree is never read and an unresolvable revision fails closed; only an explicit `allowWorkingTreeFallback` for `HEAD` indexes the checked-out files (`source: WORKING_TREE`, secret file contents never read) when Git metadata is unreachable, as in a worktree mounted into the Docker sandbox (REM-002). |
+| BSD-003 | `context-builder.ts` | `CONTEXT_ID` record listing each selected file with its role (`EDITABLE`, `READ_ONLY_DEPENDENCY`, `READ_ONLY_TEST`, `REFERENCE_DOC`, `EXAMPLE_PATTERN`), why it was selected and its token cost. Every rejected candidate has a reason. Hard caps on files, tokens, docs and examples. Approved files that do not exist yet get read-only pattern examples and a `PACKAGE_STRUCTURE` record (REM-004). |
 | BSD-004 | `protected-boundary.ts` | `PROTECTED_CHANGE = DENY`. Pre-flight scope check plus post-diff check using `git diff --name-status -M` from the base and untracked files. Denies edits, deletes and renames whose source or target is protected, edits to files imported by protected files, and added lines that reference protected identifiers. No grants exist. |
 | BSD-005 | `change-package.ts` | `PATCH_ID`, `WORK_ID`, `BASE_REVISION`, `BRANCH`, per-file stats, `LINES_ADDED`, `LINES_REMOVED`, `patchSha256`. A patch that would need secret redaction is rejected, never silently altered. |
 | BSD-006 | `verification.ts` | BUNTY re-runs checks itself in the worktree via the executor sandbox. Exact allow-list: `npm run typecheck`, `npm test` (includes the h1f/h1g Phase 3 suites), `npm run security`, and `npm run web:build` only when `apps/web` changes. Lint is `NOT_CONFIGURED`. Named `TEST_REQUIREMENTS` must pass in a focused run; test integrity is compared against the base. Each run has a `TEST_RUN_ID`. |
-| BSD-007 | `anti-thrashing.ts` | Another attempt is allowed only when failures changed, the patch is materially different (changed-line similarity below 0.85), and repair and model budget remain. A boundary denial, a terminal executor outcome or exhaustion sets `HUMAN_REVIEW_REQUIRED` and halts. Executor `maxRetries` and `maxModelCalls` come from the work order. |
+| BSD-007 | `anti-thrashing.ts` | Another attempt is allowed only when failures changed, the patch is materially different (changed-line similarity below 0.85), and repair and model budget remain. A boundary denial, a terminal executor outcome or exhaustion sets `HUMAN_REVIEW_REQUIRED` and halts. Executor `maxRetries` and `maxModelCalls` come from the work order. `PATH_REJECTED` is a repairable outcome that goes through the same rules. |
+| REM-003 | `path-enforcement.ts` | Exact approved-path enforcement. `PathEnforcingModelAdapter` wraps the coding model and rejects any proposal that names an unapproved, traversing, protected or prohibited path before the executor can apply it. After the run, `checkApprovedChangeSet` denies any worktree change outside `ALLOWED_SCOPE`, and any rename or delete. Both are ledgered as `PATH_REJECTED` and fed back as a bounded repair; a protected or traversing path stops the run. The independent reviewer still checks scope. |
+| REM-001 | `cli-input.ts` | Structured work-order input (`--input <file.json>`) with a strict schema, an `INPUT_SHA256` over the canonical input, and fail-closed `SHELL_ARGUMENT_MUTATION` detection of `cmd.exe` caret escapes in text flags. Corrupted input is refused, never stripped. |
 | BSD-008 | `change-review.ts` | Deterministic `REVIEW_ID` verdict `PASS`, `CHANGES_REQUIRED` or `REJECT` over scope, prohibited paths, `MAX_FILES`, boundary, named-test coverage, BUNTY's own verification (bound to the same `PATCH_ID`), test integrity, trivial or edited assertions, duplicate exports and changed-line complexity. It never receives the executor's verdict. |
 | BSD-009 | `approval-gate.ts` | Policy constants below. The implementer is `USR-SELFDEVIMPLEMENTER` / `SVC-SELFDEVIMPLEMENTER` with `DEVELOPER` only, scoped to the work-order project. A decision needs a human with project-scoped `APPROVAL_GRANT` who is not the implementer and not a service principal, a matching `PATCH_ID` and `patchSha256`, review `PASS`, an unchanged worktree and repository `HEAD == BASE_REVISION`. Approval creates `COMMIT_ID` on `bunty/accepted/<WORK-ID>` with `BASE_REVISION` as parent. `HEAD` and the current branch are verified unchanged. |
 | BSD-010 | `audit-ledger.ts` | Append-only, hash-chained JSONL at `artifacts/self-dev/<WORK-ID>/ledger.jsonl`, linking `WORK_ID`, `PLAN_ID`, `CONTEXT_ID`, `PATCH_ID`, `TEST_RUN_ID`, `REVIEW_ID`, `APPROVAL_ID` and `COMMIT_ID`. Every string is sanitized; secret-named keys are redacted. `verifyLedger()` detects edits, gaps and reordering, and appending onto a tampered ledger is refused. |
@@ -60,7 +62,7 @@ Each rule has a reason in `BOUNDARY_RULES`.
 | PRODUCTION_CONFIG | `package.json`, `package-lock.json`, `tsconfig*.json`, `next.config.*`, Docker/compose and deployment files, `.github/`, the engineering pack |
 | CONNECTOR_TOOL_AUTHORITY | `packages/contracts/src/tool-contracts.ts`, `services/sandbox/` |
 | AUDIT | `packages/database/`, `packages/observability/` |
-| SECURITY_GATE | `scripts/`, security and gate test suites (`tests/h1a-`, `h1b-`, `h1d-`, `h1f-`, `h1g-`, `h2a-`, adversarial, gateway, security architecture), `docs/security/`, `docs/status/`, `docs/audit/`, agent instruction files |
+| SECURITY_GATE | `scripts/`, security and gate test suites (`tests/h1a-`, `h1b-`, `h1d-`, `h1f-`, `h1g-`, `h2a-`, `h2b-`, adversarial, gateway, security architecture), `docs/security/`, `docs/status/`, `docs/audit/`, agent instruction files |
 | APPROVAL_POLICY | Any file whose name combines approval/auth/rbac/permission with policy/guard/gate |
 | EXECUTOR / SELF_DEVELOPMENT / MODEL_ROUTING / JEV | `test-fixtures/`, `services/self-development/`, `intelligence/`, any `*jev*` file |
 | PROTECTED_DEPENDENCY | Files reachable through local imports from protected files (11 on the current revision, including `packages/ui/src/index.ts` and `packages/language/src/index.ts`) |
@@ -68,13 +70,16 @@ Each rule has a reason in `BOUNDARY_RULES`.
 
 ## CLI
 
-`npm run self-dev` builds, then runs `scripts/self-dev.mjs`. Production identity is fail-closed, so the CLI refuses to run unless `BUNTY_AUTH_MODE=development` is set in the shell. `--as` names the human.
+Run `npm run build` first. `npm run self-dev` is exactly `node scripts/self-dev.mjs`; prefer calling `node` directly. Production identity is fail-closed, so the CLI refuses to run unless `BUNTY_AUTH_MODE=development` is set in the shell. `--as` names the human.
 
 ```text
-npm run self-dev -- plan   --as USR-... --project PRJ-PHASE1000 --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name"
-npm run self-dev -- run    --as USR-... --work WORK-...
-npm run self-dev -- decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT
+node scripts/self-dev.mjs plan --dry-run --input work-order.json
+node scripts/self-dev.mjs plan   --as USR-... --input work-order.json
+node scripts/self-dev.mjs run    --as USR-... --work WORK-...
+node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT
 ```
+
+`work-order.json` holds `goal`, `project`, `criteria`, `scope`, `tests` and optional `prohibited`, `maxFiles`, `maxRepairs`, `risk`. Unknown fields are rejected. `plan` prints `INPUT_SHA256` and stores the received input as `input.json`, so the human can confirm that what BUNTY received is what was written. Text flags (`--goal`, `--criteria`, …) still work but are refused with `SHELL_ARGUMENT_MUTATION` when they carry `cmd.exe` caret escapes.
 
 `plan` makes no model call. `run` stops at `PROPOSED` or `HUMAN_REVIEW_REQUIRED`. `decide` is the only path to `bunty/accepted/<WORK-ID>`; merging stays a manual action.
 
@@ -95,12 +100,15 @@ npm run self-dev -- decide --as USR-... --roles REVIEWER --work WORK-... --decis
 - router tiers and Jev refusal;
 - two end-to-end runs: one reaches `PROPOSED` and is approved, and one thrashes and stops with `HUMAN_REVIEW_REQUIRED`.
 
+`tests/h2b-self-development-remediation.test.ts` (14 tests, registered in `npm test`, protected as `SECURITY_GATE`) covers the BSD-012 Run 1 remediation; see below.
+
 ## Regression
 
 - `npm run check`: PASS (typecheck, 266 tests with 0 failures, security gate).
 - `npm run web:build`: PASS.
 - `npm run ui:validate`: all 13 functional and viewport checks PASS, including the golden flow, approval consistency, action-API rejections, Ops interactions, the inert-control audit, and the 1920/1536/1440/1366/tablet viewports. The final mobile viewport could not load: Chromium reported `net::ERR_INSUFFICIENT_RESOURCES`, with about 500 MB of physical memory free on the host. Earlier attempts timed out on a cold dev server while routes compiled. A direct probe against a warm server confirmed that the mission event stream and the page update work. No web runtime code changed in Phase 4; the only shared change is a type-only addition to `packages/contracts/src/ids.ts`.
 - No frozen files changed since `4bfb5ad`, and all 12 tags are preserved.
+- After REM-001 to REM-004: `npm run check` PASS (typecheck, 280 tests with 0 failures including h1f/h1g, h2a 29/29 and h2b 14/14, security gate). `web:build` and `ui:validate` were not re-run because no web code changed; the earlier `ui:validate` mobile-viewport `ERR_INSUFFICIENT_RESOURCES` remains recorded as an environmental limitation, not a pass.
 
 ## Limitations
 
@@ -113,6 +121,45 @@ npm run self-dev -- decide --as USR-... --roles REVIEWER --work WORK-... --decis
 - **CHEAP tier.** It is `UNAVAILABLE`; no local model is configured.
 - **Identity and storage.** Development identity only, with no production IdP. The ledger is a local file, not immutable storage.
 
-## BSD-012 (not run)
+## BSD-012 Run 1: FAIL
 
-BSD-012 is a single controlled self-build demonstration on `PRJ-PHASE1000`. It requires explicit human approval before `run`; see the Phase 4 report for the proposed feature.
+BSD-012 Run 1 ran on 2026-10-07 after explicit human approval and is a genuine FAIL. BUNTY rejected its own patch, and the human approval gate was never reached. The result stands and is not reinterpreted.
+
+| Evidence | Value |
+|---|---|
+| Feature | `formatDuration` helper; approved scope `packages/ui/src/duration-format.ts`, `tests/duration-format.test.ts` |
+| WORK_ID | `WORK-0301332F717D5A109C` |
+| PLAN_ID | `PLAN-BC74959081D944A7D8` |
+| CONTEXT_ID | `CTX-131A26D980FEAFCF3B` |
+| PATCH_ID | `PATCH-F87E604205871C281A` |
+| TEST_RUN_ID | `TRUN-67261C37B0DED855F4` |
+| REVIEW_ID / result | `REV-19196D8F1770CC18BA` / `REJECT` |
+| APPROVAL_ID / COMMIT_ID | none (not proposed) |
+| Final status | `HUMAN_REVIEW_REQUIRED` |
+| Model | `anthropic/claude-sonnet-5.5` via OpenRouter; 1 call; 17,372 input / 1,687 output tokens (about $0.05) |
+| Worktree | `artifacts/executor/worktrees/RUN-SDA2651708E046DC06`, branch `bunty/run-sda2651708e046dc06` (preserved) |
+| Ledger | `artifacts/self-dev/WORK-0301332F717D5A109C/ledger.jsonl`, 9 hash-chained entries, verifies intact |
+| Logs | `artifacts/bsd012-plan.log`, `artifacts/bsd012-run.log` |
+
+Causes:
+
+1. **Windows argument corruption.** `npm run self-dev -- plan …` ran a `cmd.exe` chain that began with a `.cmd` program, which left `^` escapes in the stored goal, acceptance criteria and test names. The model received a garbled goal and the named-test check could never match.
+2. **Wrong file names.** The model created `format-duration.ts` and `format-duration.test.ts` instead of the approved `duration-format.*`. Only the independent review caught it.
+3. **Index test outside a normal repository.** "indexes the BUNTY repository" read Git `HEAD`, which cannot be resolved in an executor worktree mounted into Docker (`fatal: not a git repository`), so `npm test` failed regardless of the patch.
+
+Also observed: the context builder selected no files, because no existing code matched a task that only creates new files.
+
+Mechanisms that worked and are preserved: protected boundary (ALLOW, 0 violations), independent review (REJECT), anti-thrashing (stopped after attempt 1), isolated worktree, security regression (PASS), audit ledger and model budget.
+
+## BSD-012 Run 1 remediation (REM-001 to REM-004)
+
+Human approval covered only these four harness repairs. It is not approval for a second BSD-012 run, and none was made.
+
+| Item | Change | Evidence |
+|---|---|---|
+| REM-001 Windows input integrity (`91d52e2`) | `npm run self-dev` is now `node scripts/self-dev.mjs`, which removes the corrupting `cmd.exe` chain. Structured JSON input via `--input`, `INPUT_SHA256`, and a fail-closed `SHELL_ARGUMENT_MUTATION` refusal for caret-escaped text flags. | h2b runs the real transport: a temporary npm script `npm --version && node <cli>` reproduces Run 1. Text flags are refused, and `--input` arrives with an identical hash and identical content. The exact Run 1 strings are detected, and `2^10` is not a false positive. |
+| REM-002 worktree-safe index (`a346d81`) | Index records `source: GIT` or `WORKING_TREE`. The default stays fail-closed; the opt-in fallback applies only to `HEAD`. The original test keeps its four assertions and additionally asserts `source: GIT` when `HEAD` resolves. | `NORMAL_REPOSITORY = PASS` and `ISOLATED_WORKTREE = PASS` in h2b; the fallback has the same semantics as the Git index and never reads `.env` contents. Docker evidence (`artifacts/rem002-docker.log`, `artifacts/rem002-docker-evidence.json`): inside the container `git` reports `fatal: not a git repository`, yet the Run 1 failing test and both REM-002 tests pass (3/3). |
+| REM-003 approved-path enforcement (`ebb42de`) | Proposal-time guard plus worktree change-set check (see design table). Exact-path restriction text for the model. The reviewer is unchanged. | h2b: exact paths, Run 1 names, unexpected new file, rename (both directions), delete, traversal (six forms), protected and prohibited paths, approved path and directory scopes. End to end: a wrong-then-right model reaches `PROPOSED` with the rejection ledgered before any patch; a repeated wrong path stops at `HUMAN_REVIEW_REQUIRED`. Usage counts the rejected calls. |
+| REM-004 new-file context (`36e3568`) | For approved files absent at the revision, up to 4 read-only `EXAMPLE_PATTERN` files: up to 2 utility-like modules (same directory, same package, related name, then a small self-contained module in the same top-level area), one contract or type they import, and one test convention (a test of a chosen example, else the closest small test in the target directory), plus `PACKAGE_STRUCTURE`. Protected candidates are never selected and are rejected with their reason. | h2b: deterministic, caps hold, reasons recorded, protected and oversized candidates rejected, no file both selected and rejected, existing-file orders unchanged. On this repository the duration order now gets `packages/errors/src/index.ts` and its test (about 1,400 tokens) instead of nothing; `packages/contracts/src/ids.ts` is rejected as a protected dependency. |
+
+`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`. `SELF_BUILD_READY = NO`. A rerun needs a new, explicit human approval.

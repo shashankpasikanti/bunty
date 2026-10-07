@@ -53,14 +53,17 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. BSD-012 is `READY_FOR_APPROVAL` and has not been run. `SELF_BUILD_READY = NO` until BSD-012 passes.
+Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`.** `SELF_BUILD_READY = NO` until BSD-012 passes.
+
+- BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
+- Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks. No BSD-012 rerun has been made; a rerun needs new human approval.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
 - Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
 - No frozen file changed. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
 - Regression results:
-  - `npm run check` passes: 266 tests, 0 failures.
+  - `npm run check` passes: 280 tests, 0 failures, after the BSD-012 Run 1 remediation (266 before it).
   - `web:build` passes.
   - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
 
@@ -210,7 +213,7 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Cross-machine restore not proven; local temporary-copy portability simulation passes.
 - Real external MCP server compatibility not proven.
 - Phase 3 capabilities not started.
-- BSD-012 controlled self-build demonstration awaits human approval.
+- BSD-012 controlled self-build demonstration: Run 1 FAIL; remediation done; a rerun awaits human approval.
 
 ## Known Accepted Limitations
 
@@ -258,6 +261,6 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 ## Next Approved Action
 
-Recommended next action: a human decides whether to approve the proposed BSD-012 controlled self-build demonstration.
+Recommended next action: a human reviews the BSD-012 Run 1 remediation and decides whether to approve a BSD-012 rerun.
 
-Do not run BSD-012 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.
+Do not rerun BSD-012 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.
