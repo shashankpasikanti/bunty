@@ -56,14 +56,20 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`.** `SELF_BUILD_READY = NO` until BSD-012 passes.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
-- Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks. No BSD-012 rerun has been made; a rerun needs new human approval.
+- Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
+- BSD-012 Run 2 (`WORK-F58158C70E4B0B4F87`, executor run `RUN-SDB27896B0496BD8D8`) is a genuine FAIL. The executor baseline ran the whole suite as one `npm test` in Docker, hit the 10-minute timeout, and stopped as `INCONCLUSIVE` before any model call (0 calls). The order ended `HUMAN_REVIEW_REQUIRED`, and its ledger (8 entries) verifies. Run 1 evidence is untouched.
+- REM-005 staged validation is implemented and passes on the host. It adds a Docker baseline attestation per revision (Stage 0) and Stage 1 security and related shards in the executor. Stages 2 and 3 add targeted selection with conservative fallback to full, and the 9 Phase 3 security suites always run. Stage 4 is a mandatory complete sharded `FULL_REGRESSION` before any proposal, bound to the patch and the attestation in review. Stage 5 records the evidence in the ledgers. A resource preflight returns `ENVIRONMENT_RESOURCE_BLOCKED` (never PASS or FAIL) on inadequate memory or disk.
+  - The approved frozen change touched 5 executor files; it is opt-in, and without it the executor is unchanged.
+  - REM-005 Docker evidence is `ENVIRONMENT_RESOURCE_BLOCKED`: 874 MB of free physical memory against a 2,048 MB minimum.
+- BSD-011 model tiering is a design document only (`docs/self-development/BSD_011_MODEL_TIERING_DESIGN.md`); routing code is unchanged.
+- No BSD-012 Run 3 has been made. Run 3 needs new human approval, and Docker evidence that passes on a host where the preflight is `OK`.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
 - Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
-- No frozen file changed. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
+- The only frozen-file changes are the REM-005 opt-in hook in `services/engineering-executor/src/` (`types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts`, `feature-verifier.ts`), approved by the human. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
 - Regression results:
-  - `npm run check` passes: 280 tests, 0 failures, after the BSD-012 Run 1 remediation (266 before it).
+  - `npm run check` passes: 301 tests, 0 failures, after REM-005 (280 after REM-001 to REM-004, 266 before them).
   - `web:build` passes.
   - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
 
@@ -213,7 +219,7 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Cross-machine restore not proven; local temporary-copy portability simulation passes.
 - Real external MCP server compatibility not proven.
 - Phase 3 capabilities not started.
-- BSD-012 controlled self-build demonstration: Run 1 FAIL; remediation done; a rerun awaits human approval.
+- BSD-012 controlled self-build demonstration: Run 1 FAIL, Run 2 FAIL (baseline timeout). REM-001 to REM-005 are done. Run 3 awaits human approval and REM-005 Docker evidence, which is currently `ENVIRONMENT_RESOURCE_BLOCKED` on this host's free memory.
 
 ## Known Accepted Limitations
 
@@ -261,6 +267,9 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 ## Next Approved Action
 
-Recommended next action: a human reviews the BSD-012 Run 1 remediation and decides whether to approve a BSD-012 rerun.
+Recommended next action:
 
-Do not rerun BSD-012 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.
+1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
+2. A human then reviews REM-005 and decides whether to approve BSD-012 Run 3.
+
+Do not run BSD-012 Run 3 without that approval. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.

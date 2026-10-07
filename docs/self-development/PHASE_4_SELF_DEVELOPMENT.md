@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-011 model tiering DESIGN ONLY; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -62,7 +62,7 @@ Each rule has a reason in `BOUNDARY_RULES`.
 | PRODUCTION_CONFIG | `package.json`, `package-lock.json`, `tsconfig*.json`, `next.config.*`, Docker/compose and deployment files, `.github/`, the engineering pack |
 | CONNECTOR_TOOL_AUTHORITY | `packages/contracts/src/tool-contracts.ts`, `services/sandbox/` |
 | AUDIT | `packages/database/`, `packages/observability/` |
-| SECURITY_GATE | `scripts/`, security and gate test suites (`tests/h1a-`, `h1b-`, `h1d-`, `h1f-`, `h1g-`, `h2a-`, `h2b-`, adversarial, gateway, security architecture), `docs/security/`, `docs/status/`, `docs/audit/`, agent instruction files |
+| SECURITY_GATE | `scripts/`, security and gate test suites (`tests/h1a-`, `h1b-`, `h1d-`, `h1f-`, `h1g-`, `h2a-`, `h2b-`, `h2c-`, adversarial, gateway, security architecture), `docs/security/`, `docs/status/`, `docs/audit/`, agent instruction files |
 | APPROVAL_POLICY | Any file whose name combines approval/auth/rbac/permission with policy/guard/gate |
 | EXECUTOR / SELF_DEVELOPMENT / MODEL_ROUTING / JEV | `test-fixtures/`, `services/self-development/`, `intelligence/`, any `*jev*` file |
 | PROTECTED_DEPENDENCY | Files reachable through local imports from protected files (11 on the current revision, including `packages/ui/src/index.ts` and `packages/language/src/index.ts`) |
@@ -75,9 +75,13 @@ Run `npm run build` first. `npm run self-dev` is exactly `node scripts/self-dev.
 ```text
 node scripts/self-dev.mjs plan --dry-run --input work-order.json
 node scripts/self-dev.mjs plan   --as USR-... --input work-order.json
+node scripts/self-dev.mjs preflight [--project PRJ-PHASE1000]
+node scripts/self-dev.mjs attest --as USR-... [--project PRJ-PHASE1000] [--revision HEAD]
 node scripts/self-dev.mjs run    --as USR-... --work WORK-...
 node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT
 ```
+
+`preflight` reports resources and whether `HEAD` has a valid baseline attestation. `attest` runs Stage 0 (see REM-005). Both exit `3` for `ENVIRONMENT_RESOURCE_BLOCKED`. A `PRJ-PHASE1000` `run` refuses to start without adequate resources and a valid attestation for the base revision.
 
 `work-order.json` holds `goal`, `project`, `criteria`, `scope`, `tests` and optional `prohibited`, `maxFiles`, `maxRepairs`, `risk`. Unknown fields are rejected. `plan` prints `INPUT_SHA256` and stores the received input as `input.json`, so the human can confirm that what BUNTY received is what was written. Text flags (`--goal`, `--criteria`, …) still work but are refused with `SHELL_ARGUMENT_MUTATION` when they carry `cmd.exe` caret escapes.
 
@@ -100,7 +104,9 @@ node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... -
 - router tiers and Jev refusal;
 - two end-to-end runs: one reaches `PROPOSED` and is approved, and one thrashes and stops with `HUMAN_REVIEW_REQUIRED`.
 
-`tests/h2b-self-development-remediation.test.ts` (14 tests, registered in `npm test`, protected as `SECURITY_GATE`) covers the BSD-012 Run 1 remediation; see below.
+`tests/h2b-self-development-remediation.test.ts` (15 tests, registered in `npm test`, protected as `SECURITY_GATE`) covers the BSD-012 Run 1 remediation; see below.
+
+`tests/h2c-staged-validation.test.ts` (20 tests, registered in `npm test`, protected as `SECURITY_GATE`) covers REM-005 staged validation; see below.
 
 ## Regression
 
@@ -108,6 +114,7 @@ node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... -
 - `npm run web:build`: PASS.
 - `npm run ui:validate`: all 13 functional and viewport checks PASS, including the golden flow, approval consistency, action-API rejections, Ops interactions, the inert-control audit, and the 1920/1536/1440/1366/tablet viewports. The final mobile viewport could not load: Chromium reported `net::ERR_INSUFFICIENT_RESOURCES`, with about 500 MB of physical memory free on the host. Earlier attempts timed out on a cold dev server while routes compiled. A direct probe against a warm server confirmed that the mission event stream and the page update work. No web runtime code changed in Phase 4; the only shared change is a type-only addition to `packages/contracts/src/ids.ts`.
 - No frozen files changed since `4bfb5ad`, and all 12 tags are preserved.
+- After REM-005: `npm run check` PASS (typecheck, 301 tests with 0 failures across all 25 registered files, including executor-security 19/19, executor-v2 23/23, h2a 29/29, h2b 15/15, h2c 20/20, and the security gate). The frozen-file diff since `99c2d62` is limited to 5 of the 6 approved executor files.
 - After REM-001 to REM-004: `npm run check` PASS (typecheck, 280 tests with 0 failures including h1f/h1g, h2a 29/29 and h2b 14/14, security gate). `web:build` and `ui:validate` were not re-run because no web code changed; the earlier `ui:validate` mobile-viewport `ERR_INSUFFICIENT_RESOURCES` remains recorded as an environmental limitation, not a pass.
 
 ## Limitations
@@ -116,7 +123,7 @@ node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... -
 - **Barrels.** `packages/ui/src/index.ts` is a protected dependency, so a new module cannot be exported through it.
 - **Indirect references.** The check is lexical (an identifier list). Novel code that changes protected behaviour without naming a protected identifier relies on narrow scope, the dependency closure and human review.
 - **Base revision.** Approval requires repository `HEAD == BASE_REVISION`. Any new commit invalidates a pending proposal, which must be re-run.
-- **Self-repository verification time.** Verification of `PRJ-PHASE1000` runs the full suite and the security gate, which takes minutes. The executor enforces a 30-minute minimum runtime budget for this project.
+- **Self-repository verification time.** Verification of `PRJ-PHASE1000` runs the complete sharded regression (each file with its own timeout) and the security gate, which takes minutes. The executor enforces a 30-minute minimum runtime budget for this project. REM-005 removed the single-command bottleneck; the h2a/h2b end-to-end tests remain slow by design.
 - **Output capture.** The local sandbox captures up to 64 KB per command. Pass or fail uses exit codes, and named tests are confirmed in focused runs.
 - **CHEAP tier.** It is `UNAVAILABLE`; no local model is configured.
 - **Identity and storage.** Development identity only, with no production IdP. The ledger is a local file, not immutable storage.
@@ -162,4 +169,69 @@ Human approval covered only these four harness repairs. It is not approval for a
 | REM-003 approved-path enforcement (`ebb42de`) | Proposal-time guard plus worktree change-set check (see design table). Exact-path restriction text for the model. The reviewer is unchanged. | h2b: exact paths, Run 1 names, unexpected new file, rename (both directions), delete, traversal (six forms), protected and prohibited paths, approved path and directory scopes. End to end: a wrong-then-right model reaches `PROPOSED` with the rejection ledgered before any patch; a repeated wrong path stops at `HUMAN_REVIEW_REQUIRED`. Usage counts the rejected calls. |
 | REM-004 new-file context (`36e3568`) | For approved files absent at the revision, up to 4 read-only `EXAMPLE_PATTERN` files: up to 2 utility-like modules (same directory, same package, related name, then a small self-contained module in the same top-level area), one contract or type they import, and one test convention (a test of a chosen example, else the closest small test in the target directory), plus `PACKAGE_STRUCTURE`. Protected candidates are never selected and are rejected with their reason. | h2b: deterministic, caps hold, reasons recorded, protected and oversized candidates rejected, no file both selected and rejected, existing-file orders unchanged. On this repository the duration order now gets `packages/errors/src/index.ts` and its test (about 1,400 tokens) instead of nothing; `packages/contracts/src/ids.ts` is rejected as a protected dependency. |
 
-`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL`. `SELF_BUILD_READY = NO`. A rerun needs a new, explicit human approval.
+## BSD-012 Run 2: FAIL
+
+Run 2 ran on 2026-10-07 after a separate, explicit human approval for one controlled run. It is a genuine FAIL, and Run 1 remains recorded as `BSD_012_RUN_1 = FAIL`.
+
+| Evidence | Value |
+|---|---|
+| WORK_ID / CONTEXT_ID | `WORK-F58158C70E4B0B4F87` / `CTX-1B47B71613A7623FA8` |
+| Executor run | `RUN-SDB27896B0496BD8D8` (`artifacts/executor/evidence/RUN-SDB27896B0496BD8D8.json`); worktree preserved |
+| PLAN_ID / PATCH_ID / REVIEW_ID | none; the run stopped before any plan |
+| Final status | `HUMAN_REVIEW_REQUIRED`: executor `INCONCLUSIVE` on attempt 1 |
+| Model usage | 0 calls, 0 tokens, $0 |
+| Ledger | `artifacts/self-dev/WORK-F58158C70E4B0B4F87/ledger.jsonl`, 8 hash-chained entries, verifies intact (Run 1 ledger still verifies with 9) |
+| Logs | `artifacts/bsd012-run2-{input.json,dryrun.log,plan.log,run.log,evidence.txt}` |
+
+Cause: the executor's baseline ran BUNTY's whole suite as one `npm test` command in the Docker sandbox, and it hit the 10-minute command timeout. With no trustworthy baseline, the executor stopped (fail-closed) before calling the model. The suite also ran in full at least four times per mission (baseline, every attempt's regression, the verifier, and BUNTY's own verification). On this host that is about 45 minutes or more for one successful attempt, which is longer than the 40-minute tool budget. Growth of the suite, Docker bind-mount I/O and low free RAM made it worse. Nothing was compensated manually and no timeout was raised.
+
+## REM-005: staged validation
+
+Human approval (`full_rem005`) covered staged validation, including opt-in changes to 6 named frozen executor files. It is not approval for BSD-012 Run 3, and none was made. REM-005 is not solved by raising a timeout. Full regression stays mandatory before any proposal, and targeted testing only shortens the executor's inner loop.
+
+| Stage | Where | What runs |
+|---|---|---|
+| 0 Baseline attestation | `baseline-attestation.ts`, `self-dev attest` | Once per committed revision, in a fresh worktree in Docker: `npm run build`, every test file of the suite as its own shard (each with its own 10-minute timeout), then `npm run typecheck` and `npm run security`. Writes `artifacts/self-dev/attestations/<project>-<rev>.json` and appends `ATTESTED` to the hash-chained `attestations/ledger.jsonl`. |
+| 1 Fast baseline | executor (`deps.validation`) | After the attestation verifies, the executor runs the 9 Phase 3 security suites plus existing tests related to the approved scope, as shards, instead of the full suite. |
+| 2 Selection | `validation-plan.ts` | Per candidate, affected tests by reverse imports (closure of at most 25 files). Selection falls back to `FULL` for barrels, `packages/contracts/`, package or compiler configuration, scripts, shared test infrastructure, non-code changes, dynamic `import()`/`require`, a new source not imported by a changed test, an index that is not the committed base, or a test outside the manifest. A security suite missing from the manifest is refused (`SECURITY_SHARD_MISSING`). |
+| 3 Security | executor and verifier | The 9 security shards always run. `npm run security` runs in Stage 0 and Stage 4. |
+| 4 Full regression | `verification.ts` `FULL_REGRESSION` | Before any proposal, BUNTY runs the complete sharded regression: every manifest shard plus new test files. Each shard must pass, its count must be at least the attested count, and the total must be at least the attested total. This replaces the single `npm test` for `PRJ-PHASE1000` (fixture projects keep `TEST` unless they opt in). `change-review.ts` requires `FULL_REGRESSION` evidence bound to the `PATCH_ID`, the base revision and the attestation hash; without it the review is `REJECT`. |
+| 5 Evidence | ledgers | Attestation: revision, tree, manifest, package and lock hashes, sandbox image ID, Node version, per-shard exit, counts, duration and output hash, timestamps, preflight and body hash. Run ledger: `RESOURCE_PREFLIGHT`, `ATTESTATION_CHECKED`, `VALIDATION_PLANNED` and `VERIFIED` with `fullRegression`. |
+
+The test manifest (`test-manifest.ts`) is derived from the `package.json` `test` script: `npm run build` followed only by `node dist/tests/<name>.test.js` steps. Anything else is refused as `MANIFEST_UNPARSEABLE`.
+
+An attestation is invalid, and the run refuses to start (`BASELINE_ATTESTATION_INVALID`, order left `READY`, no model call), if any of these hold:
+
+- it is missing, has an unknown schema, or its body hash does not match;
+- its project, revision, tree, manifest, `package.json` or `package-lock.json` hash differs from the base;
+- its status is not `PASS`, a shard failed or timed out, shards are missing, or it recorded 0 tests;
+- the attestation ledger is broken or does not record this attestation;
+- the isolation differs, a `PRJ-PHASE1000` attestation was not produced in Docker, or the image ID or Node version differs.
+
+**Resource preflight** (`resource-preflight.ts`) requires:
+
+- free physical memory of at least 2,048 MB;
+- available commit memory of at least 4,096 MB;
+- Docker memory of at least the sandbox limit plus 512 MB (2,560 MB);
+- free disk of at least 5,120 MB.
+
+Environment variables can raise these thresholds but never lower them. A missing reading blocks. The preflight runs before `attest`, before a run and before Stage 4. When it fails, the result is `ENVIRONMENT_RESOURCE_BLOCKED` (CLI exit `3`): it is ledgered, it is never PASS or FAIL, and the order status is unchanged before a run. Before Stage 4, a block sets the order to `HUMAN_REVIEW_REQUIRED` with the patch neither passed nor failed. No product code adapts to low RAM.
+
+**Frozen executor change (approved).** The changes are in `types.ts`, `test-runner.ts` (`mergeShardRecords`), `tools.ts` (`runShards`), `executor.ts` and `feature-verifier.ts`. The executor `index.ts` needed no change.
+
+- Staged validation is opt-in through `ExecutorDeps.validation`. Without it the executor behaves exactly as before.
+- With it, the verifier labels a targeted regression honestly: the `FULL_REGRESSION` criterion is `NOT_MET` under `TARGETED`, with the note that the caller must run the complete regression. It compares test counts per file.
+- A shard that reports zero tests is recorded as a failure.
+- The orchestrator ignores any caller-supplied `validation` and builds it only from a verified attestation.
+
+**Evidence.**
+
+- h2c (20 tests) covers the manifest, preflight, selection, security shards, attestation creation and every invalidation case, and the shard merge.
+- It also runs a staged fixture work order end to end to `PROPOSED`. A recording sandbox proves that no single full-suite command ran, and the review binding is checked.
+- Further h2c cases cover the missing attestation, resource blocks before the run and before Stage 4, CLI exit `3`, and h2c protection.
+- Host `npm run check` passes (301 tests).
+- Docker evidence (`artifacts/rem005-docker-evidence.json`): `ENVIRONMENT_RESOURCE_BLOCKED`. The preflight measured 874 MB of free physical memory against a 2,048 MB minimum. `self-dev attest` refused to start, exited `3`, and ledgered the block. Attesting `HEAD`, Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission in Docker were not started; they need a host with enough free memory.
+
+Model tiering is a separate design-only document, [BSD_011_MODEL_TIERING_DESIGN.md](BSD_011_MODEL_TIERING_DESIGN.md). Routing code is unchanged, and no model is made universally required.
+
+`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL). `SELF_BUILD_READY = NO`. Run 3 needs a new, explicit human approval. It also needs the Docker evidence to pass on a host where the resource preflight is `OK`.

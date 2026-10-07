@@ -94,6 +94,43 @@
       "commits": ["91d52e2", "a346d81", "ebb42de", "36e3568"],
       "rerun_approved": false
     },
+    "bsd012_run2": {
+      "result": "FAIL",
+      "work_id": "WORK-F58158C70E4B0B4F87",
+      "context_id": "CTX-1B47B71613A7623FA8",
+      "executor_run_id": "RUN-SDB27896B0496BD8D8",
+      "plan_id": null,
+      "patch_id": null,
+      "review_id": null,
+      "final_status": "HUMAN_REVIEW_REQUIRED",
+      "executor_outcome": "INCONCLUSIVE",
+      "model_calls": 0,
+      "ledger_entries": 8,
+      "causes": [
+        "executor baseline ran the whole suite as one npm test command in Docker and hit the 10-minute command timeout",
+        "full suite ran at least four times per mission, exceeding the 40-minute tool budget on this host"
+      ]
+    },
+    "rem005_staged_validation": {
+      "status": "IMPLEMENTED / HOST_TESTED",
+      "stages": ["STAGE_0_DOCKER_ATTESTATION", "STAGE_1_SECURITY_AND_RELATED_SHARDS", "STAGE_2_TARGETED_SELECTION_WITH_FULL_FALLBACK", "STAGE_3_SECURITY_ALWAYS", "STAGE_4_MANDATORY_SHARDED_FULL_REGRESSION", "STAGE_5_LEDGERED_EVIDENCE"],
+      "full_regression_before_proposal": "MANDATORY",
+      "timeout_raised": false,
+      "frozen_files_changed": ["services/engineering-executor/src/types.ts", "services/engineering-executor/src/test-runner.ts", "services/engineering-executor/src/tools.ts", "services/engineering-executor/src/executor.ts", "services/engineering-executor/src/feature-verifier.ts"],
+      "frozen_change_approval": "full_rem005 (opt-in hook; default executor behaviour unchanged)",
+      "tests": { "h2c": "20/20", "npm_run_check": "PASS, 301 tests, 0 failures" },
+      "docker_evidence": "ENVIRONMENT_RESOURCE_BLOCKED",
+      "docker_preflight": { "free_physical_mb": 874, "min_free_physical_mb": 2048, "commit_available_mb": 8503, "docker_memory_mb": 3838, "disk_free_mb": 37923 },
+      "commits": ["a507ca1", "93c05cf", "12d6f57"]
+    },
+    "bsd011_model_tiering": {
+      "status": "DESIGN_ONLY",
+      "document": "docs/self-development/BSD_011_MODEL_TIERING_DESIGN.md",
+      "commit": "6cfd3b2",
+      "routing_changed": false,
+      "universal_model": "NONE"
+    },
+    "bsd012_run3": "NOT_RUN / AWAITING_APPROVAL",
     "policy": {
       "AUTO_IMPLEMENT": "ALLOWED",
       "AUTO_TEST": "ALLOWED",
@@ -104,7 +141,7 @@
       "PROTECTED_CHANGE": "DENY"
     },
     "accepted_change_target": "bunty/accepted/<WORK-ID> branch only; HEAD and current branch never move",
-    "frozen_files_changed": false,
+    "frozen_files_changed": "REM-005 approved opt-in hook only (5 executor files)",
     "self_build_ready": false,
     "live_external_data_ready": false
   },
@@ -189,7 +226,8 @@
     {
       "command": "npm run check",
       "result": "PASS",
-      "last_verified_at": "2026-10-06T17:20:52+08:00"
+      "last_verified_at": "2026-10-07T20:34:20+08:00",
+      "tests": 301
     },
     {
       "command": "npm run security",
@@ -873,6 +911,6 @@
       "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
     }
   ],
-  "recommended_next_action": "Human review of the BSD-012 Run 1 remediation and decision on a BSD-012 rerun; do not rerun it without approval.",
+  "recommended_next_action": "On a host where self-dev preflight reports OK, run self-dev attest and collect the REM-005 Docker evidence; then a human decides on BSD-012 Run 3. Do not run Run 3 without approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

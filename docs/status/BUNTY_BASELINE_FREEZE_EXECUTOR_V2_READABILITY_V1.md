@@ -63,6 +63,21 @@ Changes to protected paths made under the freeze rule. Each defect was reproduce
 
 Not changed: `services/engineering-executor/src/tools.ts` mints delegated authority from the executor principal, so the delegation check cannot add restriction. No escalation was reproducible because the executor principal is now the mission owner scoped to the single mission project with `DEVELOPER` role; recorded as a known limitation in the BDB-002 audit.
 
+## Approved frozen change: REM-005 staged validation (2026-10-07)
+
+This is not a defect fix. It was explicitly approved by the human (`full_rem005`) after BSD-012 Run 2 failed. In that run, the executor baseline's single `npm test` command hit the 10-minute timeout in Docker. The approval was limited to 6 named files. Five changed: `services/engineering-executor/src/types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts` and `feature-verifier.ts`. The `index.ts` file needed no change.
+
+- **What changed.**
+  - New optional `ExecutorDeps.validation` (`StagedValidation`), `ExecutorToolbox.runShards` (prepare once, then one command per test file with its own timeout, each passing the profile allow-list), `mergeShardRecords`, and an optional `TestRunRecord.shards`.
+  - With a validation plan, the feature mission's baseline, per-attempt regression and verifier regression run the selected shards.
+  - The verifier compares per-file counts and labels a targeted regression honestly: the `FULL_REGRESSION` criterion is `NOT_MET`, with a note that the caller must run the complete regression.
+- **What did not change.**
+  - Without `validation`, every code path is the previous one.
+  - `project-registry.ts`, the frozen tests and scripts, and the UI were not changed. No timeout was raised.
+  - `tests/executor-v2.test.ts` (23/23) and `tests/executor-security.test.ts` (19/19) pass unmodified.
+- **Where the full regression went.** BUNTY's self-development verification runs the complete sharded regression against a ledgered Docker baseline attestation before any proposal. See [PHASE_4_SELF_DEVELOPMENT.md](../self-development/PHASE_4_SELF_DEVELOPMENT.md#rem-005-staged-validation).
+- **Commit.** `93c05cf`. No tag was added or moved.
+
 ## KNOWN_LIMITATIONS
 
 Tracked as backlog only in [BUNTY_DEEPENING_BACKLOG.md](../audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog):
