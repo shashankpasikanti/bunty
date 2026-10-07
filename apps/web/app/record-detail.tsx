@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { buildCommandCenterModel, routeKindForId, type RecordDetail, type RecordRouteKind } from "../../../packages/ui/src/index";
+import { buildCommandCenterModel, presentRecord, routeKindForId, type RecordDetail, type RecordRouteKind, type RecordScope } from "../../../packages/ui/src/index";
 import { findMissionByRecordId, readLatestMission } from "./api/mission-store";
 import { ApprovalActionCard, FinalResultPanel, MissionIndicator, MissionLiveUpdates, MissionSummary, MissionTimeline } from "./mission-view";
-import { isTerminalStatus, toneForStatus } from "./ui-format";
+import { isTerminalStatus, statusText, toneForStatus } from "./ui-format";
 
 export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string; routeKind: RecordRouteKind }>) {
   const liveMission = (await findMissionByRecordId(id)) ?? (await readLatestMission());
@@ -43,7 +43,11 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
   const isLiveRun = Boolean(liveMission && routeKind === "runs" && record.id === liveMission.mission.runId);
   const isLiveApproval = Boolean(liveMission?.currentApproval && routeKind === "approvals" && record.id === liveMission.currentApproval.id);
   const related = unique([...record.parentIds, ...record.childIds, ...record.relatedIds]).filter((relatedId) => relatedId !== record.id);
-  const scope = liveMission && record.runId === liveMission.mission.runId && !isHistoricalApproval(record) ? "CURRENT MISSION" : "HISTORICAL / OTHER";
+  const view = presentRecord(record, {
+    currentRunId: liveMission?.mission.runId,
+    projectName: (projectId) => model.projects.find((project) => project.id === projectId)?.name,
+    lookup: (relatedId) => model.records.find((item) => item.id === relatedId && item.authorization === "AUTHORIZED"),
+  });
   const correlated = [record.runId, record.traceId]
     .filter((relatedId): relatedId is NonNullable<typeof relatedId> => Boolean(relatedId) && relatedId !== record.id)
     .map((relatedId) => model.records.find((item) => item.id === relatedId && item.authorization === "AUTHORIZED"))
@@ -75,13 +79,18 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
       <section className="record-panel">
         <div className="record-head">
           <div>
-            <p className="ops-kicker">{isLiveRun ? "Run record" : "Full record"} · <span className={`scope-badge ${scope === "CURRENT MISSION" ? "current" : "historical"}`}>{scope}</span></p>
-            {isLiveRun ? <h2>{record.type}</h2> : <h1>{record.type}</h1>}
-            <code>{record.id}</code>
+            <p className="ops-kicker">{isLiveRun ? "Run record" : view.kindLabel} · <span className={`scope-badge ${scopeClass(view.scope)}`}>{view.scope}</span></p>
+            {isLiveRun ? <h2>{view.title}</h2> : <h1>{view.title}</h1>}
           </div>
-          <span className={`badge ${toneForStatus(record.status)}`}>{record.status}</span>
+          <span className={`badge ${toneForStatus(record.status)}`}>{statusText(record.status)}</span>
         </div>
-        <p className="record-summary">{record.summary}</p>
+        <p className="record-summary">{view.summary}</p>
+        <dl className="record-grid">
+          {view.meaning ? <Field label="What this means" value={view.meaning} /> : null}
+          <Field label="Scope" value={view.scopeExplanation} />
+          {view.facts.map((fact) => <Field key={fact.label} label={fact.label} value={fact.value} />)}
+          <Field label="Related" value={view.relatedSummary} />
+        </dl>
         {correlated.length > 0 ? (
           <div className="mission-actions record-correlation">
             {correlated.map((item) => (
@@ -89,12 +98,12 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
             ))}
           </div>
         ) : null}
-        <dl className="record-grid">
-          <Field label="Project" value={record.projectId ?? "NOT_AVAILABLE"} />
-          <Field label="Run" value={record.runId ?? "NOT_AVAILABLE"} />
-          <Field label="Trace" value={record.traceId ?? "NOT_AVAILABLE"} />
-          {record.fields.map((field) => <Field key={field.label} label={field.label} value={field.value} />)}
-        </dl>
+        <details className="raw-request record-technical">
+          <summary>Technical details</summary>
+          <dl className="record-grid">
+            {view.technical.map((fact) => <Field key={fact.label} label={fact.label} value={fact.value} />)}
+          </dl>
+        </details>
       </section>
 
       <section className="record-panel">
@@ -133,8 +142,10 @@ function RecordNav() {
   );
 }
 
-function isHistoricalApproval(record: RecordDetail): boolean {
-  return record.fields.some((field) => field.label === "Approval group" && field.value !== "CURRENT MISSION");
+function scopeClass(scope: RecordScope): string {
+  if (scope === "CURRENT MISSION") return "current";
+  if (scope === "CURRENT SYSTEM") return "system";
+  return "historical";
 }
 
 function Field({ label, value }: Readonly<{ label: string; value: string }>) {

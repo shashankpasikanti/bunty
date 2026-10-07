@@ -1760,6 +1760,7 @@ h1.mission-title {
 
 .scope-badge.current { border-color: rgba(56, 215, 132, 0.6); color: var(--green); }
 .scope-badge.historical { border-color: rgba(157, 175, 196, 0.5); color: #c2cfdd; border-style: dashed; }
+.scope-badge.system { border-color: rgba(72, 215, 255, 0.55); color: var(--cyan); }
 
 .row-select {
   border: 0;
@@ -1797,6 +1798,7 @@ tr.selected td { background: rgba(46, 140, 255, 0.1); }
 .record-panel h2 { font-size: var(--font-card-title); }
 .mission-page { display: grid; gap: var(--space-section); }
 .record-correlation { margin-top: var(--space-card); }
+.record-technical { max-width: none; margin-top: var(--space-card); }
 .record-nav { display: flex; gap: 14px; }
 .record-nav a { color: var(--cyan); font-weight: 750; }
 .related-link { border: 1px solid rgba(72, 215, 255, 0.3); border-radius: var(--radius); padding: 6px 8px; color: var(--cyan); }
