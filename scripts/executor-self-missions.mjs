@@ -60,6 +60,7 @@ async function runMission(label, baseCommit) {
     modelFactory: () => createCodingModelAdapter(env),
     sandbox,
     budgetLimits: budgetLimitsFromEnv(env),
+    missionHistory: "RECORD_ONLY",
     ...(baseCommit ? { baseCommit } : {}),
     onEvent: async (event) => {
       stages.push(`${event.sequence}. ${event.stage} ${event.state}: ${event.detail}`);

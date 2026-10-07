@@ -183,7 +183,7 @@ export function MissionSummary({
   headingLevel?: 1 | 2;
 }>) {
   const Heading = headingLevel === 1 ? "h1" : "h2";
-  const status = primaryStatus(mission.status, approval);
+  const status = primaryStatus(mission.status, approval, understanding.missionFlow);
   return (
     <div className="mission-summary">
       <p className="ops-kicker">Current mission</p>
@@ -197,9 +197,11 @@ export function MissionSummary({
         <FieldLine label="Run" value={mission.runId} mono />
         <FieldLine label="Project" value={understanding.project.name} />
         <FieldLine label="Mode" value={contract.resolvedMode} />
+        {understanding.missionType ? <FieldLine label="Mission type" value={understanding.missionType.replaceAll("_", " ")} /> : null}
         <FieldLine label="Risk" value={`${understanding.risk} · ${understanding.riskCategory}`} />
       </dl>
       <p className="mission-risk-reason">{understanding.riskReason}</p>
+      {understanding.clarification ? <p className="mission-risk-reason">Needs clarification: {understanding.clarification}</p> : null}
       <details className="raw-request">
         <summary>View original request</summary>
         <p>{contract.commandText}</p>
@@ -255,9 +257,55 @@ export function FinalResultPanel({ mission, execution }: Readonly<{ records?: re
       <p className="ops-kicker">Final result</p>
       <strong className={toneForStatus(mission.status)}>{statusText(mission.status)}</strong>
       <dl>
-        <FieldLine label="Mission outcome verified" value={mission.missionOutcomeVerified ? "YES — independent verifier confirmed the fix" : "NO"} />
-        <FieldLine label="Problem found" value={result.problemFound} />
-        <FieldLine label="Root cause" value={result.rootCause ? `${result.rootCause.summary} (${result.rootCause.status.replaceAll("_", " ").toLowerCase()}, confidence ${result.rootCause.confidence.toFixed(2)})` : "None — no root-cause analysis was needed or reached"} />
+        <FieldLine label="Mission outcome verified" value={mission.missionOutcomeVerified ? `YES — independent verifier confirmed the ${result.verifier?.claim === "FEATURE_IMPLEMENTED" ? "change" : "fix"}` : "NO"} />
+        {result.classification ? <FieldLine label="Mission type" value={`${result.classification.type.replaceAll("_", " ")} · confidence ${result.classification.confidence.toFixed(2)}`} /> : null}
+        {result.history && result.history.relation !== "NEW" ? <FieldLine label="Related mission" value={`${result.history.relation}${result.history.priorRunId ? ` of ${result.history.priorRunId}` : ""} — ${result.history.explanation}`} /> : null}
+        <FieldLine label={result.classification?.flow === "BOUNDED_CHANGE" ? "Change summary" : "Problem found"} value={result.plan?.summary ?? result.problemFound} />
+        {result.classification?.flow === "BOUNDED_CHANGE" ? null : (
+          <FieldLine label="Root cause" value={result.rootCause ? `${result.rootCause.summary} (${result.rootCause.status.replaceAll("_", " ").toLowerCase()}, confidence ${result.rootCause.confidence.toFixed(2)})` : "None — no root-cause analysis was needed or reached"} />
+        )}
+        {result.acceptanceCriteria && result.acceptanceCriteria.length > 0 ? (
+          <div>
+            <dt>Acceptance criteria</dt>
+            <dd>
+              <ul className="result-list">
+                {result.acceptanceCriteria.map((criterion) => (
+                  <li key={criterion.id}><code>{criterion.id}</code> {criterion.status.replaceAll("_", " ")} — {criterion.description}{criterion.evidence ? ` (${criterion.evidence})` : ""}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        ) : null}
+        {result.tasks && result.tasks.length > 0 ? (
+          <div>
+            <dt>Tasks</dt>
+            <dd>
+              <ul className="result-list">
+                {result.tasks.map((task) => (
+                  <li key={task.id}>{task.title}: {task.status.replaceAll("_", " ")}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        ) : null}
+        {result.changeBudget ? (
+          <FieldLine
+            label="Change budget"
+            value={`${result.changeBudget.actualFiles} of ${result.changeBudget.maxFiles} files, ${result.changeBudget.actualChangedLines} of ${result.changeBudget.maxChangedLines} lines · ${result.changeBudget.repairAttempts} repair attempt(s) · ${result.changeBudget.rejectedCandidates} rejected candidate(s)${result.changeBudget.stopReason ? ` · stopped: ${result.changeBudget.stopReason}` : ""}`}
+          />
+        ) : null}
+        {result.errors && result.errors.length > 0 ? (
+          <div>
+            <dt>Errors tracked</dt>
+            <dd>
+              <ul className="result-list">
+                {result.errors.map((error) => (
+                  <li key={error.id}><code>{error.id}</code> {error.status.replaceAll("_", " ")} — {error.symptom}{error.introducedByCurrentPatch ? " (introduced by this patch)" : ""}{error.duplicateOf ? ` · seen before as ${error.duplicateOf}` : ""}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>Files changed</dt>
           <dd>
@@ -349,7 +397,13 @@ function decidedHeading(state: MissionApproval["state"]): string | undefined {
   return undefined;
 }
 
-function primaryStatus(status: MissionControlResult["mission"]["status"], approval?: MissionApproval): { headline: string; next?: string; tone: string } {
+function primaryStatus(status: MissionControlResult["mission"]["status"], approval?: MissionApproval, flow?: MissionControlResult["understanding"]["missionFlow"]): { headline: string; next?: string; tone: string } {
+  const bounded = flow === "BOUNDED_CHANGE";
+  if (status === "VERIFIED" && bounded) return { headline: "Change implemented in an isolated worktree; every acceptance criterion was independently verified.", next: "Review the change before merging it.", tone: "green" };
+  if (status === "PARTIAL" && bounded) return { headline: "The change works, but the full regression was not clean.", next: "Review the worktree and evidence.", tone: "orange" };
+  if (status === "FAILED" && bounded) return { headline: "Mission failed; the change was not verified and was reverted where possible.", next: "Open Ops to inspect evidence.", tone: "red" };
+  if (status === "NEEDS_CLARIFICATION") return { headline: "The request is too vague to change code safely. No code was changed.", next: "Resubmit with one concrete target and the result you expect.", tone: "orange" };
+  if (status === "DUPLICATE") return { headline: "This exact change was already verified on the same code. Nothing was redone.", next: "Open the prior mission, or ask for a correction or reopen.", tone: "blue" };
   if (status === "WAITING_FOR_APPROVAL" && approval?.policyDecision === "BLOCKED_UNSUPPORTED_CAPABILITY") {
     return { headline: `No code has been changed. ${approval.capability} is not supported by this runtime.`, next: "Reject or cancel this mission.", tone: "orange" };
   }

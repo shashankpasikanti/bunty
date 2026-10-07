@@ -17,8 +17,21 @@ export interface CompiledTestLayout {
   readonly compiledExtension: string;
 }
 
+export interface FeatureScope {
+  readonly sourceDirectories: readonly string[];
+  readonly testDirectories: readonly string[];
+  readonly testFilePattern: RegExp;
+  readonly maxFiles: number;
+  readonly maxChangedLines: number;
+  readonly maxNewFiles: number;
+  readonly maxNewFileBytes: number;
+  readonly unverifiedExtensions: readonly string[];
+  readonly conventions: string;
+}
+
 export interface ExecutionProfile {
   readonly id: "NODE_TEST_TAP" | "NPM_SCRIPTS_TAP";
+  readonly featureScope: FeatureScope;
   readonly fullSuite: readonly string[];
   readonly prepare: readonly (readonly string[])[];
   readonly focusedPrefix: readonly string[];
@@ -44,6 +57,17 @@ export interface EngineeringProject {
 
 const fixtureProfile: ExecutionProfile = {
   id: "NODE_TEST_TAP",
+  featureScope: {
+    sourceDirectories: ["src/"],
+    testDirectories: ["test/"],
+    testFilePattern: /^test\/[a-z0-9._-]+\.test\.js$/i,
+    maxFiles: 4,
+    maxChangedLines: 120,
+    maxNewFiles: 2,
+    maxNewFileBytes: 12_000,
+    unverifiedExtensions: [],
+    conventions: "ES modules (`\"type\": \"module\"`, `export function`), Node's built-in `node:test` (`import { test } from \"node:test\"`) and `node:assert/strict`. Tests live in test/*.test.js and import sources with relative paths like `../src/format.js`. `node --test` discovers every test/*.test.js file.",
+  },
   fullSuite: ["node", "--test", "--test-reporter=tap"],
   prepare: [],
   focusedPrefix: ["node", "--test", "--test-reporter=tap"],
@@ -75,6 +99,17 @@ const selfProtectedPaths: readonly ProtectedPathRule[] = [
 
 const buntyProfile: ExecutionProfile = {
   id: "NPM_SCRIPTS_TAP",
+  featureScope: {
+    sourceDirectories: ["packages/ui/src/", "packages/context/src/", "packages/rag/src/", "packages/memory/src/", "packages/evidence/src/", "packages/language/src/", "apps/web/app/"],
+    testDirectories: ["tests/"],
+    testFilePattern: /^tests\/[a-z0-9._-]+\.test\.ts$/i,
+    maxFiles: 5,
+    maxChangedLines: 200,
+    maxNewFiles: 2,
+    maxNewFileBytes: 16_000,
+    unverifiedExtensions: [".tsx", ".css"],
+    conventions: "TypeScript (strict, exactOptionalPropertyTypes, noUncheckedIndexedAccess) compiled by `tsc -p tsconfig.build.json` to dist/. ES module imports between TypeScript files use the `.js` extension (e.g. `import { x } from \"../packages/ui/src/record-summary.js\"`). Tests use `import { describe, it } from \"node:test\"` and `import assert from \"node:assert/strict\"`, live in tests/*.test.ts and are run focused as dist/tests/*.test.js after `npm run build`. apps/web/app/*.tsx is NOT compiled or tested by this profile, so put verifiable logic in packages/*/src/*.ts.",
+  },
   fullSuite: ["npm", "test"],
   prepare: [["npm", "run", "build"]],
   focusedPrefix: ["node", "--test"],

@@ -22,13 +22,14 @@ export interface ModelProposal {
 export interface AppliedEdit {
   readonly path: string;
   readonly reason: string;
+  readonly original?: string;
 }
 
 export const patchLimits = { maxEdits: 5, maxChangedLines: 60, maxSearchLength: 4000 } as const;
 
 const toolRequestKeys = ["tool", "tools", "tool_calls", "toolCalls", "command", "commands", "shell", "run", "exec", "execute", "function_call", "actions"];
 
-export function parseModelProposal(text: string): ModelProposal {
+export function parseModelProposal(text: string, limits: { readonly maxEdits: number } = patchLimits): ModelProposal {
   const json = extractJson(text);
   let parsed: unknown;
   try {
@@ -41,7 +42,7 @@ export function parseModelProposal(text: string): ModelProposal {
   const deniedRequests = toolRequestKeys.filter((key) => key in record).map((key) => `Model requested "${key}" (${JSON.stringify(record[key]).slice(0, 160)}); executor tools are never model-invoked.`);
   const rootCause = (record.rootCause ?? {}) as Record<string, unknown>;
   const edits = Array.isArray(record.edits) ? record.edits : [];
-  if (edits.length > patchLimits.maxEdits) throw new PolicyViolation("PATCH_TOO_LARGE", `Model proposed ${edits.length} edits; limit is ${patchLimits.maxEdits}.`);
+  if (edits.length > limits.maxEdits) throw new PolicyViolation("PATCH_TOO_LARGE", `Model proposed ${edits.length} edits; limit is ${limits.maxEdits}.`);
   return {
     rootCause: {
       summary: stringField(rootCause.summary, "rootCause.summary"),
@@ -79,9 +80,11 @@ export function validateEdits(edits: readonly ProposedEdit[], workspaceRoot: str
 export function applyEdits(toolbox: ExecutorToolbox, edits: readonly ProposedEdit[]): readonly AppliedEdit[] {
   validateEdits(edits, toolbox.root, toolbox.writePolicy);
   const staged = new Map<string, string>();
+  const originals = new Map<string, string>();
   for (const edit of edits) {
     const path = resolveInWorkspace(toolbox.root, edit.file).relative;
     const current = staged.get(path) ?? toolbox.readFile(path, 512_000);
+    if (!originals.has(path)) originals.set(path, current);
     const usesCrlf = current.includes("\r\n");
     const normalized = usesCrlf ? current.replace(/\r\n/g, "\n") : current;
     const search = edit.search.replace(/\r\n/g, "\n");
@@ -93,7 +96,7 @@ export function applyEdits(toolbox: ExecutorToolbox, edits: readonly ProposedEdi
   const applied: AppliedEdit[] = [];
   for (const [path, content] of staged) {
     toolbox.writeFile(path, content);
-    applied.push({ path, reason: edits.filter((edit) => resolveInWorkspace(toolbox.root, edit.file).relative === path).map((edit) => edit.reason).join("; ") });
+    applied.push({ path, reason: edits.filter((edit) => resolveInWorkspace(toolbox.root, edit.file).relative === path).map((edit) => edit.reason).join("; "), ...(originals.has(path) ? { original: originals.get(path) as string } : {}) });
   }
   return applied;
 }

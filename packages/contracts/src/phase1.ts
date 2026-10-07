@@ -104,7 +104,11 @@ export interface EvidenceRecord {
     | "INSPECTION"
     | "REPRODUCTION"
     | "ROOT_CAUSE"
-    | "BUDGET";
+    | "BUDGET"
+    | "BASELINE"
+    | "ACCEPTANCE"
+    | "ERROR_RECORD"
+    | "MISSION_HISTORY";
   readonly title: string;
   readonly summary: string;
   readonly refs: readonly string[];

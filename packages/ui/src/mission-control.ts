@@ -6,11 +6,13 @@ import type { ApprovalRecord, EvidenceRecord, Phase1RunSnapshot, TaskRecord } fr
 import type { ToolActionClass } from "../../contracts/src/tool-contracts.js";
 import { AuthorizationEngine } from "../../security/src/index.js";
 import { engineeringProjects } from "../../../services/engineering-executor/src/project-registry.js";
+import { classifyEngineeringMission, missionTypeLabel } from "../../../services/engineering-executor/src/mission-classifier.js";
 import {
-  executorStageLabels,
   executorStageOrder,
   executorTaskId,
   runKeyOf,
+  stageLabelsFor,
+  type EngineeringMissionType,
   type ExecutorEvent,
   type ExecutorOutcome,
   type ExecutorResult,
@@ -35,6 +37,8 @@ export type MissionLifecycleState =
   | "EXECUTION_NOT_IMPLEMENTED"
   | "BUDGET_EXHAUSTED"
   | "REQUIRES_REVIEW"
+  | "NEEDS_CLARIFICATION"
+  | "DUPLICATE"
   | "INTERRUPTED"
   | "CANCELLED";
 export type MissionStageState = "PASSED" | "RUNNING" | "WAITING_FOR_APPROVAL" | "FAILED" | "SKIPPED" | "NOT_STARTED";
@@ -47,6 +51,8 @@ export const terminalMissionStates: readonly MissionLifecycleState[] = [
   "EXECUTION_NOT_IMPLEMENTED",
   "BUDGET_EXHAUSTED",
   "REQUIRES_REVIEW",
+  "NEEDS_CLARIFICATION",
+  "DUPLICATE",
   "INTERRUPTED",
   "CANCELLED",
 ];
@@ -80,6 +86,7 @@ export interface RegisteredProject {
 
 export interface MissionExecution {
   readonly executor: "ENGINEERING_EXECUTOR_V1";
+  readonly flow?: "BUG_FIX" | "BOUNDED_CHANGE";
   readonly startedAt: string;
   readonly stageStates: Readonly<Partial<Record<ExecutorStageName, ExecutorStageState>>>;
   readonly stageDetails: Readonly<Partial<Record<ExecutorStageName, string>>>;
@@ -122,6 +129,9 @@ export interface MissionUnderstanding {
   readonly riskCategory: "READ" | "REVERSIBLE_WRITE" | "EXTERNAL_COMMUNICATION" | "PRIVILEGED" | "FINANCIAL" | "DESTRUCTIVE" | "PHYSICAL";
   readonly riskReason: string;
   readonly approvalRequirements: readonly string[];
+  readonly missionType?: EngineeringMissionType;
+  readonly missionFlow?: "BUG_FIX" | "BOUNDED_CHANGE";
+  readonly clarification?: string;
 }
 
 export interface MissionStage {
@@ -355,7 +365,8 @@ export function applyMissionAction(
   const granted = decideApproval(approval, "GRANTED", principal.userId, decidedAt);
   const grantDetail = `Approval ${granted.id} granted by ${principal.userId} for REVERSIBLE_WRITE on ${granted.scope}`;
   if (result.understanding.project.executor === "ENGINEERING_EXECUTOR_V1") {
-    const execution: MissionExecution = { executor: "ENGINEERING_EXECUTOR_V1", startedAt: decidedAt, stageStates: {}, stageDetails: {}, lastSequence: 0 };
+    const flow = result.understanding.missionFlow ?? classifyEngineeringMission(result.contract.commandText).flow;
+    const execution: MissionExecution = { executor: "ENGINEERING_EXECUTOR_V1", flow, startedAt: decidedAt, stageStates: {}, stageDetails: {}, lastSequence: 0 };
     return withMissionDecision(result, executorSnapshot(result.snapshot, execution), granted, "EXECUTING", "MISSION_APPROVED_EXECUTION_STARTED", `${grantDetail}; engineering executor started for ${result.mission.runId} (${result.mission.traceId}).`, decidedAt, principal, { runtimePathVerified: false, missionOutcomeVerified: false, execution });
   }
   const executed = new BuntyCore().submitCommand({
@@ -413,7 +424,7 @@ export function recordExecutorEvent(result: MissionControlResult, event: Executo
     execution: nextExecution,
     snapshot,
     stages,
-    mission: { ...result.mission, currentStage: executorStageLabels[event.stage] },
+    mission: { ...result.mission, currentStage: stageLabelsFor(nextExecution.flow)[event.stage] },
     events: [...result.events, missionEvent],
     records: buildRecordDetails(snapshot, resolveMissionPrincipal(result.contract.projectId), result.currentApproval, nextExecution),
   };
@@ -428,13 +439,15 @@ const outcomeStatus: Readonly<Record<ExecutorOutcome, MissionLifecycleState>> = 
   BUDGET_EXHAUSTED: "BUDGET_EXHAUSTED",
   INTERRUPTED: "INTERRUPTED",
   REQUIRES_REVIEW: "REQUIRES_REVIEW",
+  NEEDS_CLARIFICATION: "NEEDS_CLARIFICATION",
+  DUPLICATE: "DUPLICATE",
 };
 
 export function completeMissionExecution(result: MissionControlResult, executorResult: ExecutorResult): MissionControlResult {
   const execution = result.execution;
   if (!execution || result.mission.status !== "EXECUTING") throw new Error("Mission is not executing.");
   const status = outcomeStatus[executorResult.outcome];
-  const missionOutcomeVerified = executorResult.outcome === "VERIFIED" && executorResult.missionOutcomeVerified && executorResult.verifier?.verdict === "VERIFIED" && executorResult.verifier.claim === "DEFECT_FIXED";
+  const missionOutcomeVerified = executorResult.outcome === "VERIFIED" && executorResult.missionOutcomeVerified && executorResult.verifier?.verdict === "VERIFIED" && (executorResult.verifier.claim === "DEFECT_FIXED" || executorResult.verifier.claim === "FEATURE_IMPLEMENTED");
   const nextExecution: MissionExecution = { ...execution, result: executorResult };
   const snapshot = executorSnapshot(result.snapshot, nextExecution);
   const stages = buildMissionStages(snapshot, result.understanding, result.currentApproval, nextExecution);
@@ -532,7 +545,7 @@ function executorSnapshot(base: Phase1RunSnapshot, execution: MissionExecution, 
       id: executorTaskId(runId, stageName),
       ...(base.run.tenantId ? { tenantId: base.run.tenantId } : {}),
       ...(base.run.projectId ? { projectId: base.run.projectId } : {}),
-      title: executorStageLabels[stageName],
+      title: stageLabelsFor(execution.flow)[stageName],
       ownerAgent: executorAgents[stageName],
       state: state === "RUNNING" ? "RUNNING" : state === "PASSED" ? "PASSED" : state === "FAILED" ? "FAILED" : state === "SKIPPED" ? "SKIPPED" : execution.result || recoveredStatus ? "SKIPPED" : "PENDING",
       dependsOn: previous ? [previous] : [],
@@ -555,11 +568,11 @@ function executorSnapshot(base: Phase1RunSnapshot, execution: MissionExecution, 
     ...base,
     goal: {
       ...base.goal,
-      state: !finished ? "RUNNING" : outcome === "VERIFIED" ? "PASSED" : outcome === "NO_DEFECT_FOUND" ? "CLOSED" : outcome === "FAILED" || outcome === "BUDGET_EXHAUSTED" ? "FAILED" : "NEEDS_HUMAN",
+      state: !finished ? "RUNNING" : outcome === "VERIFIED" ? "PASSED" : outcome === "NO_DEFECT_FOUND" || outcome === "DUPLICATE" ? "CLOSED" : outcome === "FAILED" || outcome === "BUDGET_EXHAUSTED" ? "FAILED" : "NEEDS_HUMAN",
     },
     run: {
       ...base.run,
-      state: !finished ? "EXECUTING" : outcome === "VERIFIED" || outcome === "NO_DEFECT_FOUND" ? "PASSED" : "FAILED",
+      state: !finished ? "EXECUTING" : outcome === "VERIFIED" || outcome === "NO_DEFECT_FOUND" || outcome === "DUPLICATE" ? "PASSED" : outcome === "NEEDS_CLARIFICATION" ? "CANCELLED" : "FAILED",
       taskIds: tasks.map((task) => task.id),
     },
     tasks,
@@ -636,9 +649,10 @@ function buildUnderstanding(command: string, mode: CommandMode, project: Registe
     : mode === "EXECUTE"
       ? ["Local reversible source-code modification requires human approval before execution."]
       : [];
+  const classification = project.executor === "ENGINEERING_EXECUTOR_V1" && mode === "EXECUTE" && !hasBlockedRisk ? classifyEngineeringMission(command) : undefined;
   return {
     project,
-    title: missionTitle(command, mode, project),
+    title: missionTitle(command, mode, project, classification),
     goal: command,
     allowedActions: mode === "EXECUTE" ? project.allowedOperations : ["read authorized records", "explain current state", "produce a plan"],
     restrictedActions: project.restrictedOperations,
@@ -648,6 +662,8 @@ function buildUnderstanding(command: string, mode: CommandMode, project: Registe
     riskCategory: category,
     riskReason: riskReason(category, mode),
     approvalRequirements,
+    ...(classification ? { missionType: classification.type, missionFlow: classification.flow } : {}),
+    ...(classification?.clarification ? { clarification: classification.clarification } : {}),
   };
 }
 
@@ -691,7 +707,7 @@ function buildMissionStages(snapshot: Phase1RunSnapshot, understanding: MissionU
         const mapped: MissionStageState = state ?? (blocked || !execution ? "NOT_STARTED" : execution.result || execution.recovery ? "SKIPPED" : "NOT_STARTED");
         const summary = execution?.stageDetails[stageName] ?? (blocked ? "Waiting for approval; nothing has run." : execution?.result || execution?.recovery ? "Not needed for this outcome." : execution ? "Queued." : "Only EXECUTE missions run the engineering executor.");
         const task = snapshot.tasks.find((item) => item.id === executorTaskId(snapshot.run.id, stageName));
-        return stage(executorStageLabels[stageName], mapped, task, evidenceByType(stageEvidenceTypes[stageName]), summary);
+        return stage(stageLabelsFor(execution?.flow ?? understanding.missionFlow)[stageName], mapped, task, evidenceByType(stageEvidenceTypes[stageName]), summary);
       }),
     ];
   }
@@ -982,9 +998,13 @@ function riskReason(category: MissionUnderstanding["riskCategory"], mode: Comman
   return "The request asks for physical device or sensor authority.";
 }
 
-function missionTitle(command: string, mode: CommandMode, project: RegisteredProject): string {
+function missionTitle(command: string, mode: CommandMode, project: RegisteredProject, classification?: ReturnType<typeof classifyEngineeringMission>): string {
   const lower = command.toLowerCase();
   if (project.executor === "ENGINEERING_EXECUTOR_V1") {
+    if (classification?.flow === "BOUNDED_CHANGE") {
+      if (classification.clarification) return `Clarify the requested change for ${project.name}`;
+      return `${missionTypeLabel(classification.type)}: ${shortIntent(classification.intent)} (${project.name})`;
+    }
     if (mode === "EXECUTE" && /\b(failing test|defect|bug|fix|repair)\b/.test(lower)) return `Find and fix one reproducible defect in ${project.name}`;
     if (mode === "EXECUTE") return `Complete a controlled code mission in ${project.name}`;
     return `Inspect ${project.name}`;
@@ -994,6 +1014,11 @@ function missionTitle(command: string, mode: CommandMode, project: RegisteredPro
   if (mode === "PLAN") return "Plan the next BUNTY mission";
   if (mode === "INSPECT") return "Inspect the BUNTY workspace";
   return "Answer a BUNTY workspace question";
+}
+
+function shortIntent(intent: string): string {
+  const text = intent.replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
+  return text.length > 70 ? `${text.slice(0, 67).trimEnd()}...` : text;
 }
 
 function authorizeRecord(

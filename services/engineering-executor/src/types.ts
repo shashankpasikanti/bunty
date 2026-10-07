@@ -19,7 +19,75 @@ export type ExecutorOutcome =
   | "NO_DEFECT_FOUND"
   | "BUDGET_EXHAUSTED"
   | "INTERRUPTED"
-  | "REQUIRES_REVIEW";
+  | "REQUIRES_REVIEW"
+  | "NEEDS_CLARIFICATION"
+  | "DUPLICATE";
+
+export type EngineeringMissionType = "BUG_FIX" | "FEATURE" | "ENHANCEMENT" | "UX_IMPROVEMENT" | "REFACTOR" | "PERFORMANCE" | "SECURITY_FIX";
+
+export type MissionRelation = "NEW" | "DUPLICATE" | "CONTINUATION" | "CORRECTION" | "REOPEN" | "RETRY";
+
+export interface MissionClassification {
+  readonly type: EngineeringMissionType;
+  readonly flow: "BUG_FIX" | "BOUNDED_CHANGE";
+  readonly confidence: number;
+  readonly signals: readonly string[];
+  readonly intent: string;
+  readonly constraints: readonly string[];
+  readonly clarification?: string;
+}
+
+export interface AcceptanceCriterion {
+  readonly id: string;
+  readonly description: string;
+  readonly verification: "NAMED_TEST" | "FULL_REGRESSION" | "DIFF_POLICY";
+  readonly status: "PENDING" | "MET" | "NOT_MET";
+  readonly evidence?: string;
+}
+
+export interface MissionTask {
+  readonly id: BuntyId<"TASK">;
+  readonly title: string;
+  readonly scope: string;
+  readonly dependsOn: readonly BuntyId<"TASK">[];
+  readonly status: "PENDING" | "RUNNING" | "PASSED" | "FAILED" | "SKIPPED";
+  readonly evidence: readonly string[];
+}
+
+export interface ChangeBudgetSnapshot {
+  readonly expectedFiles: number;
+  readonly expectedChangedLines: number;
+  readonly maxFiles: number;
+  readonly maxChangedLines: number;
+  readonly actualFiles: number;
+  readonly actualChangedLines: number;
+  readonly newFailuresIntroduced: number;
+  readonly resolvedFailures: number;
+  readonly repairAttempts: number;
+  readonly rejectedCandidates: number;
+  readonly stopReason?: string;
+}
+
+export interface EngineeringErrorRecord {
+  readonly id: BuntyId<"ERR">;
+  readonly runId: BuntyId<"RUN">;
+  readonly taskId: BuntyId<"TASK">;
+  readonly signature: string;
+  readonly firstSeen: string;
+  readonly symptom: string;
+  readonly rootCause?: string;
+  readonly duplicateOf?: BuntyId<"ERR">;
+  readonly introducedByCurrentPatch: boolean;
+  readonly status: "OPEN" | "EXISTING" | "RESOLVED" | "CANDIDATE_REJECTED";
+}
+
+export interface MissionHistoryMatch {
+  readonly relation: MissionRelation;
+  readonly priorRunId?: string;
+  readonly priorOutcome?: string;
+  readonly similarity: number;
+  readonly explanation: string;
+}
 
 export type VerifierVerdict = "VERIFIED" | "FAILED" | "PARTIAL" | "INCONCLUSIVE";
 
@@ -40,6 +108,19 @@ export const executorStageLabels: Readonly<Record<ExecutorStageName, string>> = 
   TESTING: "Testing",
   VERIFYING: "Verifying",
 };
+
+export const boundedChangeStageLabels: Readonly<Record<ExecutorStageName, string>> = {
+  INSPECTING_REPOSITORY: "Inspecting current state",
+  REPRODUCING_PROBLEM: "Capturing current behaviour",
+  ANALYZING_ROOT_CAUSE: "Defining acceptance criteria",
+  APPLYING_PATCH: "Applying change",
+  TESTING: "Testing",
+  VERIFYING: "Verifying",
+};
+
+export function stageLabelsFor(flow: "BUG_FIX" | "BOUNDED_CHANGE" | undefined): Readonly<Record<ExecutorStageName, string>> {
+  return flow === "BOUNDED_CHANGE" ? boundedChangeStageLabels : executorStageLabels;
+}
 
 export interface ExecutorApproval {
   readonly id: BuntyId<"APP">;
@@ -91,6 +172,7 @@ export interface TestRunRecord {
   readonly pass?: number;
   readonly fail?: number;
   readonly failingTests: readonly string[];
+  readonly passingTests?: readonly string[];
   readonly failingFiles: readonly string[];
   readonly stackFiles: readonly string[];
   readonly isolation: "DOCKER_SANDBOX" | "LOCAL_PROCESS";
@@ -117,7 +199,7 @@ export interface RootCauseRecord {
 
 export interface VerifierReport {
   readonly verdict: VerifierVerdict;
-  readonly claim: "DEFECT_FIXED" | "NO_DEFECT_NO_CHANGE" | "UNKNOWN";
+  readonly claim: "DEFECT_FIXED" | "NO_DEFECT_NO_CHANGE" | "FEATURE_IMPLEMENTED" | "UNKNOWN";
   readonly reasons: readonly string[];
   readonly evidenceId: BuntyId<"EVD">;
   readonly checks: readonly { readonly name: string; readonly passed: boolean; readonly detail: string }[];
@@ -136,7 +218,7 @@ export interface BudgetSnapshot {
 
 export interface ExecutorEvidence {
   readonly id: BuntyId<"EVD">;
-  readonly type: "INSPECTION" | "REPRODUCTION" | "ROOT_CAUSE" | "CODE_CHANGE" | "BUILD_TEST" | "VERIFIER" | "SECURITY" | "BUDGET";
+  readonly type: "INSPECTION" | "REPRODUCTION" | "ROOT_CAUSE" | "CODE_CHANGE" | "BUILD_TEST" | "VERIFIER" | "SECURITY" | "BUDGET" | "BASELINE" | "ACCEPTANCE" | "TASK_GRAPH" | "ERROR_RECORD" | "MISSION_HISTORY";
   readonly title: string;
   readonly summary: string;
   readonly refs: readonly string[];
@@ -155,6 +237,13 @@ export interface WorkspaceRecord {
 export interface ExecutorResult {
   readonly outcome: ExecutorOutcome;
   readonly missionOutcomeVerified: boolean;
+  readonly classification?: MissionClassification;
+  readonly history?: MissionHistoryMatch;
+  readonly acceptanceCriteria?: readonly AcceptanceCriterion[];
+  readonly tasks?: readonly MissionTask[];
+  readonly changeBudget?: ChangeBudgetSnapshot;
+  readonly errors?: readonly EngineeringErrorRecord[];
+  readonly plan?: { readonly summary: string; readonly gap: string };
   readonly problemFound: string;
   readonly reproduction?: TestRunRecord;
   readonly rootCause?: RootCauseRecord;

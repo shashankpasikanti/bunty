@@ -101,6 +101,77 @@ export function selectRelevantFiles(
   return selected;
 }
 
+export function selectFeatureFiles(
+  toolbox: ExecutorToolbox,
+  report: InspectionReport,
+  intent: string,
+  isEditable: (path: string) => boolean,
+  limits: { readonly maxFiles: number; readonly maxBytes: number; readonly contentScan: number } = { maxFiles: 7, maxBytes: 36_000, contentScan: 30 },
+): readonly SelectedFile[] {
+  const tokens = [...intentTokens(intent)];
+  if (tokens.length === 0) return [];
+  const candidates = report.files.filter((file) => codeFile.test(file) && !file.startsWith("dist/") && !file.includes("/fixtures/") && !file.startsWith("test-fixtures/"));
+  const pathScored = candidates
+    .map((file) => {
+      const parts = pathTokens(file);
+      const hits = tokens.filter((token) => parts.has(token)).length;
+      return { file, pathHits: hits, editable: isEditable(file) };
+    })
+    .sort((a, b) => b.pathHits - a.pathHits || Number(b.editable) - Number(a.editable) || a.file.length - b.file.length);
+  const scanned = pathScored.slice(0, limits.contentScan).map((item) => {
+    let content = "";
+    try {
+      content = toolbox.readFile(item.file, 12_000);
+    } catch {
+      content = "";
+    }
+    const lower = content.toLowerCase();
+    const contentHits = tokens.filter((token) => lower.includes(token)).length;
+    return { ...item, content, score: item.pathHits * 4 + contentHits + (item.editable ? 1 : 0) };
+  });
+  const ranked = scanned.filter((item) => item.score > 1 && item.content.length > 0).sort((a, b) => b.score - a.score);
+  const selected: SelectedFile[] = [];
+  let bytes = 0;
+  const take = (item: { file: string; content: string; editable: boolean }, reason: string) => {
+    if (selected.length >= limits.maxFiles || selected.some((file) => file.path === item.file) || bytes + item.content.length > limits.maxBytes) return;
+    bytes += item.content.length;
+    selected.push({ path: item.file, content: item.content, reason, editable: item.editable });
+  };
+  const sources = ranked.filter((item) => !isTestFile(item.file));
+  for (const item of sources.slice(0, Math.max(1, limits.maxFiles - 2))) take(item, `matches request terms (score ${item.score})`);
+  const selectedSources = selected.map((file) => file.path);
+  const relatedTest = ranked.find((item) => isTestFile(item.file) && selectedSources.some((source) => item.content.includes(posix.basename(source).replace(/\.(c|m)?(j|t)sx?$/, ""))));
+  const exampleTest = relatedTest ?? ranked.find((item) => isTestFile(item.file)) ?? scanned.find((item) => isTestFile(item.file) && item.content.length > 0);
+  if (exampleTest) take(exampleTest, relatedTest ? "existing test covering a selected file (conventions; read-only unless needed)" : "example test showing the project's test conventions");
+  for (const item of sources.slice(Math.max(1, limits.maxFiles - 2))) take(item, `matches request terms (score ${item.score})`);
+  return selected;
+}
+
+const tokenStopwords = new Set("a an the and or but to of in on for with by from into it its this that these those is are be as at so we our you your please one only all any each make sure then also do not no should must can will improve add show shows keep keeping while available which where when what how".split(" "));
+
+function intentTokens(intent: string): Set<string> {
+  return new Set(
+    intent
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, " ")
+      .split(/[\s-]+/)
+      .map((token) => token.replace(/(ies)$/, "y").replace(/(s)$/, ""))
+      .filter((token) => token.length > 2 && !tokenStopwords.has(token)),
+  );
+}
+
+function pathTokens(file: string): Set<string> {
+  return new Set(
+    file
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[\s/._-]+/)
+      .map((token) => token.replace(/(ies)$/, "y").replace(/(s)$/, ""))
+      .filter(Boolean),
+  );
+}
+
 function relativeImports(content: string): string[] {
   const out: string[] = [];
   for (const match of content.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {

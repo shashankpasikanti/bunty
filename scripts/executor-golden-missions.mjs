@@ -33,6 +33,7 @@ async function runMission(projectId) {
     modelFactory: () => createCodingModelAdapter(env),
     sandbox,
     budgetLimits,
+    missionHistory: "RECORD_ONLY",
     onEvent: async (event) => {
       stages.push(`${event.sequence}. ${event.stage} ${event.state}: ${event.detail}`);
       console.log(`  [${projectId}] ${event.stage} ${event.state} — ${event.detail.slice(0, 140)}`);

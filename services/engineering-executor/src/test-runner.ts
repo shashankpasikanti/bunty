@@ -21,6 +21,7 @@ export function buildTestRunRecord(runId: string, suffix: string, label: string,
     ...(parsed.pass !== undefined ? { pass: parsed.pass } : {}),
     ...(parsed.fail !== undefined ? { fail: parsed.fail } : {}),
     failingTests: parsed.failingTests,
+    passingTests: parsed.passingTests.slice(0, 300),
     failingFiles: parsed.failingFiles,
     stackFiles: parsed.stackFiles,
     isolation: result.isolation,
@@ -171,6 +172,8 @@ export interface ParsedTestOutput {
   readonly pass?: number;
   readonly fail?: number;
   readonly failingTests: readonly string[];
+  readonly passingTests: readonly string[];
+  readonly skippedTests: readonly string[];
   readonly failingFiles: readonly string[];
   readonly stackFiles: readonly string[];
   readonly failureExcerpt: string;
@@ -182,6 +185,15 @@ export function parseTapOutput(output: string, workspacePath: string, profile?: 
     return file === undefined ? undefined : sourcePathForOutput(profile, file);
   };
   const lines = output.split(/\r?\n/);
+  const passingTests: string[] = [];
+  const skippedTests: string[] = [];
+  for (const line of lines) {
+    const ok = /^\s*ok \d+ - (.*)$/.exec(line);
+    if (!ok) continue;
+    const name = (ok[1] ?? "").trim();
+    if (/#\s*(SKIP|TODO)\b/i.test(name)) skippedTests.push(name.replace(/\s*#\s*(SKIP|TODO)\b.*$/i, ""));
+    else passingTests.push(name);
+  }
   const failingTests: string[] = [];
   const failingFiles = new Set<string>();
   const stackFiles = new Set<string>();
@@ -228,6 +240,8 @@ export function parseTapOutput(output: string, workspacePath: string, profile?: 
     ...(pass !== undefined ? { pass } : {}),
     ...(fail !== undefined ? { fail } : {}),
     failingTests,
+    passingTests: passingTests.slice(0, 2000),
+    skippedTests,
     failingFiles: [...failingFiles],
     stackFiles: [...stackFiles],
     failureExcerpt: excerpts.join("\n---\n").slice(0, 6000),

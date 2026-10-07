@@ -41,6 +41,7 @@ const result = await runEngineeringMission(buildExecutorInput(completed, root), 
   model: new ScriptedModelAdapter([goodFix]),
   sandbox: new LocalProcessTestSandbox(),
   writeEvidenceFile: false,
+  missionHistory: "RECORD_ONLY",
   onEvent: async (event) => {
     completed = recordExecutorEvent(completed, event);
     await repo.save(toMissionRunRow(completed));

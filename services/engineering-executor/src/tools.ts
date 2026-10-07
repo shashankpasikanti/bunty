@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { relative } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, relative } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 import type { ToolActionClass, ToolContract } from "../../../packages/contracts/src/tool-contracts.js";
@@ -34,6 +34,7 @@ const allowedGitSubcommands = new Set(["status", "diff", "log", "rev-parse", "sh
 export class ExecutorToolbox {
   readonly invocations: ToolInvocationRecord[] = [];
   private readonly gateway: ToolGatewayExecutor;
+  private readonly createdFiles = new Set<string>();
 
   constructor(
     private readonly principal: AuthenticatedPrincipal,
@@ -135,6 +136,33 @@ export class ExecutorToolbox {
     if (!existsSync(resolved.absolute)) return this.deny(executorToolIds.fsWrite, scope, "NEW_FILE", `Refusing to create new file ${resolved.relative}; V1 patches modify existing source only.`, `write ${resolved.relative}`);
     this.require(executorToolIds.fsWrite, "REVERSIBLE_WRITE", { path: resolved.relative, bytes: content.length }, `write ${resolved.relative}`);
     writeFileSync(resolved.absolute, content, "utf8");
+  }
+
+  createFile(path: string, content: string, options: { readonly allowTestEdits?: boolean } = {}): string {
+    const scope = `workspace:${this.workspace.runId}`;
+    let resolved: { absolute: string; relative: string };
+    try {
+      resolved = resolveInWorkspace(this.root, path);
+    } catch (error) {
+      return this.deny(executorToolIds.fsWrite, scope, error instanceof PolicyViolation ? error.code : "INVALID_PATH", (error as Error).message, `create ${path}`);
+    }
+    const violation = writeViolation(resolved.relative, { ...options, ...this.writePolicy });
+    if (violation) return this.deny(executorToolIds.fsWrite, scope, "PROTECTED_PATH", `Refusing to create ${resolved.relative}: ${violation}.`, `create ${resolved.relative}`);
+    if (existsSync(resolved.absolute)) return this.deny(executorToolIds.fsWrite, scope, "FILE_EXISTS", `Refusing to overwrite existing file ${resolved.relative} with a new-file operation.`, `create ${resolved.relative}`);
+    this.require(executorToolIds.fsWrite, "REVERSIBLE_WRITE", { path: resolved.relative, bytes: content.length }, `create ${resolved.relative}`);
+    mkdirSync(dirname(resolved.absolute), { recursive: true });
+    writeFileSync(resolved.absolute, content, "utf8");
+    this.createdFiles.add(resolved.relative);
+    return resolved.relative;
+  }
+
+  deleteCreatedFile(path: string): void {
+    const scope = `workspace:${this.workspace.runId}`;
+    const resolved = resolveInWorkspace(this.root, path);
+    if (!this.createdFiles.has(resolved.relative)) return this.deny(executorToolIds.fsWrite, scope, "DELETE_DENIED", `Only files created by this run can be removed; ${resolved.relative} was not.`, `delete ${resolved.relative}`);
+    this.require(executorToolIds.fsWrite, "REVERSIBLE_WRITE", { path: resolved.relative, bytes: 0 }, `remove created ${resolved.relative}`);
+    rmSync(resolved.absolute, { force: true });
+    this.createdFiles.delete(resolved.relative);
   }
 
   async git(args: readonly string[]): Promise<string> {
