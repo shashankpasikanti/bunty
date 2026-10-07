@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runGit } from "../services/engineering-executor/src/index.js";
+import {
+  LocalProcessTestSandbox,
+  createRunWorktree,
+  engineeringProjects,
+  ensureProjectRepository,
+  removeRunWorktree,
+  runGit,
+  type EngineeringProject,
+} from "../services/engineering-executor/src/index.js";
+import type { BuntyId } from "../packages/contracts/src/ids.js";
+import { buildChangePackage, verifyPatchIntegrity } from "../services/self-development/src/change-package.js";
+import { verifyChangePackage, verificationCommandViolation } from "../services/self-development/src/verification.js";
 import { createWorkOrder, readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
 import { buildContextRecord, executorGoalFor } from "../services/self-development/src/context-builder.js";
@@ -261,5 +272,123 @@ describe("h2a BSD-004 protected boundary", () => {
       { status: "M", path: "README.md" },
       { status: "A", path: "new.ts" },
     ]);
+  });
+});
+
+let runCounter = 0;
+const nextRunId = (): BuntyId<"RUN"> => `RUN-H2A${Date.now().toString(36).toUpperCase()}${(runCounter += 1)}` as BuntyId<"RUN">;
+const cleanProject = (): EngineeringProject => {
+  const project = engineeringProjects(repoRoot).find((item) => item.id === "PRJ-FIXTURECLEAN0");
+  assert.ok(project);
+  return project;
+};
+
+async function withFixtureWorktree<T>(body: (context: { worktree: string; base: string; branch: string; project: EngineeringProject }) => Promise<T>): Promise<T> {
+  const project = cleanProject();
+  await ensureProjectRepository(project);
+  const runId = nextRunId();
+  const workspace = await createRunWorktree(project, runId, repoRoot);
+  try {
+    return await body({ worktree: workspace.internalPath, base: workspace.sourceCommit, branch: workspace.branch, project });
+  } finally {
+    await removeRunWorktree(project, runId, repoRoot);
+  }
+}
+
+const percentSource = "export function formatPercent(value) {\n  return `${Math.round(value * 100)}%`;\n}\n";
+const percentTest = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { formatPercent } from \"../src/percent.js\";\n\ntest(\"formats percentages\", () => {\n  assert.equal(formatPercent(0.25), \"25%\");\n});\n";
+
+const fixtureOrder = (overrides: Partial<WorkOrderDraft> = {}) =>
+  createWorkOrder(draft({ projectId: "PRJ-FIXTURECLEAN0", goal: "Add a formatPercent helper to the storefront utilities.", allowedScope: ["src/percent.js", "test/percent.test.js", "src/format.js", "test/format.test.js"], maxFiles: 4, testRequirements: ["formats percentages"], ...overrides }));
+
+describe("h2a BSD-005 change package", () => {
+  it("packages the worktree change with exact stats and a verifiable hash, leaving the baseline untouched", async () => {
+    await withFixtureWorktree(async ({ worktree, base, branch, project }) => {
+      const repositoryHead = await git(project.repository, "rev-parse", "HEAD");
+      write(worktree, "src/percent.js", percentSource);
+      write(worktree, "test/percent.test.js", percentTest);
+      write(worktree, "src/format.js", `${readFileSync(join(worktree, "src/format.js"), "utf8")}\nexport const DEFAULT_CURRENCY = "USD";\n`);
+      const order = fixtureOrder();
+      const result = await buildChangePackage({ worktree, baseRevision: base, branch, workId: order.WORK_ID });
+      assert.equal(result.status, "PACKAGED");
+      if (result.status !== "PACKAGED") return;
+      const pkg = result.changePackage;
+      assert.match(pkg.PATCH_ID, /^PATCH-[A-Z0-9]{10,}$/);
+      assert.equal(pkg.WORK_ID, order.WORK_ID);
+      assert.equal(pkg.BASE_REVISION, base);
+      assert.equal(pkg.BRANCH, branch);
+      assert.deepEqual(pkg.FILES_CHANGED.map((file) => `${file.status} ${file.path} +${file.added} -${file.removed}`).sort(), ["A src/percent.js +3 -0", "A test/percent.test.js +7 -0", "M src/format.js +2 -0"]);
+      assert.equal(pkg.LINES_ADDED, 12);
+      assert.equal(pkg.LINES_REMOVED, 0);
+      assert.ok(verifyPatchIntegrity(pkg, result.patch));
+      assert.equal(verifyPatchIntegrity(pkg, `${result.patch}\n+tampered`), false);
+      const again = await buildChangePackage({ worktree, baseRevision: base, branch, workId: order.WORK_ID });
+      assert.equal(again.status === "PACKAGED" ? again.changePackage.patchSha256 : "", pkg.patchSha256, "packaging is deterministic");
+      assert.equal(await git(worktree, "rev-parse", "HEAD"), base, "the worktree is not committed by packaging");
+      assert.equal(await git(project.repository, "rev-parse", "HEAD"), repositoryHead, "the project baseline is untouched");
+    });
+  });
+
+  it("rejects a patch containing secret-like content instead of redacting it, and reports an empty change", async () => {
+    await withFixtureWorktree(async ({ worktree, base, branch }) => {
+      const workId = fixtureOrder().WORK_ID;
+      const empty = await buildChangePackage({ worktree, baseRevision: base, branch, workId });
+      assert.equal(empty.status, "EMPTY");
+      write(worktree, "src/config.js", `export const key = "sk-${"a".repeat(32)}";\n`);
+      const rejected = await buildChangePackage({ worktree, baseRevision: base, branch, workId });
+      if (rejected.status === "PACKAGED") assert.fail("secret-bearing patch was packaged");
+      assert.equal(rejected.status, "REJECTED_SECRET_CONTENT");
+      assert.ok(rejected.redactions.includes("MODEL_PROVIDER_KEY"));
+    });
+  });
+});
+
+describe("h2a BSD-006 independent verification", () => {
+  const sandbox = new LocalProcessTestSandbox();
+
+  it("re-runs the suite itself, confirms named tests and reports non-applicable checks honestly", async () => {
+    await withFixtureWorktree(async ({ worktree, base, branch, project }) => {
+      write(worktree, "src/percent.js", percentSource);
+      write(worktree, "test/percent.test.js", percentTest);
+      const order = fixtureOrder();
+      const packaged = await buildChangePackage({ worktree, baseRevision: base, branch, workId: order.WORK_ID });
+      assert.equal(packaged.status, "PACKAGED");
+      if (packaged.status !== "PACKAGED") return;
+      const result = await verifyChangePackage({ worktree, project, order, changePackage: packaged.changePackage, sandbox });
+      assert.match(result.TEST_RUN_ID, /^TRUN-[A-Z0-9]{10,}$/);
+      const status = Object.fromEntries(result.checks.map((check) => [check.name, check.status]));
+      assert.deepEqual(status, { TYPECHECK: "SKIPPED_NOT_APPLICABLE", TEST: "PASS", SECURITY: "SKIPPED_NOT_APPLICABLE", WEB_BUILD: "SKIPPED_NOT_APPLICABLE", LINT: "NOT_CONFIGURED", NAMED_TESTS: "PASS" });
+      assert.deepEqual(result.namedTests.satisfied, ["formats percentages"]);
+      assert.equal(result.testIntegrity.passed, true);
+      assert.equal(result.passed, true);
+
+      const strict = await verifyChangePackage({ worktree, project, order: fixtureOrder({ testRequirements: ["formats percentages", "rounds half up"] }), changePackage: packaged.changePackage, sandbox });
+      assert.equal(strict.passed, false);
+      assert.deepEqual(strict.namedTests.missing, ["rounds half up"]);
+    });
+  });
+
+  it("detects a weakened existing test even when the suite passes", async () => {
+    await withFixtureWorktree(async ({ worktree, base, branch, project }) => {
+      write(worktree, "test/format.test.js", "import { test } from \"node:test\";\n\ntest(\"formats USD prices\", () => {});\n");
+      const order = fixtureOrder({ testRequirements: ["formats USD prices"] });
+      const packaged = await buildChangePackage({ worktree, baseRevision: base, branch, workId: order.WORK_ID });
+      if (packaged.status !== "PACKAGED") throw new Error(packaged.reason);
+      const result = await verifyChangePackage({ worktree, project, order, changePackage: packaged.changePackage, sandbox });
+      assert.equal(result.checks.find((check) => check.name === "TEST")?.status, "PASS");
+      assert.equal(result.testIntegrity.passed, false);
+      assert.match(result.testIntegrity.violations.join(" "), /assertions reduced/);
+      assert.equal(result.passed, false);
+    });
+  });
+
+  it("only allows the verification command allow-list", () => {
+    const bunty = engineeringProjects(repoRoot).find((item) => item.id === "PRJ-PHASE1000");
+    assert.ok(bunty);
+    assert.equal(verificationCommandViolation(bunty, ["npm", "run", "typecheck"]), undefined);
+    assert.equal(verificationCommandViolation(bunty, ["npm", "run", "security"]), undefined);
+    assert.ok(verificationCommandViolation(bunty, ["npm", "run", "db:up"]));
+    assert.ok(verificationCommandViolation(bunty, ["git", "push"]));
+    assert.ok(verificationCommandViolation(cleanProject(), ["npm", "run", "typecheck"]));
   });
 });
