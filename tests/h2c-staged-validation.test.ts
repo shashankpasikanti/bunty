@@ -11,7 +11,8 @@ import { DEFAULT_RESOURCE_THRESHOLDS, evaluateResources, memoryMb, resourceThres
 import { PHASE3_SECURITY_SHARDS, ValidationPlanError, securityShardsFor, selectValidation, stage1Files } from "../services/self-development/src/validation-plan.js";
 import { attestationBodyHash, attestationLedger, attestationPath, createAttestation, sandboxIdentity, verifyAttestation, type BaselineAttestation } from "../services/self-development/src/baseline-attestation.js";
 import { ENVIRONMENT_RESOURCE_BLOCKED, runWorkOrder } from "../services/self-development/src/orchestrator.js";
-import { createWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
+import { createWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
+import { describeUnmatched, matchTestRequirements, requirementIdIssues, requirementIdentity, testIdOf, type TestRunNames } from "../services/self-development/src/test-identity.js";
 import { readLedger } from "../services/self-development/src/audit-ledger.js";
 import { reviewChange } from "../services/self-development/src/change-review.js";
 import { approvedPathViolations } from "../services/self-development/src/path-enforcement.js";
@@ -526,5 +527,111 @@ describe("h2c REM-005 staged self-development run", () => {
     assert.match(attest.stdout, /attestation not started \(neither PASS nor FAIL\)/);
     const added = attestationLedger(repoRoot).entries().slice(before).map((entry) => entry.event);
     assert.deepEqual(added, ["RESOURCE_PREFLIGHT", "ENVIRONMENT_RESOURCE_BLOCKED"]);
+  });
+
+  it("matches a reworded AC-01 test by its ID end to end, and fails NAMED_TESTS for an ID no test carries", async () => {
+    const reworded = testFile.replace("AC-01 formats a ratio as a percentage string", "AC-01 formatPercent is a deterministic function returning identical output for identical input");
+    const script = () => JSON.parse(scripted()) as { newFiles: { content: string }[] };
+    const withTests = (content: string) => () => JSON.stringify({ ...script(), newFiles: [{ ...script().newFiles[0], content }] });
+    const plain = (requirements: string[], responses: number) => ({
+      root: repoRoot,
+      requester,
+      executorDeps: { model: new ScriptedModelAdapter(Array.from({ length: responses }, withTests(reworded))), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const },
+      verificationSandbox: new LocalProcessTestSandbox(),
+      order: order({ testRequirements: requirements }),
+    });
+    const ok = await runWorkOrder(plain(["AC-01 formatPercent is a deterministic helper returning the same output for the same input", "AC-02 formatPercent of one half returns 50%"], 3));
+    try {
+      assert.equal(ok.order.STATUS, "PROPOSED", `${ok.stopReason} ${JSON.stringify(ok.verification?.checks.filter((check) => check.status === "FAIL"))}`);
+      assert.deepEqual(ok.verification?.namedTests.missing, []);
+      assert.deepEqual(ok.verification?.namedTests.matches?.map((match) => [match.id, match.code, match.test]), [
+        ["AC-01", "MATCHED", "AC-01 formatPercent is a deterministic function returning identical output for identical input"],
+        ["AC-02", "MATCHED", "AC-02 formatPercent of one half returns 50%"],
+      ]);
+    } finally {
+      await cleanup(ok);
+    }
+    const absent = await runWorkOrder(plain(["AC-01 formatPercent is a deterministic helper", "AC-03 formatPercent of zero returns 0%"], 3));
+    try {
+      assert.notEqual(absent.order.STATUS, "PROPOSED");
+      assert.deepEqual(absent.verification?.namedTests.missing, ["AC-03 formatPercent of zero returns 0%"]);
+      const named = absent.verification?.checks.find((check) => check.name === "NAMED_TESTS");
+      assert.equal(named?.status, "FAIL");
+      assert.match(named?.detail ?? "", /AC-03 formatPercent of zero returns 0% \[MISSING_ID/);
+      if (absent.review) assert.ok(absent.review.checks.some((check) => check.id === "CRITERIA_COVERAGE" && !check.passed && /required test not passing: AC-03/.test(check.detail)));
+    } finally {
+      await cleanup(absent);
+    }
+  });
+});
+
+describe("h2c BSD-012 Run 4 named-test identity", () => {
+  const run4Required = [
+    "AC-01 formatDuration is a deterministic helper returning the same output for the same input",
+    'AC-02 formatDuration(950) returns "950ms"',
+    'AC-03 formatDuration(65000) returns "1m 05s"',
+  ];
+  const run4Passing = [
+    "AC-01 formatDuration is a deterministic function returning identical output for identical input",
+    'AC-02 formatDuration(950) returns "950ms"',
+    'AC-03 formatDuration(65000) returns "1m 05s"',
+  ];
+  const codes = (required: readonly string[], runs: readonly TestRunNames[]) => matchTestRequirements(required, runs).matches.map((match) => match.code);
+
+  it("reproduces Run 4: the full-title rule missed the reworded AC-01, the ID rule matches it deterministically", () => {
+    const fullTitleRule = run4Required.filter((name) => !run4Passing.some((passing) => passing.toLowerCase().includes(name.toLowerCase())));
+    assert.deepEqual(fullTitleRule, [run4Required[0]], "Run 4 failed NAMED_TESTS on AC-01 only");
+    const runs = [{ passing: run4Passing, failing: [] }, { passing: ["formatDuration", ...run4Passing], failing: [] }];
+    const matching = matchTestRequirements(run4Required, runs);
+    assert.deepEqual(matching.missing, []);
+    assert.deepEqual(matching.satisfied, run4Required);
+    assert.deepEqual(matching.matches.map((match) => [match.id, match.mode, match.test]), run4Passing.map((test, index) => [`AC-0${index + 1}`, "ID", test]));
+    assert.deepEqual(matchTestRequirements(run4Required, runs), matching);
+  });
+
+  it("rejects a test that lacks the required ID, even with the exact English title", () => {
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: ["formatDuration is a deterministic helper returning the same output for the same input", "AC-1 formatDuration is a deterministic helper", "ac-01 formatDuration", "AC-01x formatDuration", "AC-01: formatDuration"], failing: [] }]), ["MISSING_ID"]);
+    assert.equal(testIdOf("AC-01: formatDuration"), undefined);
+    assert.equal(testIdOf("x AC-01 formatDuration"), undefined);
+  });
+
+  it("rejects duplicate test IDs and duplicate requirement IDs, but counts one test seen by two runs once", () => {
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!, "AC-01 another test"], failing: [] }]), ["DUPLICATE_TEST_ID"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!], failing: [] }, { passing: ["AC-01 another test"], failing: [] }]), ["DUPLICATE_TEST_ID"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!, run4Passing[0]!], failing: [] }]), ["DUPLICATE_TEST_ID"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!], failing: [] }, { passing: [run4Passing[0]!], failing: [] }]), ["MATCHED"]);
+    assert.deepEqual(codes(["AC-01 first", "AC-01 second"], [{ passing: ["AC-01 first"], failing: [] }]), ["DUPLICATE_REQUIREMENT_ID", "DUPLICATE_REQUIREMENT_ID"]);
+  });
+
+  it("rejects malformed requirement IDs at match time and at work-order validation", () => {
+    const malformed = ["AC-1 one digit", "ac-01 lower case", "AC01 no hyphen", "AC_01 underscore", "AC-0001 four digits", "AC-01x suffix", "AC-01: colon"];
+    assert.deepEqual(codes(malformed, [{ passing: malformed, failing: [] }]), malformed.map(() => "MALFORMED_ID"));
+    for (const entry of malformed) assert.equal(requirementIdentity(entry).kind, "MALFORMED_ID", entry);
+    assert.deepEqual(requirementIdIssues(run4Required), []);
+    assert.equal(requirementIdIssues(["AC-01 a", "AC-01 b", "AC-1 c"]).length, 2);
+    const draft = (testRequirements: string[]): WorkOrderDraft => ({ goal: "Add a formatDuration helper that formats milliseconds as a duration string.", requester: "USR-HUMANREQUESTER", projectId: "PRJ-FIXTURECLEAN0", acceptanceCriteria: ["formats durations"], allowedScope: ["src/format.js", "test/format-percent.test.js"], maxFiles: 2, testRequirements, createdAt: new Date().toISOString() });
+    const issuesOf = (testRequirements: string[]) => validateWorkOrder(createWorkOrder(draft(testRequirements))).issues;
+    assert.ok(issuesOf(["AC-1 formatDuration"]).some((issue) => /malformed ID/.test(issue)));
+    assert.ok(issuesOf(["AC-01 a", "AC-01 b"]).some((issue) => /AC-01 2 times/.test(issue)));
+    assert.deepEqual(issuesOf(run4Required), []);
+  });
+
+  it("never lets a prefix collision such as AC-010 satisfy AC-01", () => {
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: ["AC-010 formatDuration is a deterministic helper returning the same output for the same input"], failing: [] }]), ["MISSING_ID"]);
+    assert.deepEqual(codes(["AC-010 tenth"], [{ passing: ["AC-01 tenth"], failing: [] }]), ["MISSING_ID"]);
+    assert.deepEqual(codes(["AC-01 first", "AC-010 tenth"], [{ passing: ["AC-01 first", "AC-010 tenth"], failing: [] }]), ["MATCHED", "MATCHED"]);
+  });
+
+  it("rejects a requirement when any test carrying its ID fails, even if another run passed it", () => {
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [], failing: [run4Passing[0]!] }]), ["FAILING"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!], failing: [] }, { passing: [], failing: [run4Passing[0]!] }]), ["FAILING"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: [run4Passing[0]!], failing: ["AC-010 unrelated"] }]), ["MATCHED"]);
+  });
+
+  it("keeps the exact-string rule for requirements without an ID", () => {
+    const matching = matchTestRequirements(["formats a ratio as a percentage string", "returns 50%", "not present"], [{ passing: ["AC-01 formats a ratio as a percentage string", "AC-02 formatPercent of one half returns 50%"], failing: [] }]);
+    assert.deepEqual(matching.satisfied, ["formats a ratio as a percentage string", "returns 50%"]);
+    assert.deepEqual(matching.matches.map((match) => [match.mode, match.code]), [["EXACT_STRING", "MATCHED"], ["EXACT_STRING", "MATCHED"], ["EXACT_STRING", "NOT_FOUND"]]);
+    assert.match(describeUnmatched(matching), /^not present \[NOT_FOUND/);
   });
 });

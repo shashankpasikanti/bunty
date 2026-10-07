@@ -232,6 +232,27 @@ Environment variables can raise these thresholds but never lower them. A missing
 - Host `npm run check` passes (301 tests).
 - Docker evidence (`artifacts/rem005-docker-evidence.json`): `ENVIRONMENT_RESOURCE_BLOCKED`. The preflight measured 874 MB of free physical memory against a 2,048 MB minimum. `self-dev attest` refused to start, exited `3`, and ledgered the block. Attesting `HEAD`, Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission in Docker were not started; they need a host with enough free memory.
 
+## BSD-012 Run 4: FAIL, and the named-test identity fix
+
+Run 4 (`WORK-7644331D64D3354A99`) is a genuine FAIL and stays recorded as one. The executor (`RUN-SD5D5D2B67D7F477BF`) reported `VERIFIED`, and `FULL_REGRESSION` passed. BUNTY's `NAMED_TESTS` check then failed on AC-01 only.
+
+The cause was the matching rule. A requirement was satisfied only if its full English text appeared, case-insensitively, inside a passing test title. The requirement read `AC-01 formatDuration is a deterministic helper returning the same output for the same input`. The model kept the ID but reworded the title to `AC-01 formatDuration is a deterministic function returning identical output for identical input`, so the check never found it.
+
+The fix (`test-identity.ts`, used by `verification.ts` and `validateWorkOrder`) matches requirements by a stable ID. It is deterministic and purely lexical: there is no fuzzy, semantic or model matching.
+
+- **What counts as an ID.** A requirement or test title that begins with `AC-` followed by 2 or 3 digits, then a space or the end, carries that ID. Requirements and tests are compared by exact equality of the ID token, so `AC-010` never satisfies `AC-01`.
+- **Satisfying an ID requirement.** Exactly one distinct passing title must carry the ID. The same title reported by several runs counts once.
+- **What is rejected.**
+  - `MISSING_ID`: no passing title carries the ID.
+  - `DUPLICATE_TEST_ID`: two different titles carry it, or one run passes it twice.
+  - `FAILING`: any failing test carries the ID.
+  - `DUPLICATE_REQUIREMENT_ID`: the work order requires the same ID more than once.
+  - `MALFORMED_ID`: the requirement starts with an invalid ID, such as `AC-1`, `ac-01`, `AC01`, `AC_01`, `AC-0001`, `AC-01x` or `AC-01:`. Malformed and duplicate requirement IDs are also refused when the work order is validated.
+- **Requirements without an ID** keep the original exact-string rule.
+- **Gates.** Every unmatched requirement stays in `namedTests.missing`, so the `NAMED_TESTS` check and the review's `CRITERIA_COVERAGE` gate still fail. Per-requirement results are recorded in `namedTests.matches`.
+
+Evidence: h2c now has 28 tests. It reproduces Run 4's exact strings, covers every rejection case and the exact-string rule, and runs a fixture work order end to end. In that run a reworded AC-01 reaches `PROPOSED`, and an ID that no test carries fails `NAMED_TESTS`. Host `npm run check` passes (309 tests). BSD-012 was not rerun, and no coding model was called.
+
 Model tiering is a separate design-only document, [BSD_011_MODEL_TIERING_DESIGN.md](BSD_011_MODEL_TIERING_DESIGN.md). Routing code is unchanged, and no model is made universally required.
 
-`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL). `SELF_BUILD_READY = NO`. Run 3 needs a new, explicit human approval. It also needs the Docker evidence to pass on a host where the resource preflight is `OK`.
+`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL, Run 4 FAIL). `SELF_BUILD_READY = NO`. Any further run needs a new, explicit human approval.

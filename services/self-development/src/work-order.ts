@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { engineeringProjects } from "../../engineering-executor/src/index.js";
 import { normalizeRepoPath, scopeViolation } from "./protected-boundary.js";
+import { requirementIdIssues } from "./test-identity.js";
 
 export type WorkOrderStatus = "DRAFT" | "READY" | "RUNNING" | "PROPOSED" | "HUMAN_REVIEW_REQUIRED" | "REJECTED" | "ACCEPTED";
 export type WorkOrderRisk = "LOW" | "MEDIUM" | "HIGH";
@@ -129,6 +130,7 @@ export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string
   if (!positiveInteger(order.MAX_FILES, Math.min(WORK_ORDER_LIMITS.maxFiles, projectMaxFiles))) issues.push("MAX_FILES must be between 1 and the project and Phase 4 limits.");
   if (!positiveInteger(order.MAX_REPAIR_ATTEMPTS, WORK_ORDER_LIMITS.maxRepairAttempts)) issues.push(`MAX_REPAIR_ATTEMPTS must be between 1 and ${WORK_ORDER_LIMITS.maxRepairAttempts}.`);
   if ((order.TEST_REQUIREMENTS ?? []).length === 0) issues.push("TEST_REQUIREMENTS must name at least one test that proves the change.");
+  issues.push(...requirementIdIssues(order.TEST_REQUIREMENTS ?? []));
   const model = order.MODEL_BUDGET;
   if (!model || !positiveInteger(model.maxModelCalls, WORK_ORDER_LIMITS.maxModelCalls) || !positiveInteger(model.maxInputTokens, WORK_ORDER_LIMITS.maxInputTokens) || !(model.maxCostUsd >= 0 && model.maxCostUsd <= WORK_ORDER_LIMITS.maxCostUsd)) {
     issues.push("MODEL_BUDGET is missing or exceeds Phase 4 limits.");

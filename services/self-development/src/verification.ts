@@ -16,6 +16,7 @@ import {
 } from "../../engineering-executor/src/index.js";
 import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
+import { describeUnmatched, matchTestRequirements, type RequirementMatch, type TestRunNames } from "./test-identity.js";
 import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
 
@@ -48,7 +49,7 @@ export interface VerificationResult {
   readonly isolation: TestSandbox["isolation"];
   readonly checks: readonly VerificationCheck[];
   readonly testIntegrity: TestIntegrityResult;
-  readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[] };
+  readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[]; readonly matches?: readonly RequirementMatch[] };
   /** Stage 4 evidence: the complete sharded regression of this patch, compared against the baseline attestation. */
   readonly fullRegression?: FullRegressionEvidence;
   readonly passed: boolean;
@@ -140,7 +141,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   const isBunty = project.id === "PRJ-PHASE1000";
   const deadline = started + order.TOOL_BUDGET.maxRuntimeMs;
   const checks: VerificationCheck[] = [];
-  const passingNames: string[] = [];
+  const testRuns: TestRunNames[] = [];
 
   const run = async (name: CheckName, command: readonly string[]): Promise<VerificationCheck> => {
     const violation = verificationCommandViolation(project, command);
@@ -149,7 +150,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     if (remaining <= 0) return { name, status: "FAIL", command: command.join(" "), detail: "TOOL_BUDGET runtime exhausted before this check" };
     const result = await sandbox.run(worktree, command, Math.min(profile.commandTimeoutMs, remaining), profile.env);
     const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
-    passingNames.push(...parsed.passingTests);
+    testRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
     const passed = result.exitCode === 0 && !result.timedOut && (parsed.fail ?? 0) === 0;
     return {
       name,
@@ -185,7 +186,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
       if (result.shards.length !== sources.length) issues.push(`${result.shards.length} of ${sources.length} shards ran`);
       const attested = new Map(attestation.shards.map((shard) => [shard.source, shard.tests ?? 0]));
       for (const shard of result.shards) {
-        passingNames.push(...shard.passingTests);
+        testRuns.push({ passing: shard.passingTests, failing: shard.failingTests });
         if (shard.timedOut) issues.push(`${shard.source} timed out`);
         else if (shard.exitCode !== 0 || (shard.fail ?? 0) > 0) issues.push(`${shard.source} failed (exit ${shard.exitCode}, ${shard.fail ?? "?"} failing)`);
         const before = attested.get(shard.source);
@@ -223,13 +224,13 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   const changedTests = changePackage.FILES_CHANGED.filter((file) => file.status !== "D" && profile.featureScope.testFilePattern.test(file.path)).map((file) => runnableTestPath(profile, file.path));
   if (changedTests.length > 0) checks.push(await run("NAMED_TESTS", [...profile.focusedPrefix, ...changedTests]));
   const required = order.TEST_REQUIREMENTS;
-  const satisfied = required.filter((name) => passingNames.some((passing) => passing.toLowerCase().includes(name.toLowerCase())));
-  const missing = required.filter((name) => !satisfied.includes(name));
-  if (changedTests.length === 0) checks.push({ name: "NAMED_TESTS", status: missing.length ? "FAIL" : "PASS", detail: missing.length ? `required tests not found as passing: ${missing.join("; ")}` : "all required tests passed" });
+  const matching = matchTestRequirements(required, testRuns);
+  const { satisfied, missing } = matching;
+  if (changedTests.length === 0) checks.push({ name: "NAMED_TESTS", status: missing.length ? "FAIL" : "PASS", detail: missing.length ? `required tests not found as passing: ${describeUnmatched(matching)}` : "all required tests passed" });
   else if (missing.length) {
     const index = checks.findIndex((check) => check.name === "NAMED_TESTS");
     const existing = checks[index];
-    if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing: ${missing.join("; ")}` };
+    if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing: ${describeUnmatched(matching)}` };
   }
 
   const testIntegrity = await checkPackageTestIntegrity(worktree, changePackage, project);
@@ -241,7 +242,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     isolation: sandbox.isolation,
     checks,
     testIntegrity,
-    namedTests: { required, satisfied, missing },
+    namedTests: { required, satisfied, missing, matches: matching.matches },
     ...(fullRegression ? { fullRegression } : {}),
     passed,
   };

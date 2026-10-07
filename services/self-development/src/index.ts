@@ -16,3 +16,4 @@ export * from "./test-manifest.js";
 export * from "./resource-preflight.js";
 export * from "./baseline-attestation.js";
 export * from "./validation-plan.js";
+export * from "./test-identity.js";

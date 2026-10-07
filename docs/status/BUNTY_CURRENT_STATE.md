@@ -62,7 +62,8 @@ Status as of 2026-10-07: BSD-001 to BSD-011 are implemented and tested in `servi
   - The approved frozen change touched 5 executor files; it is opt-in, and without it the executor is unchanged.
   - REM-005 Docker evidence is `ENVIRONMENT_RESOURCE_BLOCKED`: 874 MB of free physical memory against a 2,048 MB minimum.
 - BSD-011 model tiering is a design document only (`docs/self-development/BSD_011_MODEL_TIERING_DESIGN.md`); routing code is unchanged.
-- No BSD-012 Run 3 has been made. Run 3 needs new human approval, and Docker evidence that passes on a host where the preflight is `OK`.
+- BSD-012 Run 4 (`WORK-7644331D64D3354A99`) is a genuine FAIL. `NAMED_TESTS` missed a passing AC-01 test because the model reworded its English title. Requirements are now matched deterministically by their stable acceptance ID (`test-identity.ts`). Missing, duplicate, malformed, prefix-colliding (`AC-010`) and failing IDs are rejected, and requirements without an ID keep exact-string matching. h2c has 28 tests and host `npm run check` passes (309 tests). BSD-012 was not rerun.
+- Earlier note: Run 3 needs new human approval, and Docker evidence that passes on a host where the preflight is `OK`.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
