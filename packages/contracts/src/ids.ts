@@ -33,7 +33,12 @@ export type BuntyPrefix =
   | "BKP"
   | "MCP"
   | "ERR"
-  | "TRACE";
+  | "TRACE"
+  | "WORK"
+  | "PLAN"
+  | "PATCH"
+  | "TRUN"
+  | "REV";
 
 export type BuntyId<TPrefix extends BuntyPrefix = BuntyPrefix> = `${TPrefix}-${string}`;
 
