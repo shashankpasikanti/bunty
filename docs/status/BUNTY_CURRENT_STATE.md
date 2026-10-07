@@ -30,6 +30,15 @@ Historical reports must never silently override newer runtime, test, source or c
 
 Phase 3 is `NOT_STARTED`. Technology Radar and Autonomous R&D remain gated and must not be started from this H1 baseline.
 
+## Frozen Baselines
+
+As of 2026-10-07 the following baselines are frozen. Do not refactor or revisit them without a reproduced defect or an explicitly approved new phase. See [BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md](BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md).
+
+- `a4a7d15` / `bunty-engineering-executor-v2`
+- `f8824a1` / `bunty-record-readability-v1`
+
+Remaining items BNTY-BL-001 to BNTY-BL-004 are backlog only in `docs/audit/BUNTY_DEEPENING_BACKLOG.md`.
+
 ## Completed Controlled Foundations
 
 - Phase 1 engineering core: command, goal, context, run/task graph, sandbox policy, Tool Gateway and verifier/evidence baseline.

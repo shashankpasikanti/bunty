@@ -62,3 +62,17 @@ Mode: Post-H1 planning only
 Phase 3 should not start as production implementation until BDB-001, BDB-002 and BDB-006 are designed with acceptance tests. BDB-003, BDB-004 and BDB-005 should be resolved or explicitly risk-accepted before Phase 3 connects to real external sources or tools.
 
 Technology Radar can be planned next, but implementation should begin only after a separate Phase 3 readiness document states which P1 hardening items are complete, deferred or consciously accepted.
+
+## BUNTY Post-Executor-V2 Backlog
+
+Date: 2026-10-07
+Baseline: `a4a7d15` / `bunty-engineering-executor-v2` and `f8824a1` / `bunty-record-readability-v1` (frozen; see [BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md](../status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md))
+
+These items are recorded as backlog only. They are not scheduled and must not be started without an explicitly approved new phase.
+
+| ID | Area | Item | Status |
+|---|---|---|---|
+| BNTY-BL-001 | Knowledge / RAG | Materialize and link chunks beyond the first 8 | Backlog only, not scheduled |
+| BNTY-BL-002 | Memory provenance | Resolve readable source names for memory provenance | Backlog only, not scheduled |
+| BNTY-BL-003 | Record readability | Deep plain-English interpretation for Run, Task, Trace and Approval records | Backlog only, not scheduled |
+| BNTY-BL-004 | Developer workflow | Developer workstation and resource performance | Backlog only, not scheduled |

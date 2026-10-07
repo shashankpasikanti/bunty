@@ -11,6 +11,32 @@
   "current_phase": "H1_HARDENED_FOUNDATION_COMPLETE/MISSION_UX_V2_IMPLEMENTED_LOCAL/NOT_PRODUCTION_PROVEN",
   "security_ready": false,
   "phase3_state": "NOT_STARTED",
+  "frozen_baselines": {
+    "frozen_at": "2026-10-07",
+    "rule": "No refactor or revisit without a reproduced defect or an explicitly approved new phase",
+    "baselines": [
+      {
+        "name": "BUNTY Engineering Executor V2",
+        "commit": "a4a7d15ab8ceb1d458c28c1f2945d391f0fae014",
+        "tag": "bunty-engineering-executor-v2"
+      },
+      {
+        "name": "BUNTY Record Readability V1",
+        "commit": "f8824a124ae63c10261cfc0950d7431bed5e41a4",
+        "tag": "bunty-record-readability-v1"
+      }
+    ],
+    "backlog_only": [
+      "BNTY-BL-001",
+      "BNTY-BL-002",
+      "BNTY-BL-003",
+      "BNTY-BL-004"
+    ],
+    "docs": [
+      "docs/status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md",
+      "docs/audit/BUNTY_DEEPENING_BACKLOG.md"
+    ]
+  },
   "mission_ux_v2": {
     "status": "IMPLEMENTED_LOCAL_CONTROLLED",
     "focus_mode": "PRIMARY_EXPERIENCE",
