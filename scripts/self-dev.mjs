@@ -4,10 +4,16 @@ import { fileURLToPath } from "node:url";
 import { createCodingModelAdapter, loadModelEnv } from "../dist/intelligence/models/src/index.js";
 import { detectTestSandbox, engineeringProjects, ensureProjectRepository } from "../dist/services/engineering-executor/src/index.js";
 import {
+  SelfDevInputError,
   buildContextRecord,
   buildRepositoryIndex,
+  canonicalInputHash,
   createWorkOrder,
   decideWorkOrder,
+  draftFromInput,
+  inputFromFlags,
+  parseFlags,
+  parseSelfDevInput,
   protectedDependencyClosure,
   readRevisionFiles,
   runWorkOrder,
@@ -18,11 +24,7 @@ import {
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const env = loadModelEnv(root);
 const [command, ...rest] = process.argv.slice(2);
-const flags = Object.fromEntries(
-  rest
-    .map((arg, index) => (arg.startsWith("--") ? [arg.slice(2), rest[index + 1] && !rest[index + 1].startsWith("--") ? rest[index + 1] : "true"] : undefined))
-    .filter(Boolean),
-);
+const flags = parseFlags(rest);
 const list = (value, separator = "|") => (value ? String(value).split(separator).map((item) => item.trim()).filter(Boolean) : []);
 const workDir = (workId) => join(root, "artifacts", "self-dev", workId);
 const fail = (message) => {
@@ -31,10 +33,14 @@ const fail = (message) => {
 };
 
 function usage() {
-  console.log(`Usage:
-  npm run self-dev -- plan --as USR-... --project PRJ-PHASE1000 --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [--prohibited "path,path"] [--max-files 3] [--max-repairs 2] [--risk LOW]
-  npm run self-dev -- run --as USR-... --work WORK-...
-  npm run self-dev -- decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT [--reason "..."]
+  console.log(`Usage (build first with npm run build; invoke node directly so no shell rewrites the input):
+  node scripts/self-dev.mjs plan --as USR-... --input work-order-input.json [--dry-run]
+      input JSON: {"goal": "...", "project": "PRJ-PHASE1000", "criteria": ["..."], "scope": ["path"], "tests": ["name"],
+                   "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "risk": "LOW"}
+  node scripts/self-dev.mjs plan --as USR-... --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [...]
+      text flags are refused with SHELL_ARGUMENT_MUTATION if a shell (for example cmd.exe via npm run) altered them
+  node scripts/self-dev.mjs run --as USR-... --work WORK-...
+  node scripts/self-dev.mjs decide --as USR-... --roles REVIEWER --work WORK-... --decision APPROVE|REJECT [--reason "..."]
 
 Identity: production identity is not configured (fail-closed). Local use requires BUNTY_AUTH_MODE=development explicitly,
 and --as names the human. The implementer is always a separate service principal; it can never approve.`);
@@ -52,20 +58,26 @@ function humanPrincipal(roles) {
   };
 }
 
+function receivedInput() {
+  try {
+    if (flags.input && flags.input !== "true") return parseSelfDevInput(readFileSync(flags.input, "utf8"));
+    return inputFromFlags(flags);
+  } catch (error) {
+    if (error instanceof SelfDevInputError) fail(error.message);
+    if (flags.input) fail(`cannot read --input ${flags.input}: ${error.message}`);
+    throw error;
+  }
+}
+
 async function plan() {
   const requester = humanPrincipal(["DEVELOPER"]);
-  const order = createWorkOrder({
-    goal: flags.goal ?? "",
-    requester: requester.userId,
-    projectId: flags.project ?? "PRJ-PHASE1000",
-    acceptanceCriteria: list(flags.criteria),
-    allowedScope: list(flags.scope, ","),
-    prohibitedScope: list(flags.prohibited, ","),
-    riskLevel: flags.risk ?? "LOW",
-    maxFiles: Number(flags["max-files"] ?? 3),
-    maxRepairAttempts: Number(flags["max-repairs"] ?? 2),
-    testRequirements: list(flags.tests),
-  });
+  const input = receivedInput();
+  const inputSha256 = canonicalInputHash(input);
+  if (flags["dry-run"] === "true") {
+    console.log(JSON.stringify({ INPUT_SHA256: inputSha256, input }));
+    return;
+  }
+  const order = createWorkOrder(draftFromInput(input, requester.userId));
   const project = engineeringProjects(root).find((item) => item.id === order.PROJECT_ID);
   if (!project) fail(`${order.PROJECT_ID} is not registered.`);
   const baseline = await ensureProjectRepository(project);
@@ -75,7 +87,9 @@ async function plan() {
   const validation = validateWorkOrder(order, closure);
   mkdirSync(workDir(order.WORK_ID), { recursive: true });
   writeFileSync(join(workDir(order.WORK_ID), "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
+  writeFileSync(join(workDir(order.WORK_ID), "input.json"), `${JSON.stringify({ INPUT_SHA256: inputSha256, input }, null, 2)}\n`);
   console.log(`WORK_ID: ${order.WORK_ID}`);
+  console.log(`INPUT_SHA256: ${inputSha256} (exact input received; see input.json)`);
   console.log(`Revision: ${index.revision.slice(0, 10)} (${index.files.length} files indexed, ${closure.size} protected dependencies) -> ${indexFile}`);
   if (baseline.uncommittedChanges) console.log(`Note: ${baseline.uncommittedChanges} uncommitted change(s) are excluded; only the committed HEAD is used.`);
   if (!validation.valid) {
