@@ -136,6 +136,8 @@ export const CONTROLLER_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: F
   HOST_SUSPENDED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   VERIFICATION_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "SANDBOX" },
   VERIFICATION_NOT_RUN: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
+  PROCESS_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  RUN_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "ORCHESTRATOR" },
   ENVIRONMENT_RECOVERY_EXHAUSTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   VERIFICATION_RUN_LIMIT: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
   STALE_BASE_CONFLICT: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
@@ -148,8 +150,11 @@ export function classifyControllerFailure(code: string): { readonly CLASS: Failu
   return CONTROLLER_FAILURE_MAP[code] ?? { CLASS: "UNKNOWN", LAYER: "ORCHESTRATOR" };
 }
 
-/** Verification never executed or was stopped by the host (DEC-036): re-verify the same candidate, never call a model. */
-export const ENVIRONMENT_INTERRUPTION_FAILURES: readonly string[] = ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"];
+/**
+ * Verification never executed or was stopped by the host (DEC-036), or the process stopped after the candidate was
+ * created (DEC-038): re-verify the same candidate, never call a model.
+ */
+export const ENVIRONMENT_INTERRUPTION_FAILURES: readonly string[] = ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN", "PROCESS_INTERRUPTED"];
 
 export function isEnvironmentInterruption(code: string | null | undefined): boolean {
   return typeof code === "string" && ENVIRONMENT_INTERRUPTION_FAILURES.includes(code);

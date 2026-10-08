@@ -66,6 +66,7 @@ export const operatorMessages = {
   replacementPlanned: (label: string, workId: string) => `${humanSlice(label)} has a fresh work order (${workId}). I stopped before running it; run the autopilot again to start it.`,
   reverifying: () => REVERIFY_AFTER_SUSPEND,
   reverifyingAfter: (code: string) => (code === "HOST_SUSPENDED" ? REVERIFY_AFTER_SUSPEND : "The previous verification did not run to completion. The candidate patch is preserved. I am verifying the same patch again; no model call is needed."),
+  processInterrupted: (patchId: string) => `BUNTY stopped after the candidate patch ${patchId} was created and before it was verified. The patch is preserved; I will verify the same patch again. No model call is needed.`,
   environmentRepeated: () => "Your machine is repeatedly interrupting verification. Work is saved.",
   staleBaseReplay: () => "The proposal was built on an older version of BUNTY. I am applying the same patch to the current version and verifying it again; no model call is needed.",
   staleBaseConflict: (reason: string) => `The proposal was built on an older version of BUNTY and cannot be replayed safely: ${reason} You decide how to continue; no model call was made.`,

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { replaceFileSync } from "../../atomic-file.js";
 import { dirname, join, resolve } from "node:path";
 import { isProjectId } from "../error-intelligence.js";
 import type { AutopilotResult } from "./autopilot.js";
@@ -32,7 +33,7 @@ export interface PortfolioState {
 const writeJson = (path: string, value: unknown) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(`${path}.tmp`, path);
+  replaceFileSync(`${path}.tmp`, path);
 };
 
 export class PortfolioStore {

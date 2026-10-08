@@ -55,7 +55,9 @@ export function workOrderCounters(entries: readonly Entry[]): WorkOrderCounters 
     VERIFICATION_RUN_COUNT: verified,
     ENVIRONMENT_RECOVERY_COUNT: recoveries,
     STALE_BASE_REPLAY_COUNT: replays,
-    MODEL_CALLS: entries.filter((entry) => entry.event === "USAGE_RECORDED").reduce((sum, entry) => sum + ((entry.data as { modelCalls?: number }).modelCalls ?? 0), 0),
+    MODEL_CALLS:
+      entries.filter((entry) => entry.event === "USAGE_RECORDED").reduce((sum, entry) => sum + ((entry.data as { modelCalls?: number }).modelCalls ?? 0), 0) +
+      entries.filter((entry) => entry.event === "RUN_INTERRUPTED").reduce((sum, entry) => sum + ((entry.data as { executorModelCalls?: number }).executorModelCalls ?? 0), 0),
   };
 }
 

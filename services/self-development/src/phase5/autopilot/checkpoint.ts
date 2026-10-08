@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { replaceFileSync } from "../../atomic-file.js";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { BuntyId } from "../../../../../packages/contracts/src/ids.js";
@@ -215,6 +216,13 @@ export class CheckpointStore {
     if (stored.CURRENT_PROJECT !== this.projectId) throw new CheckpointError("PROJECT_NOT_ALLOWED", `checkpoint.json belongs to ${stored.CURRENT_PROJECT}, not ${this.projectId}.`);
     if (!last || !lastData) throw new CheckpointError("CHECKPOINT_MISMATCH", "checkpoint.json exists but the autopilot ledger is empty.");
     const checkpoint = withoutLedger(stored);
+    // A process killed inside commit() appended the verified snapshot but never replaced checkpoint.json (DEC-038): the
+    // file is exactly one entry behind, so the ledger's newest snapshot is restored. Any other difference stays a mismatch.
+    const previous = entries.at(-2);
+    const previousData = previous?.data as { hash?: string } | undefined;
+    if (previous && stored.LEDGER?.entries === entries.length - 1 && stored.LEDGER?.head === previous.hash && snapshotHash(checkpoint) === previousData?.hash && snapshotHash(lastData.checkpoint) === lastData.hash) {
+      return lastData.checkpoint;
+    }
     if (stored.LEDGER?.entries !== entries.length || stored.LEDGER?.head !== last.hash || snapshotHash(checkpoint) !== lastData.hash) {
       throw new CheckpointError("CHECKPOINT_MISMATCH", `checkpoint.json does not match the autopilot ledger head (ledger has ${entries.length} entries).`);
     }
@@ -231,7 +239,7 @@ export class CheckpointStore {
     mkdirSync(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
-    renameSync(temporary, this.path);
+    replaceFileSync(temporary, this.path);
     return next;
   }
 }

@@ -11,6 +11,7 @@ import { decideWorkOrder, runWorkOrder } from "./orchestrator.js";
 import { protectedDependencyClosure } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
 import { formatPreflight, systemResourceProbe } from "./resource-preflight.js";
+import { acquireRunLock, recordInterruptedRun } from "./run-state.js";
 import { resolveScopeGrant, ScopeAuthorizationError } from "./scope-authorization.js";
 import { createWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
 import type { AttestResult, AutopilotOps, PlanResult, RunResult } from "./phase5/autopilot/autopilot.js";
@@ -97,11 +98,15 @@ export interface RanWorkOrder extends RunResult {
   readonly order: WorkOrder;
 }
 
-export async function runPlannedWorkOrder(options: { root: string; requester: AuthenticatedPrincipal; workId: string; log?: Log; reverify?: boolean; replayStaleBase?: boolean }): Promise<RanWorkOrder> {
+export type CodingModelFactory = () => ReturnType<typeof createCodingModelAdapter>;
+
+export async function runPlannedWorkOrder(options: { root: string; requester: AuthenticatedPrincipal; workId: string; log?: Log; reverify?: boolean; replayStaleBase?: boolean; modelFactory?: CodingModelFactory }): Promise<RanWorkOrder> {
   const { root, requester, workId } = options;
   const log = options.log ?? silent;
   const file = join(workDir(root, workId), "work-order.json");
   if (!/^WORK-[A-Z0-9]{10,}$/.test(workId) || !existsSync(file)) throw new Error("--work WORK-<ID> must name a planned work order.");
+  const interrupted = recordInterruptedRun(root, workId);
+  if (interrupted.kind !== "NONE") log(`Recovered the interrupted run of ${workId}: ${interrupted.kind}${"reason" in interrupted ? ` — ${interrupted.reason}` : ""}`);
   const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
   const project = engineeringProject(root, order.PROJECT_ID);
   const sandbox = await detectTestSandbox(root, project);
@@ -111,12 +116,13 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
     : `Running ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); stops at PROPOSED or HUMAN_REVIEW_REQUIRED.`,
   );
   const env = loadModelEnv(root);
+  const release = acquireRunLock(root, workId);
   const result = await runWorkOrder({
     root,
     order,
     requester,
     executorDeps: {
-      modelFactory: () => createCodingModelAdapter(env),
+      modelFactory: options.modelFactory ?? (() => createCodingModelAdapter(env)),
       sandbox,
       missionHistory: "RECORD_ONLY",
       onEvent: (event) => log(`  ${event.stage} ${event.state} — ${event.detail.slice(0, 140)}`),
@@ -124,7 +130,7 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
     verificationSandbox: sandbox,
     ...(options.reverify ? { reverify: true } : {}),
     ...(options.replayStaleBase ? { replayStaleBase: true } : {}),
-  });
+  }).finally(release);
   writeFileSync(file, `${JSON.stringify(result.order, null, 2)}\n`);
   log(`STATUS: ${result.order.STATUS} — ${result.stopReason}`);
   if (result.changePackage) log(`PATCH_ID: ${result.changePackage.PATCH_ID} (${result.changePackage.FILES_CHANGED.length} files, +${result.changePackage.LINES_ADDED}/-${result.changePackage.LINES_REMOVED}) ${result.changePackage.patchPath ?? ""}`);
@@ -173,8 +179,9 @@ function runtimeProjectId(root: string): string {
 }
 
 /** Real engine operations for the autopilot. Model calls happen only inside runPlannedWorkOrder, through the certified orchestrator. */
-export function createEngineOps(options: { root: string; actor: string; log?: Log }): AutopilotOps {
+export function createEngineOps(options: { root: string; actor: string; log?: Log; modelFactory?: CodingModelFactory }): AutopilotOps {
   const { root, actor } = options;
+  const model = options.modelFactory ? { modelFactory: options.modelFactory } : {};
   const log = options.log ?? silent;
   const requester = humanPrincipalFor(root, actor, ["DEVELOPER"]);
   const project = () => engineeringProject(root, runtimeProjectId(root));
@@ -208,12 +215,16 @@ export function createEngineOps(options: { root: string; actor: string; log?: Lo
     },
     attest: () => attestRuntimeProject({ root, project: project(), operator: actor, log }),
     plan: (input) => planWorkOrderFromInput({ root, requester, input, log }),
-    run: (workId) => runPlannedWorkOrder({ root, requester, workId, log }),
-    reverify: (workId) => runPlannedWorkOrder({ root, requester, workId, log, reverify: true }),
-    replay: (workId) => runPlannedWorkOrder({ root, requester, workId, log, replayStaleBase: true }),
+    run: (workId) => runPlannedWorkOrder({ root, requester, workId, log, ...model }),
+    reverify: (workId) => runPlannedWorkOrder({ root, requester, workId, log, reverify: true, ...model }),
+    replay: (workId) => runPlannedWorkOrder({ root, requester, workId, log, replayStaleBase: true, ...model }),
     async probeParent(mission) {
       const runtime = engineeringProject(root, mission.RUNTIME_PROJECT_ID);
       return probeParentVerification({ root, project: runtime, sandbox: await detectTestSandbox(root, runtime), mission });
+    },
+    async commitExists(commit) {
+      if (!/^[0-9a-f]{40}$/.test(commit)) return false;
+      return (await runGit(["cat-file", "-e", `${commit}^{commit}`], project().repository)).exitCode === 0;
     },
   };
 }

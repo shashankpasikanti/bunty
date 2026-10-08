@@ -148,11 +148,12 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     // A replay that stopped before its own verdict leaves the stale proposal standing; it must never become runnable.
     if (stale && (order.STATUS === "READY" || order.STATUS === "RUNNING")) order = { ...order, STATUS: "PROPOSED" };
     const usage = recordModelUsage(order, snapshots, routes);
+    const overBudget = usage.status === "HUMAN_REVIEW_REQUIRED" && order.STATUS === "PROPOSED";
+    if (overBudget) order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+    // RUN_RESULT is the governed end of the run: work-order.json is written later and may be lost to a crash.
+    ledger.append("RUN_RESULT", { WORK_ID: order.WORK_ID }, { order, stopReason: extra.stopReason, runs: runs.map((run) => run.runId) });
     ledger.append("USAGE_RECORDED", { WORK_ID: order.WORK_ID }, usage);
-    if (usage.status === "HUMAN_REVIEW_REQUIRED" && order.STATUS === "PROPOSED") {
-      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
-      ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: `over budget: ${usage.overBudget.join("; ")}` });
-    }
+    if (overBudget) ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: `over budget: ${usage.overBudget.join("; ")}` });
     return { order, ledgerPath: ledger.path, attempts, runs, usage, ...(attestationId ? { attestationId } : {}), ...(preflights.length ? { resourcePreflights: [...preflights] } : {}), ...extra };
   };
 
@@ -464,6 +465,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     repairCandidate = undefined;
     const model = modelForAttempt();
     const guard = model ? new PathEnforcingModelAdapter(model, order, closure, grant) : undefined;
+    ledger.append("EXECUTOR_STARTED", { WORK_ID: order.WORK_ID }, { runId, attempt: attemptNumber, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) });
     const result = await runEngineeringMission(
       {
         principal: implementer,

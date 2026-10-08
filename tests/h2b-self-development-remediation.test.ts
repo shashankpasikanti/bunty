@@ -360,7 +360,7 @@ describe("h2b REM-003 hard approved-path enforcement", () => {
       const events = entries.map((entry) => entry.event);
       const firstRun = events.indexOf("EXECUTOR_RUN");
       const secondRun = events.indexOf("EXECUTOR_RUN", firstRun + 1);
-      assert.deepEqual(events.slice(firstRun + 1, secondRun), ["PATH_REJECTED", "REPAIR_AUTHORIZED"], "no patch, verification or review exists for the rejected attempt; the repair is authorized with evidence (DEC-035)");
+      assert.deepEqual(events.slice(firstRun + 1, secondRun), ["PATH_REJECTED", "REPAIR_AUTHORIZED", "EXECUTOR_STARTED"], "no patch, verification or review exists for the rejected attempt; the repair is authorized with evidence (DEC-035) and recorded before the executor runs (DEC-038)");
       const rejection = entries[firstRun + 1]?.data as { stage: string; appliedToWorktree: boolean; proposedPaths: string[]; violations: { code: string }[] };
       assert.equal(rejection.stage, "MODEL_PROPOSAL");
       assert.equal(rejection.appliedToWorktree, false);

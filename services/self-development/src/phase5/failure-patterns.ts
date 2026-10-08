@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { replaceFileSync } from "../atomic-file.js";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
 import type { FailureClass, FailureLayer } from "./error-intelligence.js";
@@ -100,7 +101,7 @@ export class FailurePatternStore {
     mkdirSync(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.tmp`;
     writeFileSync(temporary, `${JSON.stringify({ projectId: this.projectId, patterns }, null, 2)}\n`);
-    renameSync(temporary, this.path);
+    replaceFileSync(temporary, this.path);
   }
 
   add(pattern: FailurePattern): void {

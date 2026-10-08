@@ -30,6 +30,7 @@ export const SAFE_RECOVERY_POLICY: Readonly<Record<string, RecoveryRule>> = {
   HOST_SUSPENDED: { action: "REVERIFY", explanation: "The host was suspended while the candidate was being verified; the same preserved patch is verified again with no model call (DEC-036)." },
   VERIFICATION_INTERRUPTED: { action: "REVERIFY", explanation: "Verification was interrupted before it produced a result; the same preserved patch is verified again with no model call (DEC-036)." },
   VERIFICATION_NOT_RUN: { action: "REVERIFY", explanation: "A required check never started; the same preserved patch is verified again with no model call (DEC-036)." },
+  PROCESS_INTERRUPTED: { action: "REVERIFY", explanation: "The process stopped after the candidate patch was created and before the run recorded its result; the same preserved patch is verified again with no model call (DEC-038)." },
   STALE_BASE: { action: "REPLAY", explanation: "HEAD moved after the proposal was verified, without touching its files; the same patch is replayed onto HEAD and verified again with no model call (DEC-037)." },
 };
 
@@ -54,6 +55,8 @@ export const AUTOPILOT_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: Fa
   PREFLIGHT_HUMAN_DECISION: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
   PREFLIGHT_POLICY_BLOCKED: { CLASS: "POLICY_DENIAL", LAYER: "POLICY" },
   RUN_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "ORCHESTRATOR" },
+  PROCESS_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  STATE_DIVERGENCE: { CLASS: "DATA_QUALITY", LAYER: "STORAGE" },
   HOST_SUSPENDED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   VERIFICATION_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "SANDBOX" },
   VERIFICATION_NOT_RUN: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },

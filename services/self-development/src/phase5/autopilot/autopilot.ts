@@ -5,6 +5,7 @@ import { createBuntyId, type BuntyId } from "../../../../../packages/contracts/s
 import { ledgerPath, readLedger } from "../../audit-ledger.js";
 import type { SelfDevInput } from "../../cli-input.js";
 import type { AttemptDisposition } from "../../repair-gate.js";
+import { recordInterruptedRun, runInterruption } from "../../run-state.js";
 import type { WorkOrder, WorkOrderStatus } from "../../work-order.js";
 import {
   continueMission,
@@ -31,6 +32,7 @@ import { prepareMissionWorkOrder } from "../work-order-compiler.js";
 import { CheckpointError, CheckpointStore, type AutopilotCheckpoint, type AutopilotIncidentRef, type AutopilotStage } from "./checkpoint.js";
 import { assessFeasibility, candidateFromInput, gatherFeasibilityFacts, type AttestationFact, type FeasibilityCandidate, type FeasibilityResult, type ResourceFact } from "./feasibility.js";
 import { operatorMessages as say } from "./operator-messages.js";
+import { stateDivergences } from "./state-consistency.js";
 import { DEFAULT_RETRY_BUDGET, codeForError, decideRetry, knownIdenticalFailure, recordAutopilotFailure, recoveryFor, type RetryBudget } from "./recovery.js";
 
 /**
@@ -79,6 +81,8 @@ export interface AutopilotOps {
   /** DEC-037: replays the PROPOSED candidate onto the current HEAD and verifies it again; same patch, no model call. */
   replay(workId: string): Promise<RunResult>;
   probeParent(mission: Mission): Promise<ParentVerificationProbe>;
+  /** DEC-038: whether an accepted commit exists in the runtime repository (STATE_CONSISTENCY). */
+  commitExists?(commit: string): Promise<boolean>;
 }
 
 export interface AutopilotContext {
@@ -130,15 +134,13 @@ const REFRESHABLE_ATTESTATION_CODES: readonly string[] = ["ATTESTATION_MISSING",
 const LIVE_WORK: readonly WorkOrderStatus[] = ["DRAFT", "READY", "RUNNING", "PROPOSED", "ACCEPTED"];
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** A run that reached the executor but never recorded a result; re-running it blindly could repeat model calls. */
+/** A run that reached the executor but never recorded a result (read-only; see recordInterruptedRun). */
 export function interruptedRun(root: string, workId: string): boolean {
   if (!/^WORK-[A-Z0-9]{10,}$/.test(workId)) return false;
   const file = join(root, "artifacts", "self-dev", workId, "work-order.json");
   if (!existsSync(file)) return false;
   const status = (JSON.parse(readFileSync(file, "utf8")) as WorkOrder).STATUS;
-  if (!["DRAFT", "READY", "RUNNING"].includes(status)) return false;
-  const events = readLedger(ledgerPath(root, workId as BuntyId<"WORK">)).map((entry) => entry.event);
-  return status === "RUNNING" || (events.includes("EXECUTOR_RUN") && !events.includes("USAGE_RECORDED"));
+  return runInterruption(status, readLedger(ledgerPath(root, workId as BuntyId<"WORK">))).kind !== "NONE";
 }
 
 class AutopilotRun {
@@ -249,6 +251,11 @@ class AutopilotRun {
       return this.stop("HUMAN_GATE", "HUMAN_DECISION", outcome.message, say.humanDecision(outcome.message));
     }
     const mission = outcome.mission;
+    const divergences = await stateDivergences({ root: this.root, projectId: this.projectId, state: outcome.state, checkpoint: this.checkpoint, ...(this.ops.commitExists ? { commitExists: (commit: string) => this.ops.commitExists!(commit) } : {}) });
+    if (divergences.length > 0) {
+      for (const item of divergences) this.evidence.push(`STATE_DIVERGENCE: ${item.CODE} ${item.DETAIL}`);
+      return this.fail({ stage: "SELECT", code: "STATE_DIVERGENCE", detail: `The governed records disagree; nothing is guessed. ${divergences.map((item) => item.DETAIL).join(" ")}`, evidenceKey: sha(divergences), gate: "HUMAN_DECISION" });
+    }
     const firstSight = this.checkpoint.CURRENT_MISSION !== mission.MISSION_ID;
     this.stage("SELECT", { ...this.syncFromState(outcome.state), CURRENT_MISSION: mission.MISSION_ID, CURRENT_CAPABILITY: mission.CAPABILITY_ID, ...(firstSight ? { CURRENT_SLICE: null, CURRENT_WORK_ID: null } : {}) });
     this.evidence.push(`MISSION_ID: ${mission.MISSION_ID}`);
@@ -468,6 +475,13 @@ class AutopilotRun {
     const latest = active.at(-1);
     const latestState = latest ? workStateOf(this.root)(latest) : undefined;
     if (latest && latestState && (LIVE_WORK.includes(latestState.status) || pendingEnvironmentRecovery(this.root, mission)?.WORK_ID === latest)) return this.handleWork(mission, latest, null);
+    // A work order planned before a crash and never linked is linked again, never planned twice (DEC-038).
+    const planned = findMissionWorkOrders(this.root, mission).filter((workId) => {
+      const order = this.readOrder(workId);
+      return order !== undefined && order.SLICE === undefined && (order.STATUS === "DRAFT" || order.STATUS === "READY");
+    });
+    if (planned.length > 1) return this.fail({ stage: "LINK", code: "LINK_REFUSED", detail: `Several planned work orders exist for ${mission.MISSION_ID}; a human must choose one.`, evidenceKey: sha(planned), gate: "HUMAN_DECISION" });
+    if (planned.length === 1) return this.link(mission, planned[0]!, null, true);
     const prepared = await this.prepare(mission);
     if ("outcome" in prepared) return prepared;
     if (prepared.compiled.status === "SLICED") {
@@ -618,16 +632,40 @@ class AutopilotRun {
     }
   }
 
+  /**
+   * DEC-038: a run the process lost is turned into governed evidence before anything else happens to the work order.
+   * A preserved candidate continues as an environment recovery (0 model calls); unknown model calls stop for a human.
+   */
+  recoverInterrupted(workId: string, sliceId: string | null): Stop | undefined {
+    let recorded: ReturnType<typeof recordInterruptedRun>;
+    try {
+      recorded = recordInterruptedRun(this.root, workId, this.now);
+    } catch (error) {
+      return this.fail({ stage: "SYNC", code: "LEDGER_TAMPERED", detail: `The interrupted run of ${workId} cannot be recorded: ${(error as Error).message}`, evidenceKey: sha([workId, "INTERRUPTED_UNRECORDABLE"]), workId, sliceId });
+    }
+    if (recorded.kind === "NONE") return undefined;
+    if (recorded.kind === "RUN_ACTIVE") return this.stop("WAITING", null, AUTOPILOT_RUN_COMMAND, say.waiting(`${workId} is running in another process (${recorded.pid}); it is not run twice. Run the autopilot again when it finishes.`));
+    if (recorded.kind === "RECONCILED") {
+      this.evidence.push(`RUN_RESULT_RECOVERED: ${workId} -> ${recorded.status}`);
+      return undefined;
+    }
+    this.evidence.push(`RUN_INTERRUPTED: ${workId} ${recorded.kind}${recorded.kind === "CANDIDATE_PRESERVED" ? ` ${recorded.patchId}` : ""}`);
+    if (recorded.kind === "MODEL_CALLS_UNKNOWN") return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId}: ${recorded.reason}.`, evidenceKey: sha([workId, "INTERRUPTED"]), workId, sliceId });
+    this.say(say.processInterrupted(recorded.patchId));
+    return undefined;
+  }
+
   private async handleWork(mission: Mission, workId: string, slice: SliceProgress | null): Promise<StepResult> {
     this.stage(this.checkpoint.CURRENT_STAGE, { CURRENT_WORK_ID: workId }, "WORK_SELECTED");
     this.evidence.push(`WORK_ID: ${workId}`);
+    const interrupted = this.recoverInterrupted(workId, slice?.slice.SLICE_ID ?? null);
+    if (interrupted) return interrupted;
     const state = workStateOf(this.root)(workId);
     const order = this.readOrder(workId);
     if (!state || !order) return this.fail({ stage: "SYNC", code: "LEDGER_TAMPERED", detail: `The evidence of ${workId} cannot be read or failed verification.`, evidenceKey: sha([workId]), workId, sliceId: slice?.slice.SLICE_ID ?? null });
     switch (state.status) {
       case "DRAFT":
       case "READY": {
-        if (interruptedRun(this.root, workId)) return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId} reached the executor but recorded no result; it is not re-run blindly.`, evidenceKey: sha([workId, "INTERRUPTED"]), workId, sliceId: slice?.slice.SLICE_ID ?? null });
         if (this.stopBeforeRun) return this.stop("HUMAN_GATE", "WORK_ORDER_RUN", AUTOPILOT_RUN_COMMAND, say.replacementPlanned(slice?.label ?? "The slice", workId));
         const checked = await this.onFeasibility(mission, await this.preflight(mission, { order, workId }, slice), slice, workId);
         if (checked !== "READY") return checked;
@@ -749,8 +787,9 @@ export async function runAutopilot(context: AutopilotContext, ops: AutopilotOps,
   checkpoint = store.commit("AUTOPILOT_STARTED", { ...checkpoint, RUN_ID: runId, ENVIRONMENT_ID: context.environmentId ?? checkpoint.ENVIRONMENT_ID, RETRY_STATE: { ...checkpoint.RETRY_STATE, RUN_RECOVERIES: 0 } });
   const run = new AutopilotRun(context.root, projectId, ops, actor, store, checkpoint, options.budget ?? DEFAULT_RETRY_BUDGET, now);
   if (!["IDLE", "HUMAN_GATE", "WAITING", "BLOCKED", "ENVIRONMENT_BLOCKED", "SELECT"].includes(resumedFrom)) run.say(say.resumedFrom(resumedFrom));
-  if (resumedFrom === "RUN" && checkpoint.CURRENT_WORK_ID && interruptedRun(context.root, checkpoint.CURRENT_WORK_ID)) {
-    return run.finish(run.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `The previous run of ${checkpoint.CURRENT_WORK_ID} reached the executor but recorded no result; it is not re-run blindly.`, evidenceKey: sha([checkpoint.CURRENT_WORK_ID, "INTERRUPTED"]), workId: checkpoint.CURRENT_WORK_ID }));
+  if (checkpoint.CURRENT_WORK_ID) {
+    const interrupted = run.recoverInterrupted(checkpoint.CURRENT_WORK_ID, checkpoint.CURRENT_SLICE);
+    if (interrupted) return run.finish(interrupted);
   }
   const maxSteps = options.maxSteps ?? 40;
   for (let step = 0; step < maxSteps; step += 1) {

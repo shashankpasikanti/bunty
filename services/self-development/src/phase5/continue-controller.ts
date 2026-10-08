@@ -9,6 +9,7 @@ import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorizat
 import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
 import { environmentHaltCode, preservedCandidateFor, workOrderCounters } from "../environment-recovery.js";
+import { governedWorkOrder } from "../run-state.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
 import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, reverifyRemediations, type HarnessRemediation } from "./harness-remediations.js";
@@ -533,10 +534,13 @@ export function harnessHaltCode(entries: readonly { readonly event: string; read
   return run?.executorOutcome === "BUDGET_EXHAUSTED" || run?.executorOutcome === "INCONCLUSIVE" ? "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE" : null;
 }
 
-/** A stop of a stale-base replay (DEC-037): a conflict or a replay that did not pass is never a test defect of the candidate. */
+/**
+ * A stop of a stale-base replay (DEC-037) or of a run the process lost (DEC-038, RUN_INTERRUPTED): never a test defect
+ * of the candidate.
+ */
 export function staleBaseHaltCode(entries: readonly { readonly event: string; readonly data: unknown }[]): string | null {
   const code = (entries.filter((entry) => entry.event === "HALTED").at(-1)?.data as { code?: string } | undefined)?.code;
-  return code === "STALE_BASE_CONFLICT" || code === "STALE_BASE_REPLAY_FAILED" ? code : null;
+  return code === "STALE_BASE_CONFLICT" || code === "STALE_BASE_REPLAY_FAILED" || code === "RUN_INTERRUPTED" ? code : null;
 }
 
 /** Reads a self-dev work order and its verified ledger. Read-only: the engine's artifacts are never modified. */
@@ -548,10 +552,7 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
   const entries = readLedger(ledgerPath(root, workId as BuntyId<"WORK">));
   const verification = verifyLedger(entries);
   if (!verification.valid) return { error: `Ledger for ${workId} failed verification at entry ${verification.brokenAt}: ${verification.reason}.` };
-  // The human decision is recorded in the hash-chained ledger first; a work-order.json still PROPOSED after it (written
-  // before DEC-037, or a crash between the two writes) takes the decided status from that governed evidence.
-  const decided = recorded.STATUS === "PROPOSED" ? entries.filter((entry) => entry.event === "DECISION_APPROVED" || entry.event === "DECISION_REJECTED").at(-1) : undefined;
-  const order: WorkOrder = decided ? { ...recorded, STATUS: decided.event === "DECISION_APPROVED" ? "ACCEPTED" : "REJECTED" } : recorded;
+  const { order } = governedWorkOrder(recorded, entries);
   const runIds = [...new Set(entries.filter((entry) => entry.event === "EXECUTOR_RUN").map((entry) => (entry.data as { runId?: string }).runId).filter((id): id is string => typeof id === "string" && isBuntyId(id) && id.startsWith("RUN-")))] as BuntyId<"RUN">[];
   const approved = entries.filter((entry) => entry.event === "DECISION_APPROVED").at(-1);
   const approvedData = approved?.data as { COMMIT_ID?: string; acceptedBranch?: string; approverUserId?: string } | undefined;

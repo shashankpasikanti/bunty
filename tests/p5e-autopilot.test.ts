@@ -314,7 +314,7 @@ describe("P5 autonomous run controller (DEC-034)", () => {
     for (const unsafe of ["PATCH_SCOPE_VIOLATION", "TEST_FAILED", "SECURITY_EVENT", "PROTECTED_PATH", "UNEXPECTED_ERROR"]) assert.equal(recoveryFor(unsafe), "HUMAN", unsafe);
     assert.ok(Object.values(SAFE_RECOVERY_POLICY).every((rule) => ["ATTEST", "SLICE", "SYNC", "WAIT", "CHECKPOINT_AND_EXIT", "REVERIFY", "REPLAY"].includes(rule.action)));
     assert.deepEqual(Object.entries(SAFE_RECOVERY_POLICY).filter(([, rule]) => rule.action === "REPLAY").map(([code]) => code), ["STALE_BASE"]);
-    assert.deepEqual(Object.entries(SAFE_RECOVERY_POLICY).filter(([, rule]) => rule.action === "REVERIFY").map(([code]) => code).sort(), ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"]);
+    assert.deepEqual(Object.entries(SAFE_RECOVERY_POLICY).filter(([, rule]) => rule.action === "REVERIFY").map(([code]) => code).sort(), ["HOST_SUSPENDED", "PROCESS_INTERRUPTED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"]);
   });
 
   it("5. a failing attestation stops safely for a human, with nothing planned or run", async () => {

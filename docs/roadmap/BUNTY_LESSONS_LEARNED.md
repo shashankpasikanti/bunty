@@ -34,6 +34,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-016 | A retry gate must spend model calls only on concrete repair evidence | VERIFIED | WORK-7B438BEC206BE7AF0F ended BLOCKED / BUDGET_EXHAUSTED (5 model calls, $0.6227) after a candidate that passed the full regression was re-implemented from scratch and truncated replies were charged as repairs |
 | LESSON-017 | An environment interruption is not an implementation defect | VERIFIED | WORK-43ED9B7229270BE4AA halted POLICY_BLOCK and INC-50159637E9F6ACEFD7 was recorded TEST_DEFECT, although the host slept during verification and no test ran |
 | LESSON-018 | Compare the base before asking a human to approve | VERIFIED | The verified proposal of WORK-43ED9B7229270BE4AA was put in front of the human and denied (APP-4365EE88AC7D4BCBBA) because its BASE_REVISION 10c9440f47 was no longer HEAD after the DEC-036 commit |
+| LESSON-019 | A restart must read how far the run got before it acts | VERIFIED | DEC-038 stabilization audit: a run lost mid-execution looked re-runnable or undecidable, store commits had a kill window between append and rename, and npm run check failed once on a transient Windows EPERM rename |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -268,3 +269,15 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Status | VERIFIED |
 | Evidence | tests/p5i-stale-base-recovery.test.ts, DEC-037, WORK-43ED9B7229270BE4AA, APP-4365EE88AC7D4BCBBA |
 | Risks | A replay that passes on HEAD is re-verified by the full regression, not re-reviewed by a model; a semantic interaction with unrelated files is caught only by tests. |
+## LESSON-019: A restart must read how far the run got before it acts
+
+| Field | Value |
+|---|---|
+| Incident | DEC-038 stabilization audit: EXECUTOR_RUN was written only after the executor returned and work-order.json only after the run, so a process lost mid-run looked either re-runnable or undecidable; the checkpoint and mission-state commits had a kill window between the ledger append and the rename; npm run check failed once on a transient Windows EPERM when renaming checkpoint.json.tmp (p5i test 12). |
+| Root-cause evidence | orchestrator.ts appended EXECUTOR_RUN after runEngineeringMission returned, and interruptedRun() searched the whole ledger for EXECUTOR_RUN without USAGE_RECORDED. runPlannedWorkOrder wrote work-order.json after runWorkOrder. CheckpointStore.commit and MissionStore.commit appended, then renamed, and load() rejected a file one entry behind. renameSync had no retry. |
+| Remediation | DEC-038: EXECUTOR_STARTED before any model call and RUN_RESULT at the end of every run; run-state.ts turns a lost run into governed evidence once (PROCESS_INTERRUPTED re-verify with 0 model calls, RUN_INTERRUPTED for a human, RUN_RESULT reconciliation); a run lock; roll-forward of exactly one verified checkpoint or mission-state entry; bounded rename retry; STATE_DIVERGENCE stop; unsliced relink. |
+| Verification | tests/p5j-autopilot-stability.test.ts: engine killed after EXECUTOR_STARTED, PATCH_CREATED and RUN_RESULT; autopilot restart, resource, transport-failure, live-lock and divergence cases; checkpoint and mission-state roll-forward; WORK-DAB291F572E0BAF399, WORK-7B438BEC206BE7AF0F and WORK-43ED9B7229270BE4AA read unchanged. scripts/autopilot-certify.mjs RUN A/B/C with real process kills. |
+| Reusable failure pattern | Write the intent before an irreversible step and the result before anything that can lag behind it; on restart, decide from that evidence and never from a file that is written last. |
+| Status | VERIFIED |
+| Evidence | tests/p5j-autopilot-stability.test.ts, scripts/autopilot-certify.mjs, DEC-038 |
+| Risks | The certification engine is scripted at the AutopilotOps boundary; a real host sleep and a real Docker restart are not exercised. |

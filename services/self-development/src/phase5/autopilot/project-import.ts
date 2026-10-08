@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { replaceFileSync } from "../../atomic-file.js";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { listFiles, runGit } from "../../../../engineering-executor/src/workspace.js";
 import { isProjectId } from "../error-intelligence.js";
@@ -135,7 +136,7 @@ export async function inspectProject(input: { buntyRoot: string; projectPath: st
   const target = importProposalPath(input.buntyRoot, projectId);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(`${target}.tmp`, `${JSON.stringify(proposal, null, 2)}\n`);
-  renameSync(`${target}.tmp`, target);
+  replaceFileSync(`${target}.tmp`, target);
   return proposal;
 }
 

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { replaceFileSync } from "../atomic-file.js";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { BuntyId } from "../../../../packages/contracts/src/ids.js";
 import { AuditLedger, verifyLedger, type LedgerIdKey } from "../audit-ledger.js";
@@ -89,6 +90,13 @@ export class MissionStore {
     if (stored.PROJECT_ID !== this.projectId) throw new MissionStateError("MISSION_STATE_MISMATCH", `mission-state.json belongs to ${stored.PROJECT_ID}, not ${this.projectId}.`);
     if (!last) throw new MissionStateError("MISSION_STATE_MISMATCH", "mission-state.json exists but the mission ledger is empty.");
     const state = withoutLedger(stored);
+    // A process killed inside commit() appended the verified snapshot but never replaced mission-state.json (DEC-038):
+    // the file is exactly one entry behind, so the ledger's newest snapshot is restored. Any other difference stays a mismatch.
+    const previous = entries.at(-2);
+    const latest = last.data as { state: MissionState; stateHash: string };
+    if (previous && stored.LEDGER?.entries === entries.length - 1 && stored.LEDGER?.head === previous.hash && stateHash(state) === (previous.data as { stateHash?: string }).stateHash && stateHash(latest.state) === latest.stateHash) {
+      return latest.state;
+    }
     if (stored.LEDGER?.entries !== entries.length || stored.LEDGER?.head !== last.hash || stateHash(state) !== (last.data as { stateHash: string }).stateHash) {
       throw new MissionStateError("MISSION_STATE_MISMATCH", `mission-state.json does not match the mission ledger head (ledger has ${entries.length} entries).`);
     }
@@ -104,7 +112,7 @@ export class MissionStore {
     mkdirSync(dirname(this.statePath), { recursive: true });
     const temporary = `${this.statePath}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
-    renameSync(temporary, this.statePath);
+    replaceFileSync(temporary, this.statePath);
     return next;
   }
 
