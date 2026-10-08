@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+/**
+ * AUTOPILOT V1 EXACT-HEAD CERTIFICATION GATE (DEC-039). The only way to claim AUTOPILOT_V1_STABLE: every step runs
+ * against one resolved commit S, and the claim is attached to S by an annotated tag plus an external manifest, so the
+ * certified code never moves after proof and no commit has to contain its own hash.
+ *
+ *   1. S = HEAD, tracked tree clean (runtime churn files excepted)   5. node scripts/autopilot-certify.mjs (RUN A/B/C)
+ *   2. npm run build + every Phase 5 shard (p5a..p5j)                6. node scripts/self-dev.mjs attest --revision S (Docker)
+ *   3. npm run check                                                 7. HEAD still S and tree still clean, else STALE
+ *   4. npm run security                                              8. manifest + tag bunty-autopilot-v1-stable -> S
+ *
+ * Usage: node scripts/autopilot-v1-certify-head.mjs --as USR-...
+ * Evidence: artifacts/certification/AUTOPILOT_V1_CERTIFIED-<S>.json and artifacts/certification/gate-<S>.log
+ * Exit 0 only when S is certified and tagged.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const TAG = "bunty-autopilot-v1-stable";
+const PROJECT_ID = "PRJ-PHASE1000";
+const RUNTIME_CHURN = new Set([".bunty/CURRENT_STATE.json", ".bunty/RUN_HISTORY.json", "apps/web/next-env.d.ts"]);
+const PHASE5_SHARDS = ["p5a-mission-foundation", "p5b-scope-authorization", "p5c-work-order-compiler", "p5d-mission-slicer", "p5e-autopilot", "p5f-project-runtime", "p5g-retry-gate", "p5h-environment-recovery", "p5i-stale-base-recovery", "p5j-autopilot-stability"];
+const CERT_COUNTERS = ["UNEXPECTED_CURSOR_INTERVENTIONS", "UNEXPECTED_MANUAL_STEPS", "BLIND_MODEL_RETRIES", "DUPLICATE_WORK_ORDERS", "LOST_CHECKPOINTS", "STATE_DIVERGENCE", "CROSS_PROJECT_CONTAMINATION", "STALE_APPROVAL_REQUESTS"];
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const outDir = join(repoRoot, "artifacts", "certification");
+
+const asIndex = process.argv.indexOf("--as");
+const operator = asIndex > 0 ? process.argv[asIndex + 1] : undefined;
+if (!/^USR-[A-Z0-9]{10,}$/.test(operator ?? "")) {
+  console.error("autopilot-v1-certify-head: --as USR-<ID> is required to name the human operator.");
+  process.exit(2);
+}
+
+const git = (...args) => {
+  const result = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  return result.stdout.trim();
+};
+const head = () => git("rev-parse", "--verify", "HEAD^{commit}");
+const dirtyTracked = () =>
+  git("status", "--porcelain", "--untracked-files=no")
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => line.slice(3).replace(/^"|"$/g, ""))
+    .filter((path) => !RUNTIME_CHURN.has(path));
+
+mkdirSync(outDir, { recursive: true });
+const S = head();
+const logPath = join(outDir, `gate-${S}.log`);
+writeFileSync(logPath, "");
+const log = (line) => {
+  console.log(line);
+  appendFileSync(logPath, `${line}\n`);
+};
+
+function run(name, command, args, env = {}) {
+  return new Promise((resolveRun) => {
+    log(`\n== ${name}: ${command} ${args.join(" ")}`);
+    const startedAt = Date.now();
+    const child = spawn(command, args, { cwd: repoRoot, shell: process.platform === "win32" && command === "npm", env: { ...process.env, ...env } });
+    let output = "";
+    const collect = (chunk) => {
+      output += chunk;
+      appendFileSync(logPath, chunk);
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    child.on("close", (code) => {
+      const counts = { tests: 0, pass: 0, fail: 0 };
+      for (const match of output.matchAll(/^(?:#|ℹ) (tests|pass|fail) (\d+)\r?$/gmu)) counts[match[1]] += Number(match[2]);
+      log(`== ${name}: exit ${code} (${Math.round((Date.now() - startedAt) / 1000)}s)${counts.tests ? ` tests ${counts.tests} pass ${counts.pass} fail ${counts.fail}` : ""}`);
+      resolveRun({ name, exitCode: code, output, ...counts });
+    });
+  });
+}
+
+const steps = {};
+const failures = [];
+const record = (key, passed, detail) => {
+  steps[key] = { result: passed ? "PASS" : "FAIL", ...detail };
+  if (!passed) failures.push(`${key}: ${detail.reason ?? "failed"}`);
+  return passed;
+};
+
+async function gate() {
+  const startedAt = new Date().toISOString();
+  log(`AUTOPILOT V1 exact-HEAD certification of ${S} by ${operator} at ${startedAt}`);
+  const dirty = dirtyTracked();
+  if (!record("CLEAN_TREE", dirty.length === 0, { dirty, reason: `tracked changes outside runtime churn: ${dirty.join(", ")}` })) return { startedAt };
+
+  const build = await run("BUILD", "npm", ["run", "build"]);
+  if (!record("BUILD", build.exitCode === 0, { reason: `exit ${build.exitCode}` })) return { startedAt };
+  // The Phase 5 files share fixture repositories, so they run one at a time as in npm test and the attestation.
+  const phase5 = await run("PHASE5", process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=tap", ...PHASE5_SHARDS.map((name) => `dist/tests/${name}.test.js`)]);
+  const p5i = await run("P5I", process.execPath, ["--test", "--test-reporter=tap", "dist/tests/p5i-stale-base-recovery.test.js"]);
+  record("P5I_TESTS", p5i.exitCode === 0 && p5i.fail === 0 && p5i.tests > 0, { tests: p5i.tests, pass: p5i.pass, fail: p5i.fail, reason: `exit ${p5i.exitCode}, ${p5i.fail} failing` });
+  record("PHASE5_TESTS", phase5.exitCode === 0 && phase5.fail === 0 && phase5.tests > 0, { tests: phase5.tests, pass: phase5.pass, fail: phase5.fail, reason: `exit ${phase5.exitCode}, ${phase5.fail} failing` });
+  const check = await run("FULL_REGRESSION", "npm", ["run", "check"]);
+  record("FULL_REGRESSION", check.exitCode === 0 && check.fail === 0 && check.tests > 0, { command: "npm run check", tests: check.tests, pass: check.pass, fail: check.fail, reason: `exit ${check.exitCode}, ${check.fail} failing` });
+  const security = await run("SECURITY", "npm", ["run", "security"]);
+  record("SECURITY", security.exitCode === 0, { command: "npm run security", reason: `exit ${security.exitCode}` });
+
+  const certify = await run("E2E", process.execPath, ["scripts/autopilot-certify.mjs"]);
+  const certPath = join(outDir, "AUTOPILOT_V1_CERTIFICATION.json");
+  const cert = existsSync(certPath) ? JSON.parse(readFileSync(certPath, "utf8")) : undefined;
+  const runs = cert?.RUNS?.map((item) => ({ RUN: item.RUN, RESULT: item.RESULT, KILLS_FIRED: item.KILLS_FIRED, SCRIPTED_MODEL_CALLS: item.SCRIPTED_MODEL_CALLS })) ?? [];
+  const countersZero = cert !== undefined && CERT_COUNTERS.every((key) => cert[key] === 0);
+  const e2ePassed = certify.exitCode === 0 && runs.length === 3 && runs.every((item) => item.RESULT === "PASS") && countersZero && cert.LIVE_PRJ_BUNTY_STATE_UNTOUCHED === true && cert.REAL_MODEL_CALLS === 0;
+  record("E2E", e2ePassed, { runs, countersZero, evidenceSha256: cert ? sha256(readFileSync(certPath)) : null, reason: `exit ${certify.exitCode}, runs ${runs.map((item) => `${item.RUN}=${item.RESULT}`).join(" ")}, counters zero ${countersZero}` });
+
+  if (failures.length > 0) {
+    log("\nAttestation skipped: an earlier step failed, so S cannot be certified.");
+    return { startedAt, runs };
+  }
+  const attest = await run("ATTESTATION", process.execPath, ["scripts/self-dev.mjs", "attest", "--as", operator, "--project", PROJECT_ID, "--revision", S], { BUNTY_AUTH_MODE: "development" });
+  const executor = await import(pathToFileURL(join(repoRoot, "dist", "services", "engineering-executor", "src", "index.js")).href);
+  const selfDev = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "index.js")).href);
+  const project = executor.engineeringProjects(repoRoot).find((item) => item.id === PROJECT_ID);
+  const sandbox = await executor.detectTestSandbox(repoRoot, project);
+  const verified = await selfDev.verifyAttestation({ root: repoRoot, project, revision: S, identity: await selfDev.sandboxIdentity(project, sandbox) });
+  const attestation = verified.attestation;
+  const attested = attest.exitCode === 0 && verified.valid && attestation?.revision === S && attestation?.status === "PASS";
+  record("ATTESTATION", attested, {
+    attestationId: attestation?.attestationId ?? null,
+    revision: attestation?.revision ?? null,
+    totals: attestation?.totals ?? null,
+    bodySha256: attestation?.bodySha256 ?? null,
+    issues: verified.issues,
+    reason: `exit ${attest.exitCode}, valid ${verified.valid}, ${verified.issues.map((issue) => issue.code).join(", ")}`,
+  });
+  return { startedAt, runs, attestation };
+}
+
+const { startedAt, runs = [], attestation } = await gate();
+const finalHead = head();
+const finalDirty = dirtyTracked();
+const stale = finalHead !== S || finalDirty.length > 0;
+if (stale) failures.push(`STALE: HEAD ${finalHead} vs certified ${S}; dirty ${finalDirty.join(", ") || "none"}`);
+const stable = failures.length === 0;
+const certificationId = `CERT-AV1-${S.slice(0, 12).toUpperCase()}-${sha256(startedAt).slice(0, 8).toUpperCase()}`;
+const runResult = (name) => runs.find((item) => item.RUN === name)?.RESULT ?? "NOT_RUN";
+const manifest = {
+  CERTIFICATION: "AUTOPILOT_V1_EXACT_HEAD",
+  DECISION: "DEC-039",
+  CERTIFICATION_ID: certificationId,
+  CERTIFIED_HEAD: S,
+  OPERATOR: operator,
+  STARTED_AT: startedAt,
+  FINISHED_AT: new Date().toISOString(),
+  AUTOPILOT_V1_STABLE: stable ? "YES" : "NO",
+  STALE: stale,
+  ATTESTATION_ID: attestation?.attestationId ?? null,
+  E2E_RUN_A: runResult("RUN_A"),
+  E2E_RUN_B: runResult("RUN_B"),
+  E2E_RUN_C: runResult("RUN_C"),
+  P5I_TESTS: steps.P5I_TESTS ?? null,
+  PHASE5_TESTS: steps.PHASE5_TESTS ?? null,
+  FULL_REGRESSION_RESULT: steps.FULL_REGRESSION ?? null,
+  SECURITY_RESULT: steps.SECURITY ?? null,
+  STEPS: steps,
+  FAILURES: failures,
+  REAL_MODEL_CALLS: 0,
+  TAG: stable ? TAG : null,
+  GATE_LOG_SHA256: sha256(readFileSync(logPath)),
+};
+const manifestPath = join(outDir, `AUTOPILOT_V1_CERTIFIED-${S}.json`);
+writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+if (stable) {
+  const existing = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${TAG}^{commit}`], { cwd: repoRoot, encoding: "utf8" });
+  if (existing.status === 0 && existing.stdout.trim() !== S) {
+    log(`REFUSED: tag ${TAG} already points at ${existing.stdout.trim()}; a new certification needs a new decision.`);
+    process.exit(1);
+  }
+  if (existing.status !== 0) {
+    const message = [`AUTOPILOT_V1_STABLE = YES (DEC-039 exact-HEAD certification)`, "", ...["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C"].map((key) => `${key}: ${manifest[key]}`), `FULL_REGRESSION_RESULT: ${steps.FULL_REGRESSION.result} (${steps.FULL_REGRESSION.pass}/${steps.FULL_REGRESSION.tests})`, `SECURITY_RESULT: ${steps.SECURITY.result}`, `MANIFEST_SHA256: ${sha256(readFileSync(manifestPath))}`].join("\n");
+    git("tag", "-a", TAG, S, "-m", message);
+  }
+  if (head() !== S) {
+    log("STALE: HEAD moved while tagging.");
+    process.exit(1);
+  }
+}
+
+log("");
+for (const key of ["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "AUTOPILOT_V1_STABLE", "TAG"]) log(`${key} = ${manifest[key]}`);
+for (const key of ["P5I_TESTS", "PHASE5_TESTS", "FULL_REGRESSION", "SECURITY", "ATTESTATION"]) log(`${key} = ${steps[key] ? `${steps[key].result}${steps[key].tests ? ` (${steps[key].pass}/${steps[key].tests})` : ""}` : "NOT_RUN"}`);
+for (const failure of failures) log(`  - ${failure}`);
+log(`Manifest: ${manifestPath}`);
+process.exit(stable ? 0 : 1);

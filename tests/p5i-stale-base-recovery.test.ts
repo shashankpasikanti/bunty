@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { BuntyId } from "../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
-import { LocalProcessTestSandbox, engineeringProjects, removeRunWorktree, type TestSandbox } from "../services/engineering-executor/src/index.js";
+import { LocalProcessTestSandbox, engineeringProjects, removeRunWorktree, runGit, type TestSandbox } from "../services/engineering-executor/src/index.js";
 import { AuditLedger, ledgerPath, readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
 import type { ChangePackage } from "../services/self-development/src/change-package.js";
 import { draftFromInput, type SelfDevInput } from "../services/self-development/src/cli-input.js";
@@ -266,9 +266,37 @@ describe("DEC-037 engine: a stale PROPOSED candidate is replayed onto HEAD with 
   });
 
   it("the live WORK-43ED case: HEAD moved past 10c9440 without touching the candidate files, so it is REPLAYABLE", async () => {
-    const changePackage = { PATCH_ID: "PATCH-6794E49DF8B685F027", BASE_REVISION: "10c9440f474a0c0ecf1ac5626e9dd1d392020e6f", FILES_CHANGED: [{ path: "services/self-development/src/phase5/capabilities/mission-lifecycle.ts", status: "A" }, { path: "tests/p5-mission-lifecycle.test.ts", status: "A" }] } as unknown as ChangePackage;
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
-    const analysis = await analyzeStaleBase({ repository: repoRoot, head, changePackage, missionRefs: ["WORK-43ED9B7229270BE4AA"] });
+    const work43ed = (base: string) => ({ PATCH_ID: "PATCH-6794E49DF8B685F027", BASE_REVISION: base, FILES_CHANGED: [{ path: "services/self-development/src/phase5/capabilities/mission-lifecycle.ts", status: "A" }, { path: "tests/p5-mission-lifecycle.test.ts", status: "A" }] }) as unknown as ChangePackage;
+    // The attestation sandbox has no BUNTY Git metadata, so the same history shape is always replayed in its own repository.
+    const replica = mkdtempSync(join(tmpdir(), "bunty-p5i-work43ed-"));
+    const replicaGit = (...args: string[]) => execFileSync("git", ["-c", "user.name=BUNTY p5i", "-c", "user.email=p5i@bunty.local", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { cwd: replica, encoding: "utf8" }).trim();
+    const commitFiles = (files: Record<string, string>, message: string) => {
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(join(replica, path, ".."), { recursive: true });
+        writeFileSync(join(replica, path), content);
+      }
+      replicaGit("add", "--", ...Object.keys(files));
+      replicaGit("commit", "-q", "-m", message);
+      return replicaGit("rev-parse", "HEAD");
+    };
+    try {
+      replicaGit("init", "-q");
+      const base = commitFiles({ "services/self-development/src/orchestrator.ts": "export const orchestrator = 1;\n", "services/self-development/src/phase5/capabilities/index.ts": "export {};\n" }, "DEC-035: executor retry-gate repair (P5-017)");
+      commitFiles({ "services/self-development/src/environment-recovery.ts": "export const recovery = 1;\n", "tests/p5h-environment-recovery.test.ts": "export {};\n" }, "DEC-036: host suspend and environment recovery; WORK-43ED9B7229270BE4AA waits for it");
+      const head = commitFiles({ "services/self-development/src/orchestrator.ts": "export const orchestrator = 2;\n", "services/self-development/src/stale-base.ts": "export const staleBase = 1;\n", "tests/p5i-stale-base-recovery.test.ts": "export {};\n" }, "DEC-037: stale base proposal recovery for WORK-43ED9B7229270BE4AA");
+      const replayed = await analyzeStaleBase({ repository: replica, head, changePackage: work43ed(base), missionRefs: ["WORK-43ED9B7229270BE4AA"] });
+      assert.equal(replayed.status, "REPLAYABLE", replayed.reason);
+      assert.deepEqual(replayed.overlap, []);
+      assert.deepEqual(replayed.relatedCommits, [], "commit messages that only mention the work order are not its implementation");
+      assert.ok(replayed.changedFiles.length > 0);
+    } finally {
+      rmSync(replica, { recursive: true, force: true });
+    }
+
+    const live = await runGit(["rev-parse", "--verify", "HEAD^{commit}"], repoRoot);
+    if (live.exitCode !== 0) return;
+    const head = live.stdout.trim();
+    const analysis = await analyzeStaleBase({ repository: repoRoot, head, changePackage: work43ed("10c9440f474a0c0ecf1ac5626e9dd1d392020e6f"), missionRefs: ["WORK-43ED9B7229270BE4AA"] });
     assert.equal(analysis.status, "REPLAYABLE", analysis.reason);
     assert.deepEqual(analysis.overlap, []);
     assert.ok(analysis.changedFiles.length > 0);
