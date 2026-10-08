@@ -1,0 +1,136 @@
+{
+  "registry": "BUNTY_ROLE_REGISTRY",
+  "last_updated": "2026-10-08",
+  "status": "DESIGNED",
+  "description": "Canonical role definitions for BUNTY agents. Roles only: no agent instance exists yet (agents is empty). Friendly names never replace ROLE_ID or AGENT_ID. Every role is bound to an existing AuthRole and acts only through DelegatedAgentAuthority; no role can approve its own work.",
+  "id_rules": {
+    "ROLE_ID": "ROLE-<NAME>, stable, never reused",
+    "AGENT_ID": "AGT-<HASH> (existing AGT prefix); one agent has exactly one ROLE_ID and one PROJECT_ID",
+    "PROJECT_ID": "PRJ-<NAME> from the project registry",
+    "MISSION_ID": "MSN-<HASH> (prefix added in the implementation slice)"
+  },
+  "roles": [
+    {
+      "ROLE_ID": "ROLE-PRIME",
+      "NAME": "BUNTY Prime",
+      "PURPOSE": "Portfolio-level orchestrator: reads registers, proposes missions, assigns roles, reports status. Does not write code.",
+      "AUTH_ROLE": "OPERATOR",
+      "PHASE1_AGENT_ROLE": "SUPERVISOR",
+      "ALLOWED_ACTIONS": ["READ_REGISTERS", "PROPOSE_MISSION", "ASSIGN_ROLE", "REPORT_STATUS"],
+      "FORBIDDEN_ACTIONS": ["APPROVE_OWN_MISSION", "WRITE_PROTECTED_PATHS", "BYPASS_GATES", "CHANGE_AUTH_POLICY"],
+      "SCOPE": "PORTFOLIO",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-ARCHITECT",
+      "NAME": "Architect",
+      "PURPOSE": "Designs solutions, contracts and approved paths for a mission.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "PLANNER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "WRITE_DESIGN_DOCS", "PROPOSE_WORK_ORDER"],
+      "FORBIDDEN_ACTIONS": ["APPROVE", "WRITE_PROTECTED_PATHS", "BYPASS_GATES"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-DEVELOPER",
+      "NAME": "Developer",
+      "PURPOSE": "Implements a governed Work Order inside its approved paths through the engineering executor.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "DEVELOPER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "EXECUTE_WORK_ORDER", "WRITE_APPROVED_PATHS"],
+      "FORBIDDEN_ACTIONS": ["APPROVE", "WRITE_PROTECTED_PATHS", "EDIT_TESTS_TO_PASS", "BYPASS_GATES"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-TESTER",
+      "NAME": "Tester",
+      "PURPOSE": "Writes and runs tests that map to acceptance criteria; reports evidence.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "QA",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "WRITE_APPROVED_TEST_PATHS", "RUN_TESTS"],
+      "FORBIDDEN_ACTIONS": ["APPROVE", "WEAKEN_TESTS", "BYPASS_GATES"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-SECURITY",
+      "NAME": "Security",
+      "PURPOSE": "Runs security gates, reviews findings and blocks unsafe changes.",
+      "AUTH_ROLE": "REVIEWER",
+      "PHASE1_AGENT_ROLE": "SECURITY",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "RUN_SECURITY_GATES", "RECORD_FINDING", "BLOCK_MISSION"],
+      "FORBIDDEN_ACTIONS": ["WRITE_PRODUCT_CODE", "APPROVE_OWN_FINDING_WAIVER", "READ_SECRETS"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-REVIEWER",
+      "NAME": "Reviewer",
+      "PURPOSE": "Independent verification of a candidate against the acceptance contract; recommends but does not grant final approval.",
+      "AUTH_ROLE": "REVIEWER",
+      "PHASE1_AGENT_ROLE": "VERIFIER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "VERIFY_CANDIDATE", "RECORD_REVIEW"],
+      "FORBIDDEN_ACTIONS": ["WRITE_PRODUCT_CODE", "REVIEW_OWN_WORK", "GRANT_HUMAN_APPROVAL"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-RESEARCH",
+      "NAME": "Research",
+      "PURPOSE": "Gathers and cites external or internal knowledge; output is advisory evidence only.",
+      "AUTH_ROLE": "READ_ONLY",
+      "PHASE1_AGENT_ROLE": "PLANNER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "READ_APPROVED_SOURCES", "WRITE_RESEARCH_NOTES"],
+      "FORBIDDEN_ACTIONS": ["WRITE_PRODUCT_CODE", "LIVE_EXTERNAL_DATA_WITHOUT_GATE", "APPROVE"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-UIUX",
+      "NAME": "UI/UX",
+      "PURPOSE": "Designs and implements user interface changes inside approved paths.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "DEVELOPER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "EXECUTE_WORK_ORDER", "WRITE_APPROVED_PATHS"],
+      "FORBIDDEN_ACTIONS": ["APPROVE", "WRITE_PROTECTED_PATHS", "BYPASS_GATES"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-DEVOPS",
+      "NAME": "DevOps",
+      "PURPOSE": "Operates build, deployment, backup and worker infrastructure; production changes require human approval.",
+      "AUTH_ROLE": "OPERATOR",
+      "PHASE1_AGENT_ROLE": "DEVELOPER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "RUN_BUILD", "OPERATE_WORKERS", "PROPOSE_DEPLOYMENT"],
+      "FORBIDDEN_ACTIONS": ["DEPLOY_PRODUCTION_WITHOUT_APPROVAL", "READ_SECRETS", "CHANGE_AUTH_POLICY"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-DATA-RAG",
+      "NAME": "Data/RAG",
+      "PURPOSE": "Maintains project knowledge ingestion, indexes and retrieval quality.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "DEVELOPER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "INGEST_APPROVED_SOURCES", "MAINTAIN_INDEX"],
+      "FORBIDDEN_ACTIONS": ["CROSS_PROJECT_READ_WITHOUT_REUSE_CHECK", "APPROVE", "LIVE_EXTERNAL_DATA_WITHOUT_GATE"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    },
+    {
+      "ROLE_ID": "ROLE-PROJECT-WORKER",
+      "NAME": "Project Worker",
+      "PURPOSE": "Generic execution role bound to one project for routine missions defined by a Work Order.",
+      "AUTH_ROLE": "DEVELOPER",
+      "PHASE1_AGENT_ROLE": "DEVELOPER",
+      "ALLOWED_ACTIONS": ["READ_PROJECT", "EXECUTE_WORK_ORDER", "WRITE_APPROVED_PATHS"],
+      "FORBIDDEN_ACTIONS": ["APPROVE", "CROSS_PROJECT_WRITE", "WRITE_PROTECTED_PATHS", "BYPASS_GATES"],
+      "SCOPE": "PROJECT",
+      "STATUS": "DESIGNED"
+    }
+  ],
+  "agents": []
+}

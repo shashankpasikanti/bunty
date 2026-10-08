@@ -17,6 +17,7 @@ One index of every BUNTY work item. Item statuses are the ones recorded by the s
 - BNTY-BL: docs/audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog
 - BSD: docs/audit/BUNTY_DEEPENING_BACKLOG.md#phase-4-controlled-self-development-backlog
 - REM: docs/self-development/PHASE_4_SELF_DEVELOPMENT.md
+- P5: docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md
 
 ## Remediation (REM)
 
@@ -91,3 +92,19 @@ One index of every BUNTY work item. Item statuses are the ones recorded by the s
 | BNTY-BL-002 | Readable source names for memory provenance | BACKLOG_ONLY | UNSCHEDULED | CAP-RAG-010 |  |  |
 | BNTY-BL-003 | Plain-English interpretation for Run, Task, Trace and Approval records | BACKLOG_ONLY | UNSCHEDULED | CAP-UX-001 |  |  |
 | BNTY-BL-004 | Developer workstation and resource performance | BACKLOG_ONLY | UNSCHEDULED | CAP-SI-007 |  |  |
+
+## Phase 5 Self-Improvement Intelligence (P5)
+
+| ID | Title | Status | Priority | Capabilities | Evidence | Notes |
+|---|---|---|---|---|---|---|
+| P5-ARCH | Phase 5 architecture, contracts and roadmap | PASS | DONE | CAP-SI-001, CAP-SI-002, CAP-SI-003, CAP-SI-004, CAP-SI-005, CAP-SI-006, CAP-AGT-001, CAP-MSN-001, CAP-MP-006, CAP-OPS-001 | docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md, docs/agents/BUNTY_AGENT_ARCHITECTURE.md, docs/agents/BUNTY_ROLE_REGISTRY.json, docs/agents/BUNTY_MISSION_CONTRACT.md, docs/agents/BUNTY_WORKER_LIFECYCLE.md, docs/projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md | Docs only. Architecture defined; no implementation, no source change, no model call. PASS covers the architecture step only, not any capability (NO_FALSE_DONE). |
+| P5-001 | Failure classification schema and mapping | PLANNED | HIGH | CAP-ERR-001 |  | First implementation slice. |
+| P5-002 | Incident registry with read-only BSD-012 backfill | PLANNED | HIGH | CAP-ERR-002, CAP-ERR-003 |  | First implementation slice. Backfill from BSD-012 Runs 1 to 5 and certification attempts 1 and 2; historical results unchanged. |
+| P5-003 | Failure pattern registry seeded from lessons | PLANNED | HIGH | CAP-MEM-FAIL-001 |  | First implementation slice. |
+| P5-004 | Mission contract schema | PLANNED | HIGH | CAP-MSN-001 |  | First implementation slice. Needs MSN ID prefix. |
+| P5-005 | Agent registry and role schemas | PLANNED | HIGH | CAP-AGT-001, CAP-AGT-002 |  | First implementation slice. Schema only; no runtime agents. Needs ROLE ID prefix. |
+| P5-006 | Gap and priority engine runtime | PLANNED | P2 | CAP-GAP-001, CAP-GAP-002, CAP-GAP-003, CAP-GAP-004, CAP-PRI-001, CAP-PRI-002, CAP-PRI-003, CAP-PRI-004, CAP-PRI-005 |  |  |
+| P5-007 | Process intelligence mining | PLANNED | P2 | CAP-PI-001, CAP-PI-002, CAP-PI-003, CAP-PI-004 |  |  |
+| P5-008 | Mission lifecycle and checkpointing | PLANNED | P2 | CAP-MSN-002, CAP-OPS-CHK-001 |  |  |
+| P5-009 | Worker runtime and 24x7 operations | PLANNED | P3 | CAP-OPS-WORKER-001, CAP-OPS-QUEUE-001, CAP-OPS-HEALTH-001, CAP-OPS-WATCH-001, CAP-OPS-ROTATE-001, CAP-OPS-RECOVER-001, CAP-OPS-DLQ-001, CAP-OPS-BACK-001, CAP-OPS-CB-001, CAP-OPS-RESOURCE-001, CAP-OPS-SOAK-001 |  | Not before missions, incidents, checkpoints and GAP-004 resource evidence exist. |
+| P5-010 | Project local state (.bunty) | PLANNED | P2 | CAP-MP-006 |  |  |

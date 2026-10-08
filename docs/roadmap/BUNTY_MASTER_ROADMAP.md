@@ -17,6 +17,8 @@ This is the one roadmap for BUNTY. It is a projection of evidence held elsewhere
 | Decisions | [`BUNTY_DECISION_LOG.md`](BUNTY_DECISION_LOG.md) |
 | Portfolio projects | [`BUNTY_PROJECT_REGISTRY.md`](BUNTY_PROJECT_REGISTRY.md) / [`.json`](BUNTY_PROJECT_REGISTRY.json) |
 | Risks | [`docs/project/31_RISK_REGISTER.md`](../project/31_RISK_REGISTER.md) |
+| Phase 5 architecture | [`docs/self-improvement/`](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md), [`docs/agents/`](../agents/BUNTY_AGENT_ARCHITECTURE.md), [`docs/projects/`](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md) |
+| Agent roles | [`docs/agents/BUNTY_ROLE_REGISTRY.json`](../agents/BUNTY_ROLE_REGISTRY.json) |
 | Frozen baselines | [`docs/status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md`](../status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md) |
 
 When two documents disagree, precedence is: current runtime evidence, then test results, then source code, then the current-state document, then historical reports. Historical reports are never edited to agree; the newer evidence is recorded alongside them.
@@ -41,6 +43,14 @@ The older documents [`docs/project/29_PHASED_IMPLEMENTATION_ROADMAP.md`](../proj
 
 Only PROVEN and COMPLETE get a check mark. PROVEN must cite evidence IDs. Code existing, or a model saying it is done, is never enough for PROVEN.
 
+### Verification level (NO_FALSE_DONE)
+
+(DEC-025.) Next to STATUS, every capability carries a `VERIFICATION_LEVEL`: `NONE` → `IMPLEMENTED` → `SUBSYSTEM_VERIFIED` → `INTEGRATION_VERIFIED` → `FULL_REGRESSION_VERIFIED` → `SECURITY_VERIFIED` → `END_TO_END_CERTIFIED` → `PROVEN`. Each level needs its own evidence and every level below it. STATUS PROVEN or COMPLETE needs VERIFICATION_LEVEL PROVEN. A check or remediation may be reported PASS; a capability is reported DONE only at VERIFICATION_LEVEL PROVEN. Existing entries were backfilled conservatively (PROVEN or COMPLETE to PROVEN, IMPLEMENTED to IMPLEMENTED, everything else to NONE).
+
+### Umbrella capability IDs
+
+(DEC-027.) Existing capability IDs stay as parents. Phase 5 fine-grained capabilities are children that name their parent in `PARENT` (for example CAP-ERR-001 under CAP-SI-001). No ID is renamed or removed.
+
 ## Phase numbering
 
 The original plan in document 29 numbered phases differently from the delivered work. This table maps one to the other so older references still resolve.
@@ -52,7 +62,7 @@ The original plan in document 29 numbered phases differently from the delivered 
 | Phase 2 Reliability + Knowledge | Phase 2A to 2E | RAG, OPS and UX areas |
 | Phase 3 Radar + Autonomous R&D | Phase 3 readiness gate only (BDB-001) | CAP-RES-001, CAP-RES-002 (GATED) |
 | Phase 4 Business Skills | Delivered Phase 4 is Controlled Self-Development (BSD-001 to BSD-012), CLOSED with BSD-012 = PASS | Self Development area; business skills move to the Productivity area |
-| Phase 5 Process Intelligence | Phase 5 Self-Improvement Intelligence: READY (not started) | Self-Improvement Intelligence area, CAP-SI-001 to CAP-SI-009 (process intelligence is CAP-SI-006) |
+| Phase 5 Process Intelligence | Phase 5 Self-Improvement Intelligence and Agent Orchestration: ARCHITECTURE DEFINED (implementation not started) | SI area CAP-SI-001 to CAP-SI-009 as umbrellas, with children in the ERR, MEM, GAP, PRI, PI, AGT and MSN areas; design in [`docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md`](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md) |
 | Phase 6 Multilingual + Cross-device | Not started | CAP-INT-005 |
 | Phase 7 Multimodal / Ambient | Not started | Multimodal and Future Interaction areas |
 | Phase 8 Physical AI / Robotics | Not started | CAP-LT-001, CAP-LT-002 (DEFERRED) |
@@ -82,7 +92,9 @@ As of 2026-10-08, from [`BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.
 | Governed Self Development (CAP-SD-001) | PROVEN |
 | Self-Build Certification (CAP-SD-004) | PROVEN |
 | REM-010 Repair Feedback / Retry Intelligence | PLANNED, priority HIGH, certification blocker NO, autonomous repair maturity blocker YES |
-| Phase 5 Self-Improvement Intelligence | READY |
+| Phase 5 Self-Improvement Intelligence | ARCHITECTURE DEFINED (implementation not started) |
+| Phase 5 first implementation slice | CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002 (PLANNED, not started) |
+| NO_FALSE_DONE | Permanent rule (DEC-025); VERIFICATION_LEVEL recorded per capability |
 | LIVE_EXTERNAL_DATA_READY | NO |
 | Jev | SHADOW_ONLY, authority NONE |
 
@@ -93,13 +105,20 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 | Area | Capabilities | Direction |
 |---|---|---|
 | Self Development (SD) | CAP-SD-001 to CAP-SD-008 | Governed self-build is certified. Next is REM-010 repair intelligence. |
-| Self-Improvement Intelligence (SI) | CAP-SI-001 to CAP-SI-009 | Error intelligence, failure memory, capability registry, gap engine, priority engine, process intelligence, adaptive resources, checkpoint/resume, anti-thrashing. |
+| Self-Improvement Intelligence (SI) | CAP-SI-001 to CAP-SI-009 | Umbrellas for error intelligence, failure memory, capability registry, gap engine, priority engine, process intelligence, adaptive resources, checkpoint/resume, anti-thrashing. |
+| Error Intelligence (ERR) | CAP-ERR-001 to CAP-ERR-005 (parent CAP-SI-001) | Failure classes and layers, incident registry, root-cause evidence, recovery recommendation, retry safety. [Design](../self-improvement/ERROR_INTELLIGENCE.md). |
+| Failure Memory (MEM) | CAP-MEM-FAIL-001 to CAP-MEM-FAIL-003 (parent CAP-SI-002) | Failure patterns from verified lessons, retrieval, applicability validation. [Design](../self-improvement/FAILURE_MEMORY.md). |
+| Capability and Gap Engine (GAP) | CAP-GAP-001 (parent CAP-SI-003), CAP-GAP-002 to CAP-GAP-004 (parent CAP-SI-004) | Registry runtime, gap detection, dependency resolution, evidence-based status update. [Design](../self-improvement/GAP_PRIORITY_ENGINE.md). |
+| Priority Engine (PRI) | CAP-PRI-001 to CAP-PRI-005 (parent CAP-SI-005) | Scoring, revenue, risk and dependency priority, next mission recommendation. [Design](../self-improvement/GAP_PRIORITY_ENGINE.md). |
+| Process Intelligence (PI) | CAP-PI-001 to CAP-PI-004 (parent CAP-SI-006) | Process events, bottlenecks, repeated failures, improvement recommendations. [Design](../self-improvement/PROCESS_INTELLIGENCE.md). |
+| Agent Foundation (AGT) | CAP-AGT-001 to CAP-AGT-012 | Agent registry, roles and permissions, isolation, tool and model policy, handoff, review separation, audit, checkpoint, budgets, health. Designed only. [Design](../agents/BUNTY_AGENT_ARCHITECTURE.md). |
+| Mission Model (MSN) | CAP-MSN-001, CAP-MSN-002 | Mission contract and lifecycle. [Design](../agents/BUNTY_MISSION_CONTRACT.md). |
 | Research (RES) | CAP-RES-001 to CAP-RES-004 | Technology Radar and Autonomous R&D stay GATED until the Phase 3 readiness gate opens. |
 | Models (MOD) | CAP-MOD-001 to CAP-MOD-004 | Tiering runtime, local Ollama routing, evidence-based escalation. |
 | Knowledge / RAG (RAG) | CAP-RAG-001 to CAP-RAG-010 | Richer ingestion formats, full provenance lifecycle, multimodal retrieval later. |
 | External Systems (EXT) | CAP-EXT-001 to CAP-EXT-003 | Production identity first; connectors stay gated. |
-| Operations (OPS) | CAP-OPS-001 to CAP-OPS-005 | Workers, remote backup, restore drills, isolation. |
-| Multi-Project (MP) | CAP-MP-001 to CAP-MP-005 | Project registry, isolation, governed reuse, portfolio health, dependencies. |
+| Operations (OPS) | CAP-OPS-001 to CAP-OPS-005, plus 12 worker children (CAP-OPS-WORKER-001 to CAP-OPS-SOAK-001) | Workers, remote backup, restore drills, isolation. Worker lifecycle and 24x7 operations: [design](../agents/BUNTY_WORKER_LIFECYCLE.md). |
+| Multi-Project (MP) | CAP-MP-001 to CAP-MP-006 | Project registry, isolation, governed reuse, portfolio health, dependencies, project local `.bunty/` state. [Design](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md). |
 | UI / UX (UX) | CAP-UX-001 to CAP-UX-009 | Live status, approval center, dashboards, audits, visual regression, design system intelligence. |
 | Productivity (PROD) | CAP-PROD-001 to CAP-PROD-008 | Office documents, PDFs, images, artifact versioning and provenance. |
 | Multimodal (MM) | CAP-MM-001 to CAP-MM-003 | Image, audio, video understanding. |
@@ -108,13 +127,12 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 ## Sequence
 
-1. Phase 5 Self-Improvement Intelligence foundation, in this order:
-   1. Error Intelligence (CAP-SI-001)
-   2. Failure Memory (CAP-SI-002)
-   3. Capability / Gap Engine (CAP-SI-003, CAP-SI-004)
-   4. Priority Engine (CAP-SI-005)
-   5. Process Intelligence (CAP-SI-006)
-   6. The project audit / multi-project orchestration foundation (CAP-MP-001)
+1. Phase 5 Self-Improvement Intelligence. The architecture is defined (P5-ARCH); implementation follows in this order:
+   1. First slice: failure classification (CAP-ERR-001), incident registry with read-only BSD-012 backfill (CAP-ERR-002), failure pattern registry (CAP-MEM-FAIL-001), mission contract (CAP-MSN-001), agent registry and role schemas (CAP-AGT-001, CAP-AGT-002). Backlog P5-001 to P5-005.
+   2. Gap and priority engine runtime (CAP-GAP-001 to CAP-GAP-004, CAP-PRI-001 to CAP-PRI-005).
+   3. Process intelligence mining (CAP-PI-001 to CAP-PI-004).
+   4. Mission lifecycle and checkpointing (CAP-MSN-002, CAP-OPS-CHK-001); project local state (CAP-MP-006).
+   5. Workers and 24x7 operations (CAP-OPS-WORKER-001 and siblings), only after missions, incidents, checkpoints and resource evidence (GAP-004) exist.
 2. REM-010 repair feedback / retry intelligence (CAP-SD-003), PLANNED / HIGH. It needs an approved frozen-executor change.
 3. Each accepted self-build branch is merged only by its own human decision.
 4. Read-only audits of the portfolio projects in the focus order of the [project registry](BUNTY_PROJECT_REGISTRY.md), following the revenue priority policy below.
@@ -194,10 +212,10 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 
 Today, without the Priority Engine, the answer for PRJ-BUNTY is:
 
-- **Last completed work:** final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE). With it, BSD-012 = PASS, SELF_BUILD_READY = YES and Phase 4 is closed.
+- **Last completed work:** Phase 5 architecture, contracts and roadmap (P5-ARCH, docs only). Before it, final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
 - **Active mission:** none.
 - **Pending decisions:** whether to merge the accepted branches, bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
-- **Next recommended work:** the Phase 5 foundation (Error Intelligence, Failure Memory, Capability / Gap Engine, Priority Engine, Process Intelligence, and the project audit / multi-project orchestration foundation), with REM-010 PLANNED / HIGH.
+- **Next recommended work:** the Phase 5 first implementation slice (CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002), which needs your approval to start. Every later Phase 5 domain consumes its incidents, lessons, missions and roles. REM-010 stays PLANNED / HIGH.
 
 ## Cross-project rule
 

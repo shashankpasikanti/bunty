@@ -11,12 +11,12 @@
     "BDB": "docs/audit/BUNTY_DEEPENING_BACKLOG.md",
     "BNTY-BL": "docs/audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog",
     "BSD": "docs/audit/BUNTY_DEEPENING_BACKLOG.md#phase-4-controlled-self-development-backlog",
-    "REM": "docs/self-development/PHASE_4_SELF_DEVELOPMENT.md"
+    "REM": "docs/self-development/PHASE_4_SELF_DEVELOPMENT.md",
+    "P5": "docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md"
   },
   "items": [
     { "ID": "REM-010", "TITLE": "Repair Feedback / Retry Intelligence", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CERTIFICATION_BLOCKER": "NO", "AUTONOMOUS_REPAIR_MATURITY_BLOCKER": "YES", "CAPABILITY_REFS": ["CAP-SD-003"], "EVIDENCE": [], "NOTES": "The executor's new-feature prompt (featurePrompt) does not receive input.restrictions, so BUNTY's restriction and repair-feedback lines between attempts never reach the model. Found during REM-009; does not invalidate REM-009." },
     { "ID": "REM-010A", "TITLE": "Acceptance-test evidence scope / namespace isolation", "STATUS": "PASS", "PRIORITY": "DONE", "CERTIFICATION_BLOCKER": "NO (resolved; blocked certification attempt 2 until done)", "AUTONOMOUS_REPAIR_MATURITY_BLOCKER": "NO", "CAPABILITY_REFS": ["CAP-SD-005", "CAP-SD-004"], "EVIDENCE": ["WORK-179DFE6DBCC3695971", "TRUN-6438DB77A321C3BBCD", "REV-37DA0BF7551282F415"], "NOTES": "Final certification attempt 1 failed because named-test requirements were matched against every test run, including full-regression shards. Structured orders now match only the NAMED_TESTS run over the patch's own test files. No frozen executor change. Closure audit (NO_FALSE_DONE) PASS: exact attempt-1 replay fails before the fix and passes after it, pipeline boundaries fail closed, a fresh fixture run reaches PROPOSED, no adjacent defect found." },
-
     { "ID": "REM-001", "TITLE": "Windows CLI input integrity", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["91d52e2"], "NOTES": "BSD-012 Run 1 remediation." },
     { "ID": "REM-002", "TITLE": "Worktree-safe repository index", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["a346d81"], "NOTES": "BSD-012 Run 1 remediation." },
     { "ID": "REM-003", "TITLE": "Hard approved-path enforcement", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-007"], "EVIDENCE": ["ebb42de"], "NOTES": "BSD-012 Run 1 remediation." },
@@ -25,7 +25,6 @@
     { "ID": "REM-007", "TITLE": "Named-test identity by stable acceptance ID", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-005"], "EVIDENCE": ["8eb0467"], "NOTES": "BSD-012 Run 4 remediation." },
     { "ID": "REM-008", "TITLE": "Acceptance evidence alignment", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-005"], "EVIDENCE": ["566d1cd"], "NOTES": "Found because of BSD-012 Run 5." },
     { "ID": "REM-009", "TITLE": "Canonical acceptance contract", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-002"], "EVIDENCE": ["b109c04"], "NOTES": "Approved frozen executor change; executor re-frozen." },
-
     { "ID": "BSD-001", "TITLE": "Self-development work order", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["2a6789d"], "NOTES": "" },
     { "ID": "BSD-002", "TITLE": "Repository intelligence", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["2a6789d"], "NOTES": "" },
     { "ID": "BSD-003", "TITLE": "Minimal context builder", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["2a6789d"], "NOTES": "" },
@@ -38,7 +37,6 @@
     { "ID": "BSD-010", "TITLE": "Self-development audit trail", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001"], "EVIDENCE": ["b4e48c2"], "NOTES": "" },
     { "ID": "BSD-011", "TITLE": "Cost / model router", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-MOD-001"], "EVIDENCE": ["b4e48c2", "6cfd3b2"], "NOTES": "Deterministic-first tier policy and usage record; model tiering runtime is design only (6cfd3b2)." },
     { "ID": "BSD-012", "TITLE": "Controlled self-build demonstration", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SD-001", "CAP-SD-004"], "EVIDENCE": ["WORK-8C4C7C73CE2C9D0CFE", "TRUN-621A91142AD8AA042B", "REV-C018F9162017A20AB2", "APP-59FF2AC027932BDAC8", "cb64c4d", "WORK-19817FDC23BEE0A168", "APP-6D4567D7819F1E6107", "6537ac4"], "NOTES": "Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) PASS / ACCEPTED: commit cb64c4d on bunty/accepted/WORK-8C4C7C73CE2C9D0CFE, not merged. Runs 1 to 4 FAIL. Run 5 ACCEPTED, not merged. Attempt 1 (WORK-179DFE6DBCC3695971) FAIL: acceptance-test evidence scope contamination, fixed by REM-010A." },
-
     { "ID": "BDB-001", "TITLE": "Phase 3 readiness gate", "STATUS": "DONE", "PRIORITY": "P1", "CAPABILITY_REFS": ["CAP-RES-001", "CAP-EXT-002"], "EVIDENCE": ["4bfb5ad"], "NOTES": "Gate decision LIVE_EXTERNAL_DATA_READY = NO." },
     { "ID": "BDB-002", "TITLE": "End-to-end auth/RBAC", "STATUS": "DONE", "PRIORITY": "P1", "CAPABILITY_REFS": ["CAP-EXT-001", "CAP-OPS-005", "CAP-MP-002"], "EVIDENCE": ["cd63b68"], "NOTES": "Local controlled scope; no production IdP/MFA." },
     { "ID": "BDB-003", "TITLE": "RAG provider/model drift lifecycle proof", "STATUS": "OPEN", "PRIORITY": "P1", "CAPABILITY_REFS": ["CAP-RAG-008", "CAP-RAG-010"], "EVIDENCE": [], "NOTES": "Blocks live external data; not risk-accepted." },
@@ -67,10 +65,20 @@
     { "ID": "BDB-026", "TITLE": "Operator runbook drills", "STATUS": "OPEN", "PRIORITY": "P3", "CAPABILITY_REFS": [], "EVIDENCE": [], "NOTES": "" },
     { "ID": "BDB-027", "TITLE": "Jev shadow benchmark reporting", "STATUS": "OPEN", "PRIORITY": "P3", "CAPABILITY_REFS": ["CAP-RES-003"], "EVIDENCE": [], "NOTES": "Jev authority stays NONE." },
     { "ID": "BDB-028", "TITLE": "Report-generation helper", "STATUS": "OPEN", "PRIORITY": "P3", "CAPABILITY_REFS": [], "EVIDENCE": [], "NOTES": "" },
-
     { "ID": "BNTY-BL-001", "TITLE": "Materialize and link chunks beyond the first 8", "STATUS": "BACKLOG_ONLY", "PRIORITY": "UNSCHEDULED", "CAPABILITY_REFS": ["CAP-RAG-001"], "EVIDENCE": [], "NOTES": "" },
     { "ID": "BNTY-BL-002", "TITLE": "Readable source names for memory provenance", "STATUS": "BACKLOG_ONLY", "PRIORITY": "UNSCHEDULED", "CAPABILITY_REFS": ["CAP-RAG-010"], "EVIDENCE": [], "NOTES": "" },
     { "ID": "BNTY-BL-003", "TITLE": "Plain-English interpretation for Run, Task, Trace and Approval records", "STATUS": "BACKLOG_ONLY", "PRIORITY": "UNSCHEDULED", "CAPABILITY_REFS": ["CAP-UX-001"], "EVIDENCE": [], "NOTES": "" },
-    { "ID": "BNTY-BL-004", "TITLE": "Developer workstation and resource performance", "STATUS": "BACKLOG_ONLY", "PRIORITY": "UNSCHEDULED", "CAPABILITY_REFS": ["CAP-SI-007"], "EVIDENCE": [], "NOTES": "" }
+    { "ID": "BNTY-BL-004", "TITLE": "Developer workstation and resource performance", "STATUS": "BACKLOG_ONLY", "PRIORITY": "UNSCHEDULED", "CAPABILITY_REFS": ["CAP-SI-007"], "EVIDENCE": [], "NOTES": "" },
+    { "ID": "P5-ARCH", "TITLE": "Phase 5 architecture, contracts and roadmap", "STATUS": "PASS", "PRIORITY": "DONE", "CAPABILITY_REFS": ["CAP-SI-001", "CAP-SI-002", "CAP-SI-003", "CAP-SI-004", "CAP-SI-005", "CAP-SI-006", "CAP-AGT-001", "CAP-MSN-001", "CAP-MP-006", "CAP-OPS-001"], "EVIDENCE": ["docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md", "docs/agents/BUNTY_AGENT_ARCHITECTURE.md", "docs/agents/BUNTY_ROLE_REGISTRY.json", "docs/agents/BUNTY_MISSION_CONTRACT.md", "docs/agents/BUNTY_WORKER_LIFECYCLE.md", "docs/projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md"], "NOTES": "Docs only. Architecture defined; no implementation, no source change, no model call. PASS covers the architecture step only, not any capability (NO_FALSE_DONE)." },
+    { "ID": "P5-001", "TITLE": "Failure classification schema and mapping", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CAPABILITY_REFS": ["CAP-ERR-001"], "EVIDENCE": [], "NOTES": "First implementation slice." },
+    { "ID": "P5-002", "TITLE": "Incident registry with read-only BSD-012 backfill", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CAPABILITY_REFS": ["CAP-ERR-002", "CAP-ERR-003"], "EVIDENCE": [], "NOTES": "First implementation slice. Backfill from BSD-012 Runs 1 to 5 and certification attempts 1 and 2; historical results unchanged." },
+    { "ID": "P5-003", "TITLE": "Failure pattern registry seeded from lessons", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CAPABILITY_REFS": ["CAP-MEM-FAIL-001"], "EVIDENCE": [], "NOTES": "First implementation slice." },
+    { "ID": "P5-004", "TITLE": "Mission contract schema", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CAPABILITY_REFS": ["CAP-MSN-001"], "EVIDENCE": [], "NOTES": "First implementation slice. Needs MSN ID prefix." },
+    { "ID": "P5-005", "TITLE": "Agent registry and role schemas", "STATUS": "PLANNED", "PRIORITY": "HIGH", "CAPABILITY_REFS": ["CAP-AGT-001", "CAP-AGT-002"], "EVIDENCE": [], "NOTES": "First implementation slice. Schema only; no runtime agents. Needs ROLE ID prefix." },
+    { "ID": "P5-006", "TITLE": "Gap and priority engine runtime", "STATUS": "PLANNED", "PRIORITY": "P2", "CAPABILITY_REFS": ["CAP-GAP-001", "CAP-GAP-002", "CAP-GAP-003", "CAP-GAP-004", "CAP-PRI-001", "CAP-PRI-002", "CAP-PRI-003", "CAP-PRI-004", "CAP-PRI-005"], "EVIDENCE": [], "NOTES": "" },
+    { "ID": "P5-007", "TITLE": "Process intelligence mining", "STATUS": "PLANNED", "PRIORITY": "P2", "CAPABILITY_REFS": ["CAP-PI-001", "CAP-PI-002", "CAP-PI-003", "CAP-PI-004"], "EVIDENCE": [], "NOTES": "" },
+    { "ID": "P5-008", "TITLE": "Mission lifecycle and checkpointing", "STATUS": "PLANNED", "PRIORITY": "P2", "CAPABILITY_REFS": ["CAP-MSN-002", "CAP-OPS-CHK-001"], "EVIDENCE": [], "NOTES": "" },
+    { "ID": "P5-009", "TITLE": "Worker runtime and 24x7 operations", "STATUS": "PLANNED", "PRIORITY": "P3", "CAPABILITY_REFS": ["CAP-OPS-WORKER-001", "CAP-OPS-QUEUE-001", "CAP-OPS-HEALTH-001", "CAP-OPS-WATCH-001", "CAP-OPS-ROTATE-001", "CAP-OPS-RECOVER-001", "CAP-OPS-DLQ-001", "CAP-OPS-BACK-001", "CAP-OPS-CB-001", "CAP-OPS-RESOURCE-001", "CAP-OPS-SOAK-001"], "EVIDENCE": [], "NOTES": "Not before missions, incidents, checkpoints and GAP-004 resource evidence exist." },
+    { "ID": "P5-010", "TITLE": "Project local state (.bunty)", "STATUS": "PLANNED", "PRIORITY": "P2", "CAPABILITY_REFS": ["CAP-MP-006"], "EVIDENCE": [], "NOTES": "" }
   ]
 }

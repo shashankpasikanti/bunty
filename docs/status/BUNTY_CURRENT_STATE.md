@@ -36,6 +36,17 @@ This file stays the source of truth for current state and evidence IDs. The road
 - [Decision log](../roadmap/BUNTY_DECISION_LOG.md)
 - [Project registry](../roadmap/BUNTY_PROJECT_REGISTRY.md)
 
+## Phase 5 Self-Improvement Intelligence
+
+`ARCHITECTURE_DEFINED`. Implementation has not started.
+
+- Design: [Phase 5 index](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md), [error intelligence](../self-improvement/ERROR_INTELLIGENCE.md), [failure memory](../self-improvement/FAILURE_MEMORY.md), [gap and priority engine](../self-improvement/GAP_PRIORITY_ENGINE.md), [process intelligence](../self-improvement/PROCESS_INTELLIGENCE.md), [agent architecture](../agents/BUNTY_AGENT_ARCHITECTURE.md), [role registry](../agents/BUNTY_ROLE_REGISTRY.json), [mission contract](../agents/BUNTY_MISSION_CONTRACT.md), [worker lifecycle](../agents/BUNTY_WORKER_LIFECYCLE.md), [multi-project architecture](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md).
+- 48 child capabilities added as `PLANNED` with `VERIFICATION_LEVEL = NONE`, under the existing umbrella IDs (DEC-027).
+- NO_FALSE_DONE is a permanent rule (DEC-025); every capability now carries `VERIFICATION_LEVEL`.
+- 11 roles designed; 0 agents registered.
+- First implementation slice: CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002. No hard blocker; the slice adds the `INC`, `MSN` and `ROLE` ID prefixes.
+- Phase 4 state is unchanged: `SELF_BUILD_READY = YES`, BSD-012 = PASS, neither accepted branch merged.
+
 ## Current Phase
 
 `H1_HARDENED_FOUNDATION_COMPLETE / MISSION_UX_V2_IMPLEMENTED_LOCAL / NOT_PRODUCTION_PROVEN`
@@ -353,13 +364,12 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 Recommended next action:
 
-1. Phase 5 Self-Improvement Intelligence foundation (`READY`), in this order:
-   1. Error Intelligence (CAP-SI-001)
-   2. Failure Memory (CAP-SI-002)
-   3. Capability / Gap Engine (CAP-SI-003, CAP-SI-004)
-   4. Priority Engine (CAP-SI-005)
-   5. Process Intelligence (CAP-SI-006)
-   6. The project audit / multi-project orchestration foundation (CAP-MP-001)
+1. Phase 5 first implementation slice, after human approval (backlog P5-001 to P5-005):
+   1. Failure classification (CAP-ERR-001)
+   2. Incident registry with a read-only backfill from BSD-012 Runs 1 to 5 and certification attempts 1 and 2 (CAP-ERR-002)
+   3. Failure pattern registry seeded from the lessons (CAP-MEM-FAIL-001)
+   4. Mission contract schema (CAP-MSN-001)
+   5. Agent registry and role schemas, no runtime agents (CAP-AGT-001, CAP-AGT-002)
 2. REM-010 repair feedback / retry intelligence stays PLANNED, priority HIGH. Any fix touches the frozen executor and needs its own approval.
 3. Merging is a separate human decision for each accepted branch. Neither `bunty/accepted/WORK-8C4C7C73CE2C9D0CFE` nor `bunty/accepted/WORK-19817FDC23BEE0A168` is merged.
 4. Then continue with the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).

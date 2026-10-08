@@ -1112,6 +1112,38 @@
     "project_registry": "docs/roadmap/BUNTY_PROJECT_REGISTRY.json",
     "rule": "This file stays the source of truth for current state and evidence IDs; each roadmap domain has one canonical file in docs/roadmap."
   },
-  "recommended_next_action": "Phase 5 Self-Improvement Intelligence foundation (READY): Error Intelligence (CAP-SI-001), Failure Memory (CAP-SI-002), Capability / Gap Engine (CAP-SI-003, CAP-SI-004), Priority Engine (CAP-SI-005), Process Intelligence (CAP-SI-006), and the project audit / multi-project orchestration foundation (CAP-MP-001). REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "phase5_self_improvement": {
+    "status": "ARCHITECTURE_DEFINED",
+    "implementation_started": false,
+    "backlog_item": "P5-ARCH",
+    "architecture_docs": [
+      "docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md",
+      "docs/self-improvement/ERROR_INTELLIGENCE.md",
+      "docs/self-improvement/FAILURE_MEMORY.md",
+      "docs/self-improvement/GAP_PRIORITY_ENGINE.md",
+      "docs/self-improvement/PROCESS_INTELLIGENCE.md",
+      "docs/agents/BUNTY_AGENT_ARCHITECTURE.md",
+      "docs/agents/BUNTY_ROLE_REGISTRY.json",
+      "docs/agents/BUNTY_MISSION_CONTRACT.md",
+      "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+      "docs/projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md"
+    ],
+    "capabilities_added": 48,
+    "capabilities_added_status": "PLANNED",
+    "capabilities_added_verification_level": "NONE",
+    "decisions": ["DEC-025", "DEC-026", "DEC-027", "DEC-028"],
+    "gaps_opened": ["GAP-022", "GAP-023", "GAP-024", "GAP-025", "GAP-026"],
+    "no_false_done_rule": "PERMANENT",
+    "verification_level_field": true,
+    "roles_designed": 11,
+    "agents_registered": 0,
+    "first_implementation_slice": ["CAP-ERR-001", "CAP-ERR-002", "CAP-MEM-FAIL-001", "CAP-MSN-001", "CAP-AGT-001", "CAP-AGT-002"],
+    "first_slice_backlog": ["P5-001", "P5-002", "P5-003", "P5-004", "P5-005"],
+    "first_slice_hard_blockers": [],
+    "first_slice_needs": "New ID prefixes INC, MSN and ROLE in packages/contracts/src/ids.ts, added inside the slice",
+    "source_code_changed": false,
+    "model_calls": 0
+  },
+  "recommended_next_action": "Phase 5 first implementation slice, after human approval: CAP-ERR-001 failure classification, CAP-ERR-002 incident registry with read-only BSD-012 backfill, CAP-MEM-FAIL-001 failure pattern registry, CAP-MSN-001 mission contract, CAP-AGT-001 and CAP-AGT-002 agent registry and role schemas (backlog P5-001 to P5-005). Phase 5 architecture is defined (P5-ARCH); implementation has not started. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }
