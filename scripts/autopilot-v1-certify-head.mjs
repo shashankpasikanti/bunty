@@ -41,12 +41,15 @@ const git = (...args) => {
   return result.stdout.trim();
 };
 const head = () => git("rev-parse", "--verify", "HEAD^{commit}");
-const dirtyTracked = () =>
-  git("status", "--porcelain", "--untracked-files=no")
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => line.slice(3).replace(/^"|"$/g, ""))
+const dirtyTracked = () => {
+  const status = spawnSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
+  if (status.status !== 0) throw new Error(`git status failed: ${status.stderr.trim()}`);
+  return status.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 3)
+    .map((entry) => entry.slice(3))
     .filter((path) => !RUNTIME_CHURN.has(path));
+};
 
 mkdirSync(outDir, { recursive: true });
 const S = head();

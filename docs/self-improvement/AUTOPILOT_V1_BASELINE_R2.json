@@ -57,7 +57,7 @@
     "services/self-development/src/phase5/continue-controller.ts": "739ee488b966954efd1fd5fa951bf4d7fa4cf826",
     "services/self-development/src/phase5/error-intelligence.ts": "99b10397d77cd16737fc96b8b492a66b85b0dbb3",
     "scripts/autopilot-certify.mjs": "3dcd42a7e06a789001a68a3aaba66750bc04a601",
-    "scripts/autopilot-v1-certify-head.mjs": "6e6206a9236797435d4e8b80734b1ad343be3eaf"
+    "scripts/autopilot-v1-certify-head.mjs": "d4fd04a07eae58e40c0afda88ad92251e18d5aba"
   },
   "CHANGE_POLICY": [
     "Every path under services/self-development/ stays inside the protected boundary; the engine cannot change the frozen core.",
