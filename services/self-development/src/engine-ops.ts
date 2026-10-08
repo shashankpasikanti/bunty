@@ -1,0 +1,210 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { BuntyId } from "../../../packages/contracts/src/ids.js";
+import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
+import { createCodingModelAdapter, loadModelEnv } from "../../../intelligence/models/src/index.js";
+import { detectTestSandbox, engineeringProjects, ensureProjectRepository, runGit, type EngineeringProject } from "../../engineering-executor/src/index.js";
+import { attestationLedger, createAttestation, sandboxIdentity, verifyAttestation } from "./baseline-attestation.js";
+import { canonicalInputHash, draftFromInput, type SelfDevInput } from "./cli-input.js";
+import { buildContextRecord } from "./context-builder.js";
+import { decideWorkOrder, runWorkOrder } from "./orchestrator.js";
+import { protectedDependencyClosure } from "./protected-boundary.js";
+import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
+import { formatPreflight, systemResourceProbe } from "./resource-preflight.js";
+import { resolveScopeGrant, ScopeAuthorizationError } from "./scope-authorization.js";
+import { createWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
+import type { AttestResult, AutopilotOps, PlanResult, RunResult } from "./phase5/autopilot/autopilot.js";
+import { MissionStore } from "./phase5/mission-store.js";
+import { probeParentVerification } from "./phase5/parent-verification.js";
+import { draftProvenanceIssues, sliceIntegration } from "./phase5/work-order-compiler.js";
+
+/**
+ * Engine composition shared by `self-dev` and the autopilot (DEC-034): the same certified plan, run, attest and decide
+ * paths, with output delivered through `log` so each CLI keeps its own presentation. Nothing here widens authority:
+ * every human action still needs a USR identity, and the implementer stays a separate service principal.
+ */
+export type Log = (line: string) => void;
+const silent: Log = () => undefined;
+
+export const workDir = (root: string, workId: string) => join(root, "artifacts", "self-dev", workId);
+
+export function humanPrincipalFor(root: string, userId: string, roles: readonly string[]): AuthenticatedPrincipal {
+  return {
+    userId,
+    sessionId: `SES-${userId.slice(4)}`,
+    roles,
+    scope: { tenantId: "ORG-DEVELOPMENT", projectIds: engineeringProjects(root).map((project) => project.id) },
+  } as unknown as AuthenticatedPrincipal;
+}
+
+export function engineeringProject(root: string, projectId: string): EngineeringProject {
+  const project = engineeringProjects(root).find((item) => item.id === projectId);
+  if (!project) throw new Error(`${projectId} is not registered.`);
+  return project;
+}
+
+export interface PlannedWorkOrder extends PlanResult {
+  readonly order: WorkOrder;
+  readonly inputSha256: string;
+}
+
+export async function planWorkOrderFromInput(options: { root: string; requester: AuthenticatedPrincipal; input: SelfDevInput; log?: Log }): Promise<PlannedWorkOrder> {
+  const { root, requester, input } = options;
+  const log = options.log ?? silent;
+  const inputSha256 = canonicalInputHash(input);
+  const order = createWorkOrder(draftFromInput(input, requester.userId as BuntyId<"USR">));
+  const project = engineeringProject(root, order.PROJECT_ID);
+  const baseline = await ensureProjectRepository(project);
+  const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
+  const indexFile = writeRepositoryIndex(root, index);
+  const closure = protectedDependencyClosure(index);
+  let grant;
+  const grantIssues: string[] = [];
+  try {
+    grant = resolveScopeGrant(root, order, closure);
+  } catch (error) {
+    if (!(error instanceof ScopeAuthorizationError)) throw error;
+    grantIssues.push(...error.reasons.map((reason) => `Scope authorization refused: ${reason}`));
+  }
+  grantIssues.push(...draftProvenanceIssues(root, input, { isIntegrated: await sliceIntegration(root, project.repository) }).map((issue) => `Mission provenance refused: ${issue}`));
+  const checked = validateWorkOrder(order, closure, grant);
+  const issues = [...grantIssues, ...checked.issues];
+  const valid = checked.valid && grantIssues.length === 0;
+  const dir = workDir(root, order.WORK_ID);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
+  writeFileSync(join(dir, "input.json"), `${JSON.stringify({ INPUT_SHA256: inputSha256, input }, null, 2)}\n`);
+  log(`WORK_ID: ${order.WORK_ID}`);
+  log(`INPUT_SHA256: ${inputSha256} (exact input received; see input.json)`);
+  log(`Revision: ${index.revision.slice(0, 10)} (${index.files.length} files indexed, ${closure.size} protected dependencies) -> ${indexFile}`);
+  if (baseline.uncommittedChanges) log(`Note: ${baseline.uncommittedChanges} uncommitted change(s) are excluded; only the committed HEAD is used.`);
+  if (grant) log(`Scope grant: ${grant.GRANT_ID} for ${grant.MISSION_ID} (${grant.CAPABILITY_ID}) covers ${grant.PATHS.join(", ")}; approved by ${grant.APPROVED_BY} under ${grant.DECISION}.`);
+  if (!valid) {
+    log("Work order is INVALID and will not run:");
+    for (const issue of issues) log(`  - ${issue}`);
+    return { workId: order.WORK_ID, valid, issues, order, inputSha256 };
+  }
+  const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
+  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure, grant);
+  writeFileSync(join(dir, "context.json"), `${JSON.stringify(context, null, 2)}\n`);
+  log(`CONTEXT_ID: ${context.CONTEXT_ID} (~${context.TOKEN_ESTIMATE} tokens)`);
+  for (const file of context.FILES_SELECTED) log(`  + ${file.role} ${file.path} — ${file.why}`);
+  log(`  ${context.FILES_REJECTED.length} candidate file(s) rejected (see context.json for reasons).`);
+  return { workId: order.WORK_ID, valid, issues, order, inputSha256 };
+}
+
+export interface RanWorkOrder extends RunResult {
+  readonly order: WorkOrder;
+}
+
+export async function runPlannedWorkOrder(options: { root: string; requester: AuthenticatedPrincipal; workId: string; log?: Log }): Promise<RanWorkOrder> {
+  const { root, requester, workId } = options;
+  const log = options.log ?? silent;
+  const file = join(workDir(root, workId), "work-order.json");
+  if (!/^WORK-[A-Z0-9]{10,}$/.test(workId) || !existsSync(file)) throw new Error("--work WORK-<ID> must name a planned work order.");
+  const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
+  const project = engineeringProject(root, order.PROJECT_ID);
+  const sandbox = await detectTestSandbox(root, project);
+  log(`Running ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); stops at PROPOSED or HUMAN_REVIEW_REQUIRED.`);
+  const env = loadModelEnv(root);
+  const result = await runWorkOrder({
+    root,
+    order,
+    requester,
+    executorDeps: {
+      modelFactory: () => createCodingModelAdapter(env),
+      sandbox,
+      missionHistory: "RECORD_ONLY",
+      onEvent: (event) => log(`  ${event.stage} ${event.state} — ${event.detail.slice(0, 140)}`),
+    },
+    verificationSandbox: sandbox,
+  });
+  writeFileSync(file, `${JSON.stringify(result.order, null, 2)}\n`);
+  log(`STATUS: ${result.order.STATUS} — ${result.stopReason}`);
+  if (result.changePackage) log(`PATCH_ID: ${result.changePackage.PATCH_ID} (${result.changePackage.FILES_CHANGED.length} files, +${result.changePackage.LINES_ADDED}/-${result.changePackage.LINES_REMOVED}) ${result.changePackage.patchPath ?? ""}`);
+  if (result.verification) log(`TEST_RUN_ID: ${result.verification.TEST_RUN_ID} — ${result.verification.checks.map((check) => `${check.name}=${check.status}`).join(", ")}`);
+  if (result.review) log(`REVIEW_ID: ${result.review.REVIEW_ID} — ${result.review.verdict}`);
+  log(`Model usage: ${result.usage.modelCalls} call(s), ${result.usage.inputTokens} input / ${result.usage.outputTokens} output tokens, $${result.usage.costUsd} (${result.usage.status})`);
+  log(`Ledger: ${result.ledgerPath}`);
+  return { order: result.order, status: result.order.STATUS, stopReason: result.stopReason, modelCalls: result.usage.modelCalls, environmentBlocked: result.environmentBlocked === true };
+}
+
+export async function attestRuntimeProject(options: { root: string; project: EngineeringProject; operator: string; revision?: string; log?: Log }): Promise<AttestResult & { readonly path?: string }> {
+  const { root, project, operator } = options;
+  const log = options.log ?? silent;
+  const ledger = attestationLedger(root);
+  const resources = await systemResourceProbe(root, project.profile.sandbox.memory)("ATTEST");
+  ledger.append("RESOURCE_PREFLIGHT", {}, resources);
+  log(formatPreflight(resources));
+  if (resources.status !== "OK") {
+    ledger.append("ENVIRONMENT_RESOURCE_BLOCKED", {}, { stage: "ATTEST", projectId: project.id, issues: resources.issues });
+    log("ENVIRONMENT_RESOURCE_BLOCKED: attestation not started (neither PASS nor FAIL).");
+    return { status: "ENVIRONMENT_RESOURCE_BLOCKED", failures: resources.issues };
+  }
+  const sandbox = await detectTestSandbox(root, project);
+  if (project.id === "PRJ-PHASE1000" && sandbox.isolation !== "DOCKER_SANDBOX") throw new Error("BUNTY attestations require the Docker sandbox.");
+  log(`Attesting ${project.id} at ${options.revision ?? "HEAD"} in ${sandbox.isolation}; every shard runs once with its own timeout.`);
+  const { attestation, path } = await createAttestation({ root, project, sandbox, operator, preflight: resources, ...(options.revision ? { revision: options.revision } : {}) });
+  log(`${attestation.attestationId}: ${attestation.status} — ${attestation.totals.shards} shard(s), ${attestation.totals.tests} tests, ${attestation.totals.fail} failing; revision ${attestation.revision.slice(0, 10)}`);
+  for (const failure of attestation.failures) log(`  - ${failure}`);
+  log(`Attestation: ${path}`);
+  return { status: attestation.status === "PASS" ? "PASS" : "FAIL", attestationId: attestation.attestationId, failures: attestation.failures, path };
+}
+
+/** A human REVIEWER decision on the PROPOSED work order; the requester's automation can never call this for itself. */
+export async function decidePendingWorkOrder(options: { root: string; principal: AuthenticatedPrincipal; workId: string; decision: "APPROVE" | "REJECT"; reason?: string }) {
+  return decideWorkOrder({ root: options.root, workId: options.workId as BuntyId<"WORK">, principal: options.principal, decision: options.decision, ...(options.reason ? { reason: options.reason } : {}) });
+}
+
+/** The runtime project the current PRJ-BUNTY mission executes against (PRJ-PHASE1000 is BUNTY's own repository). */
+function runtimeProjectId(root: string): string {
+  try {
+    return new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION?.RUNTIME_PROJECT_ID ?? "PRJ-PHASE1000";
+  } catch {
+    return "PRJ-PHASE1000";
+  }
+}
+
+/** Real engine operations for the autopilot. Model calls happen only inside runPlannedWorkOrder, through the certified orchestrator. */
+export function createEngineOps(options: { root: string; actor: string; log?: Log }): AutopilotOps {
+  const { root, actor } = options;
+  const log = options.log ?? silent;
+  const requester = humanPrincipalFor(root, actor, ["DEVELOPER"]);
+  const project = () => engineeringProject(root, runtimeProjectId(root));
+  let closureCache: { revision: string; closure: ReadonlyMap<string, string> } | undefined;
+  const revision = async () => {
+    const head = await runGit(["rev-parse", "--verify", "HEAD^{commit}"], project().repository);
+    if (head.exitCode !== 0) throw new Error(`HEAD of ${project().id} cannot be resolved.`);
+    return head.stdout.trim();
+  };
+  return {
+    revision,
+    async closure() {
+      const runtime = project();
+      const baseline = await ensureProjectRepository(runtime);
+      if (closureCache?.revision !== baseline.headCommit) {
+        const index = await buildRepositoryIndex(runtime.repository, baseline.headCommit);
+        closureCache = { revision: baseline.headCommit, closure: protectedDependencyClosure(index) };
+      }
+      return closureCache.closure;
+    },
+    isIntegrated: () => sliceIntegration(root, project().repository),
+    async resources(stage) {
+      const result = await systemResourceProbe(root, project().profile.sandbox.memory)(stage);
+      return { status: result.status === "OK" ? "OK" : "ENVIRONMENT_RESOURCE_BLOCKED", issues: result.issues };
+    },
+    async attestation() {
+      const runtime = project();
+      const sandbox = await detectTestSandbox(root, runtime);
+      const check = await verifyAttestation({ root, project: runtime, revision: await revision(), identity: await sandboxIdentity(runtime, sandbox) });
+      return { valid: check.valid, issues: check.issues, ...(check.attestation ? { attestationId: check.attestation.attestationId } : {}) };
+    },
+    attest: () => attestRuntimeProject({ root, project: project(), operator: actor, log }),
+    plan: (input) => planWorkOrderFromInput({ root, requester, input, log }),
+    run: (workId) => runPlannedWorkOrder({ root, requester, workId, log }),
+    async probeParent(mission) {
+      const runtime = engineeringProject(root, mission.RUNTIME_PROJECT_ID);
+      return probeParentVerification({ root, project: runtime, sandbox: await detectTestSandbox(root, runtime), mission });
+    },
+  };
+}

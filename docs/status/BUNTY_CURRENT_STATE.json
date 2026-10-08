@@ -1236,12 +1236,43 @@
       "auto_approve": false,
       "auto_run": false,
       "capability_state_changed": false,
-      "cap_msn_002_draft": { "mission": "MSN-BB45E23FF307AD665F", "status": "READY", "criteria": 12, "behavioural_criteria": 10, "tests": 10, "scope": ["services/self-development/src/phase5/capabilities/mission-lifecycle.ts", "tests/p5-mission-lifecycle.test.ts"], "risk_note": "Runtime limit of 2 new files and 200 changed lines is tight for ten tested criteria" },
+      "cap_msn_002_draft": { "mission": "MSN-BB45E23FF307AD665F", "status": "SUPERSEDED_BY_SLICES (DEC-033)", "criteria": 12, "behavioural_criteria": 10, "tests": 10, "scope": ["services/self-development/src/phase5/capabilities/mission-lifecycle.ts", "tests/p5-mission-lifecycle.test.ts"], "historical_work": "WORK-DAB291F572E0BAF399 stopped HUMAN_REVIEW_REQUIRED with ACCEPTANCE_CONTRACT_REFUSED (10 > 6), 0 model calls; historical, never retried", "risk_note": "The single 10-criterion draft exceeds the bounded-mission limit of 6; the next prepare slices it into SLICE-01 (AC-01..AC-05, READY) and SLICE-02 (AC-06..AC-10, waits for SLICE-01 ACCEPTED and merged), with parent verification required" },
       "tests": { "file": "tests/p5c-work-order-compiler.test.ts", "focused": "10/10", "npm_run_check": "PASS, 371/371 tests, 0 failures", "security": "PASS", "boundary_rule": "GATE-SECURITY-TESTS-P5C" }
+    },
+    "mission_slicer": {
+      "decision": "DEC-033",
+      "status": "IMPLEMENTED",
+      "module": "services/self-development/src/phase5/mission-slicer.ts",
+      "parent_verification": "services/self-development/src/phase5/parent-verification.ts (node scripts/bunty.mjs verify)",
+      "cap_msn_002_plan": "Not yet persisted for MSN-BB45E23FF307AD665F; the next prepare or autopilot run records 2 slices: SLICE-01 AC-01..AC-05 READY, SLICE-02 AC-06..AC-10 WAITING_FOR_SLICE_1",
+      "tests": { "file": "tests/p5d-mission-slicer.test.ts", "boundary_rule": "GATE-SECURITY-TESTS-P5D" },
+      "model_calls": 0
+    },
+    "autonomous_run_controller": {
+      "backlog_item": "P5-016",
+      "capability": "CAP-OPS-AUTO-001",
+      "status": "IMPLEMENTED",
+      "verification_level": "SUBSYSTEM_VERIFIED",
+      "decision": "DEC-034",
+      "command": "node scripts/bunty.mjs autopilot --as USR-...",
+      "modules": ["services/self-development/src/phase5/autopilot/", "services/self-development/src/engine-ops.ts"],
+      "loop": "load checkpoint -> resume or select mission -> slice -> feasibility preflight -> allow-listed recovery -> plan -> auto-link -> certified run -> sync -> next slice -> parent verification -> checkpoint",
+      "feasibility_verdicts": ["READY_TO_EXECUTE", "AUTO_SPLIT_REQUIRED", "SAFE_RECOVERY_REQUIRED", "HUMAN_DECISION_REQUIRED", "POLICY_BLOCKED", "ENVIRONMENT_BLOCKED"],
+      "safe_recoveries": ["ATTEST (missing or stale baseline)", "SLICE (oversize mission)", "SYNC (stale state)", "WAIT (dependency)", "CHECKPOINT_AND_EXIT (resources)"],
+      "anti_thrashing": "Same failure signature with the same evidence twice gives NO_MORE_BLIND_RETRY and a human stop; budget 2 per signature, 4 per run",
+      "checkpoint": "artifacts/phase5/PRJ-BUNTY/autopilot/checkpoint.json + autopilot.jsonl (hash-chained, portable: repo-relative paths, no host name or secrets)",
+      "human_gates": ["MISSION_APPROVAL", "WORK_ORDER_DECISION (node scripts/bunty.mjs decide)", "MERGE (human only)", "MISSION_COMPLETION", "PROTECTED_SCOPE", "POLICY", "SECURITY_REVIEW", "FAILURE_REVIEW"],
+      "project_local_state": ".bunty/ (committed); external projects via node scripts/bunty.mjs project import|continue|status, read-only until a human confirms",
+      "auto_approve": false,
+      "auto_merge": false,
+      "auto_complete": false,
+      "cap_msn_002_started": false,
+      "tests": { "files": ["tests/p5e-autopilot.test.ts", "tests/p5f-project-runtime.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5E", "GATE-SECURITY-TESTS-P5F", "GATE-PROJECT-STATE"] },
+      "model_calls": 0
     },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED and its work-order input is prepared (READY, DEC-032). Review the draft, then run scripts/self-dev.mjs plan with it, link the work order with node scripts/bunty.mjs link --mission MSN-BB45E23FF307AD665F, and run and decide it through the certified engine, with a human decision and no auto-merge. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED. Its single 10-criterion draft is superseded by the slicer (DEC-033); WORK-DAB291F572E0BAF399 stays historical HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED with 0 model calls. When a human chooses to start it, run node scripts/bunty.mjs autopilot --as USR-<HUMAN> (DEC-034): it slices the mission, refreshes the baseline attestation if needed, plans, links and runs SLICE-01 through the certified engine and stops at the human work-order decision; merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

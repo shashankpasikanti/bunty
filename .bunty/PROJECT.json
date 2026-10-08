@@ -1,0 +1,17 @@
+{
+  "SCHEMA": 1,
+  "PROJECT_ID": "PRJ-BUNTY",
+  "NAME": "BUNTY AI OS",
+  "TRUTH": "PROJECT_LOCAL",
+  "CANONICAL_SOURCES": {
+    "roadmap": "docs/roadmap/BUNTY_MASTER_ROADMAP.md",
+    "backlog": "docs/roadmap/BUNTY_BACKLOG.json",
+    "capabilities": "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json",
+    "decisions": "docs/roadmap/BUNTY_DECISION_LOG.md",
+    "lessons": "docs/roadmap/BUNTY_LESSONS_LEARNED.json",
+    "incidents": "docs/self-improvement/BUNTY_INCIDENT_SEED.json",
+    "securityFindings": "docs/security/00_SECURITY_PROGRAM_INDEX.md"
+  },
+  "IMPORT_CONFIRMED_BY": null,
+  "CREATED_AT": "2026-10-08T00:00:00.000Z"
+}

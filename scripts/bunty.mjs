@@ -24,7 +24,15 @@ import {
   sliceIntegration,
   syncMission,
   verifyParentMission,
+  confirmImport,
+  continueExternalProject,
+  inspectProject,
+  PortfolioStore,
+  ProjectStateError,
+  recordProjectRun,
+  runAutopilot,
 } from "../dist/services/self-development/src/phase5/index.js";
+import { createEngineOps, decidePendingWorkOrder, humanPrincipalFor } from "../dist/services/self-development/src/engine-ops.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const [command, ...rest] = process.argv.slice(2);
@@ -34,6 +42,15 @@ const actor = () => ({ actor: flags.as, authMode: process.env.BUNTY_AUTH_MODE })
 
 function usage() {
   console.log(`Usage (build first with npm run build). Missions for PRJ-BUNTY only; code changes run only through scripts/self-dev.mjs.
+  node scripts/bunty.mjs autopilot --as USR-... [--project PRJ-BUNTY] [--max-steps 40]
+      drive the approved mission slice by slice (preflight, attest, plan, link, run, sync, parent verification);
+      stops at human gates: mission approval, work-order decision, merging, mission completion, policy or failure review
+  node scripts/bunty.mjs decide --as USR-... --decision APPROVE|REJECT [--work WORK-...] [--reason "..."]
+      human REVIEWER decision on the PROPOSED work order (defaults to the pending one); never merges
+  node scripts/bunty.mjs project import <repo-path> [--project PRJ-...]   read-only inspection; writes nothing into the repo
+  node scripts/bunty.mjs project import --project PRJ-... --confirm --as USR-...   create the missing .bunty/ files
+  node scripts/bunty.mjs project continue --project PRJ-...   reload a project's own state and report where it stopped
+  node scripts/bunty.mjs project status                       central portfolio summary (truth stays in each project)
   node scripts/bunty.mjs continue          resume the open mission, or select and persist the next one; never executes it
   node scripts/bunty.mjs status            show the persisted mission state
   node scripts/bunty.mjs approve --as USR-... --mission MSN-...    human approval; writes a work-order input skeleton
@@ -134,7 +151,104 @@ async function prepare() {
   console.log("STOP: the work order is not planned, approved or run by prepare.");
 }
 
+function currentMissionId() {
+  if (flags.mission) return flags.mission;
+  const current = missionStatus(context);
+  return current.kind === "RESUMED" ? current.mission.MISSION_ID : undefined;
+}
+
+async function autopilot() {
+  const projectId = flags.project ?? "PRJ-BUNTY";
+  const maxSteps = Number.parseInt(flags["max-steps"] ?? "40", 10);
+  const result = await runAutopilot(
+    { root, projectId, ...(process.env.BUNTY_ENVIRONMENT_ID ? { environmentId: process.env.BUNTY_ENVIRONMENT_ID } : {}) },
+    createEngineOps({ root, actor: flags.as ?? "", log: (line) => console.log(`    ${line}`) }),
+    { actor: actor(), ...(Number.isFinite(maxSteps) && maxSteps > 0 ? { maxSteps } : {}) },
+  );
+  for (const message of result.messages) console.log(message);
+  console.log("");
+  for (const line of result.evidence) console.log(`  ${line}`);
+  console.log(`  OUTCOME: ${result.outcome}${result.gate ? ` (${result.gate})` : ""}`);
+  console.log(`NEXT_ACTION: ${result.nextAction}`);
+  if (result.checkpoint) {
+    try {
+      recordProjectRun({ buntyRoot: root, projectRoot: root, projectId, result, command: "autopilot" });
+    } catch (error) {
+      console.log(`  (project state not updated: ${error.message})`);
+    }
+  }
+  process.exitCode = result.exitCode;
+}
+
+async function decide() {
+  const state = missionStatus(context);
+  const pending = state.state?.PENDING_APPROVAL;
+  const workId = flags.work ?? (pending?.GATE === "WORK_ORDER_DECISION" ? pending.REF : undefined);
+  if (process.env.BUNTY_AUTH_MODE !== "development" || !/^USR-[A-Z0-9]{10,}$/.test(flags.as ?? "")) return print(refuse(context, "APPROVER_NOT_HUMAN", "Refusing: a work-order decision needs BUNTY_AUTH_MODE=development and a human --as USR-<ID>."));
+  if (!workId || !["APPROVE", "REJECT"].includes(flags.decision)) {
+    console.log("decide: --decision APPROVE|REJECT is required, and --work WORK-<ID> when no work order is waiting for a decision.");
+    process.exitCode = 1;
+    return;
+  }
+  const { approval, order } = await decidePendingWorkOrder({ root, workId, principal: humanPrincipalFor(root, flags.as, ["REVIEWER"]), decision: flags.decision, ...(flags.reason ? { reason: flags.reason } : {}) });
+  console.log(`APPROVAL_ID: ${approval.APPROVAL_ID} — ${approval.outcome}: ${approval.reason}`);
+  if (approval.COMMIT_ID) console.log(`COMMIT_ID: ${approval.COMMIT_ID} on ${approval.acceptedBranch} (not merged; HEAD unchanged; integrating it stays a human action)`);
+  console.log(`STATUS: ${order.STATUS}`);
+  if (approval.outcome === "DENIED") process.exitCode = 1;
+  print(syncMission(context, { isIntegrated: await sliceIntegration(root) }));
+}
+
+async function project() {
+  const [sub, path] = rest;
+  try {
+    if (sub === "import" && flags.confirm === "true") {
+      if (process.env.BUNTY_AUTH_MODE !== "development") throw new ProjectStateError("PROJECT_NOT_ALLOWED", "Set BUNTY_AUTH_MODE=development explicitly; confirming an import is a human action.");
+      const confirmed = confirmImport({ buntyRoot: root, projectId: flags.project ?? "", confirmedBy: flags.as ?? "" });
+      console.log(`Imported ${confirmed.projectId}. Created: ${confirmed.created.join(", ") || "nothing (all present)"}.`);
+      if (confirmed.kept.length > 0) console.log(`Kept as they were: ${confirmed.kept.join(", ")}.`);
+      console.log("NEXT_ACTION: review the new .bunty/ files in that repository and commit them there.");
+      return;
+    }
+    if (sub === "import") {
+      if (!path || path.startsWith("--")) return usage();
+      const proposal = await inspectProject({ buntyRoot: root, projectPath: path, ...(flags.project ? { projectId: flags.project } : {}) });
+      console.log(`Read-only inspection of ${proposal.NAME} as ${proposal.PROJECT_ID}; nothing was written into the repository.`);
+      console.log(`  Git: ${proposal.SOURCE.IS_GIT ? `${proposal.SOURCE.BRANCH} @ ${proposal.SOURCE.HEAD.slice(0, 10)}, ${proposal.SOURCE.UNCOMMITTED_CHANGES} uncommitted` : "not a git repository"}`);
+      const f = proposal.FINDINGS;
+      console.log(`  Files scanned: ${f.FILES_SCANNED}. Tests: ${f.TEST_FILES}. Docs: ${f.DOCS.length}. Manifests: ${f.PACKAGE_MANIFESTS.join(", ") || "none"}.`);
+      console.log(`  Roadmap candidates: ${f.ROADMAP_CANDIDATES.join(", ") || "none"}. Backlog candidates: ${f.BACKLOG_CANDIDATES.join(", ") || "none"}. Deployment hints: ${f.DEPLOYMENT_HINTS.join(", ") || "none"}.`);
+      console.log(`  Completion: ${proposal.COMPLETION}. Current phase: ${proposal.CURRENT_PHASE}.`);
+      for (const warning of proposal.WARNINGS) console.log(`  Warning: ${warning}`);
+      console.log(`NEXT_ACTION: node scripts/bunty.mjs project import --project ${proposal.PROJECT_ID} --confirm --as USR-<YOU>`);
+      return;
+    }
+    if (sub === "continue") {
+      if (!flags.project || flags.project === "PRJ-BUNTY") return autopilot();
+      const result = continueExternalProject({ buntyRoot: root, projectId: flags.project, runId: `RUN-CONT${Date.now().toString(36).toUpperCase().padStart(10, "0")}` });
+      for (const message of result.messages) console.log(message);
+      console.log(`VERDICT: ${result.verdict}`);
+      console.log(`NEXT_ACTION: ${result.nextAction}`);
+      process.exitCode = result.exitCode;
+      return;
+    }
+    if (sub === "status") {
+      const portfolio = new PortfolioStore(root).state();
+      if (portfolio.PROJECTS.length === 0) console.log("No projects in the portfolio yet. PRJ-BUNTY appears after its first autopilot run.");
+      for (const item of portfolio.PROJECTS) console.log(`${item.PROJECT_ID} ${item.STATUS} — mission ${item.CURRENT_MISSION}; last ${item.LAST_OUTCOME} at ${item.LAST_RUN_AT}; next: ${item.NEXT_ACTION}`);
+      console.log(`Detailed truth lives in each project's ${portfolio.TRUTH_POINTER}.`);
+      return;
+    }
+  } catch (error) {
+    if (!(error instanceof ProjectStateError)) throw error;
+    console.log(`REFUSED (${error.code}): ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  usage();
+}
+
 async function verify() {
+  flags.mission = currentMissionId();
   const current = missionStatus(context);
   if (current.kind !== "RESUMED" || current.mission.MISSION_ID !== flags.mission || !current.mission.SLICE_PLAN || current.mission.STATUS !== "VERIFYING") return print(verifyParentMission(context, flags.mission, undefined));
   const project = engineeringProjects(root).find((item) => item.id === current.mission.RUNTIME_PROJECT_ID);
@@ -152,9 +266,12 @@ const commands = {
   prepare,
   verify,
   link: async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) })),
-  complete: () => print(completeMission(context, flags.mission, actor())),
+  complete: () => print(completeMission(context, currentMissionId(), actor())),
   cancel: () => print(cancelMission(context, flags.mission, actor(), flags.reason ?? "")),
   incidents,
+  autopilot,
+  decide,
+  project,
 };
 if (!commands[command]) usage();
 else commands[command]();

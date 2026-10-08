@@ -215,10 +215,10 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 
 `node scripts/bunty.mjs continue` now answers this from the canonical registries (DEC-030). Today, for PRJ-BUNTY:
 
-- **Last completed work:** P5-015 mission to work order compiler (DEC-032). Before it, P5-011 Phase 5 scope authorization (DEC-031), and before that the Phase 5 first implementation slice and CONTINUE controller (P5-001 to P5-005), and before that P5-ARCH and final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
-- **Active mission:** MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED; `node scripts/bunty.mjs prepare` compiled its work-order input (READY, P5-015, DEC-032).
-- **Pending decisions:** human review of the prepared work-order input before `self-dev plan`, and whether to merge bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
-- **Next recommended work:** CONTINUE selects CAP-MSN-002 (P5-008, mission lifecycle and checkpointing): capability priority MEDIUM, backlog P2, unblocks 11 open capabilities; next best CAP-GAP-001. Its execution path is SELF_DEV_ENGINE; the mission is approved with its P5-011 scope grant, and the prepared work order awaits `self-dev plan`. REM-010 stays PLANNED / HIGH.
+- **Last completed work:** P5-016 autonomous run controller (DEC-034, `node scripts/bunty.mjs autopilot`), after the bounded mission slicer (DEC-033) and P5-015 mission to work order compiler (DEC-032). Before those, P5-011 Phase 5 scope authorization (DEC-031), and before that the Phase 5 first implementation slice and CONTINUE controller (P5-001 to P5-005), and before that P5-ARCH and final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
+- **Active mission:** MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED. Its single 10-criterion draft is superseded by slicing (DEC-033): SLICE-01 (AC-01..AC-05) is ready to run once sliced, SLICE-02 (AC-06..AC-10) waits for SLICE-01, and parent verification is required. WORK-DAB291F572E0BAF399 stays historical (HUMAN_REVIEW_REQUIRED, ACCEPTANCE_CONTRACT_REFUSED, 0 model calls). Not started.
+- **Pending decisions:** whether to start CAP-MSN-002 with `node scripts/bunty.mjs autopilot --as USR-<HUMAN>`, and whether to merge bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
+- **Next recommended work:** CONTINUE selects CAP-MSN-002 (P5-008, mission lifecycle and checkpointing): capability priority MEDIUM, backlog P2, unblocks 11 open capabilities; next best CAP-GAP-001. Its execution path is SELF_DEV_ENGINE; the mission is approved with its P5-011 scope grant. The autopilot (DEC-034) runs it slice by slice and stops at each human gate. REM-010 stays PLANNED / HIGH.
 
 ## Cross-project rule
 

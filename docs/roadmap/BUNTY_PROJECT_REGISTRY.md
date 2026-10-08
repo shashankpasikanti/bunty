@@ -57,8 +57,9 @@ Intended focus list from the human, 2026-10-08. It is a list, not an evidence-ba
 | CAPABILITIES | docs/roadmap/BUNTY_CAPABILITY_REGISTRY.md |
 | DEPLOYMENT_STATE | LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN |
 | REVENUE_READINESS | UNKNOWN |
-| CURRENT_MISSION | MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008), APPROVED by a human with a P5-011 scope grant; work-order input prepared (READY) by node scripts/bunty.mjs prepare (DEC-032). Not executed. |
-| NEXT_RECOMMENDED_ACTION | Review the prepared work-order input, run scripts/self-dev.mjs plan with it, link it with node scripts/bunty.mjs link --mission MSN-BB45E23FF307AD665F, then run and decide it through the certified engine. REM-010 stays PLANNED / HIGH. |
+| CURRENT_MISSION | MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008), APPROVED by a human with a P5-011 scope grant. The single 10-criterion draft is superseded by slicing (DEC-033): SLICE-01 AC-01..AC-05, SLICE-02 AC-06..AC-10 after SLICE-01, then parent verification. WORK-DAB291F572E0BAF399 stays historical (ACCEPTANCE_CONTRACT_REFUSED, 0 model calls). Not executed. |
+| NEXT_RECOMMENDED_ACTION | When a human chooses to start CAP-MSN-002: node scripts/bunty.mjs autopilot --as USR-<HUMAN> (DEC-034). It stops at the human work-order decision, merging and completion. REM-010 stays PLANNED / HIGH. |
+| LOCAL_STATE | .bunty/ (DEC-034); canonical registries stay in docs/ |
 | LAST_UPDATED | 2026-10-08 |
 | NOTES | PRJ-FIXTURECLEAN0 is a test fixture in the engineering registry, not a portfolio project. |
 

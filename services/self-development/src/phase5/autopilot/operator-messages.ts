@@ -1,0 +1,63 @@
+/**
+ * Operator-facing wording for the autopilot. Plain, short sentences; routine success may sound light, security and
+ * failure stops stay serious. Internal IDs are never required to read these lines; they stay in the evidence block.
+ */
+const CLASS_WORDS: Readonly<Record<string, string>> = {
+  CODE_DEFECT: "code",
+  TEST_DEFECT: "test",
+  HARNESS_DEFECT: "test-harness",
+  CONTRACT_DEFECT: "work-order contract",
+  MODEL_DEFECT: "model output",
+  CONTEXT_DEFECT: "context",
+  DEPENDENCY_FAILURE: "dependency",
+  RESOURCE_EXHAUSTION: "resource",
+  TIMEOUT: "timeout",
+  NETWORK_FAILURE: "network",
+  AUTH_FAILURE: "authentication",
+  POLICY_DENIAL: "policy",
+  SECURITY_EVENT: "security",
+  DATA_QUALITY: "data-quality",
+  EXTERNAL_PROVIDER: "provider",
+  CONFIGURATION: "configuration",
+  ENVIRONMENT: "environment",
+  UNKNOWN: "unrecognised",
+};
+
+export const classWord = (failureClass: string): string => CLASS_WORDS[failureClass] ?? "unrecognised";
+
+/** "SLICE-01" reads as "Slice 1" in conversation; the ID stays in the evidence. */
+export const humanSlice = (label: string): string => label.replace(/^SLICE-0*(\d+)$/, "Slice $1");
+
+export const DECIDE_COMMAND = "node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT";
+export const AUTOPILOT_COMMAND = "node scripts/bunty.mjs autopilot --as USR-<YOU>";
+
+export const operatorMessages = {
+  resumedFrom: (stage: string) => `Picking up where I left off (I was at ${stage.toLowerCase().replaceAll("_", " ")}).`,
+  continuing: (capability: string, backlog: string) => `Continuing ${capability} (${backlog}).`,
+  newMission: (capability: string) => `I picked the next mission: ${capability}. It needs your approval before anything runs.`,
+  sliced: (criteria: number, slices: number) => `This mission has ${criteria} acceptance criteria, too many for one bounded work order, so I cut it into ${slices} ordered slices.`,
+  supersededKept: (count: number) => `${count} earlier refused work order${count === 1 ? " stays" : "s stay"} on record as historical evidence; ${count === 1 ? "it is" : "they are"} never retried.`,
+  sliceReady: (label: string, first: string, last: string) => `${humanSlice(label)} (${first}..${last}) is ready.`,
+  baselineRefreshed: (missing: boolean) => `Baseline was ${missing ? "missing" : "stale"}, so I refreshed it.`,
+  preflightPassed: () => "All preflight checks passed.",
+  plannedAndLinked: () => "Planned the work order and linked it to the mission.",
+  relinked: () => "Found the work order I planned last time and linked it, so nothing was planned twice.",
+  startingRun: () => "Starting governed implementation.",
+  runFinished: (status: string, modelCalls: number) => `The governed run finished at ${status} (${modelCalls} model call${modelCalls === 1 ? "" : "s"}).`,
+  synced: () => "Mission state is synchronised with the engine's evidence.",
+  decisionGate: () => `The change is ready for your review. Approve or reject it with: ${DECIDE_COMMAND}`,
+  mergeGate: (label: string, branch: string) => `${humanSlice(label)} is accepted on ${branch}. Merging it into the main branch is your call (BUNTY never merges). After merging, run the autopilot again.`,
+  parentPassed: () => "Parent verification passed: every slice together satisfies the full acceptance contract.",
+  completionGate: () => "The mission is ready for your completion decision: node scripts/bunty.mjs complete --as USR-<YOU>",
+  approvalGate: (missionId: string) => `Approve it with: node scripts/bunty.mjs approve --as USR-<YOU> --mission ${missionId}`,
+  waiting: (detail: string) => `Waiting: ${detail}`,
+  idle: (detail: string) => `Nothing to run right now. ${detail}`,
+  environmentBlocked: () => "This machine is short on memory, disk or Docker capacity right now. I saved my place; run the autopilot again when there is room.",
+  repeatedFailure: (failureClass: string) => `Build stopped because the same ${classWord(failureClass)} failure occurred twice. I will not retry blindly. Evidence is saved. Human review is required.`,
+  budgetExhausted: () => "Build stopped: the automatic recovery budget is spent. Evidence is saved. Human review is required.",
+  securityStop: (detail: string) => `SECURITY STOP. ${detail} Nothing further was run. Evidence is saved and a human must review it before BUNTY continues.`,
+  policyStop: (detail: string) => `Stopped at a governance boundary: ${detail} This needs a human decision; BUNTY will not widen its own authority.`,
+  humanDecision: (detail: string) => `A human decision is needed: ${detail}`,
+  failure: (failureClass: string, detail: string) => `Build stopped on a ${classWord(failureClass)} failure: ${detail} Evidence is saved. Human review is required.`,
+  blockedMission: (detail: string) => `The mission is blocked and waits for a human decision. ${detail}`,
+};

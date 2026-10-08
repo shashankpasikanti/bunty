@@ -1,6 +1,6 @@
 # BUNTY Mission Contract
 
-Status: CAP-MSN-001 (Mission Contract) is `IMPLEMENTED` (SECURITY_VERIFIED) in `services/self-development/src/phase5/mission-contract.ts`. CAP-MSN-002 (Mission Lifecycle and State Machine) is `PARTIAL`: transitions and persistence exist (`mission-store.ts`), worker checkpointing does not.
+Status: CAP-MSN-001 (Mission Contract) is `IMPLEMENTED` (SECURITY_VERIFIED) in `services/self-development/src/phase5/mission-contract.ts`. CAP-MSN-002 (Mission Lifecycle and State Machine) is `PARTIAL`: transitions and persistence exist (`mission-store.ts`), and the autopilot keeps a portable controller checkpoint (`phase5/autopilot/checkpoint.ts`, DEC-034), but worker-side checkpointing (CAP-OPS-CHK-001 workers) does not exist yet. The CAP-MSN-002 work itself is sliced (DEC-033) and not started.
 Last updated: 2026-10-08
 
 A mission is the unit of work BUNTY plans, runs and reports. It wraps one or more governed Work Orders (`services/self-development/src/work-order.ts`) and adds goal, budget, policy and approval context. It does not change the Work Order contract, which stays canonical for code changes (CAP-SD-002).
