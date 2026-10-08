@@ -136,6 +136,22 @@ The certified engine may build Phase 5 code only in `services/self-development/s
 - **Effect:** a genuine grant lifts the SELF-DEV rule for its own paths only. Every other rule still applies: frozen and executor paths, auth/RBAC, secrets and `.env`, approval-policy names, Jev, protected identifiers in added lines (`process.env`, `APPROVAL_GRANT` and others) and the dependency closure. Capability code imported by governance code stays protected (LESSON-015).
 - **Unchanged:** the work-order human decision (`APPROVAL_GRANT`), accepted branches without auto-merge, `REQUIRES_HUMAN_APPROVAL`, and refusal of HIGH-risk work orders. Tests: `tests/p5b-scope-authorization.test.ts` (`GATE-SECURITY-TESTS-P5B`). The CONTINUE policy file is protected as `GATE-P5-POLICY`.
 
+## Mission to work order compiler (P5-015, DEC-032)
+
+`node scripts/bunty.mjs prepare --mission MSN-...` turns a human-approved mission into a complete work-order input for `scripts/self-dev.mjs plan`. Nobody has to write criteria or tests by hand unless BUNTY cannot derive them safely.
+
+- **Source of criteria:** the protected acceptance spec [`BUNTY_ACCEPTANCE_SPECS.json`](BUNTY_ACCEPTANCE_SPECS.json) (`GATE-P5-ACCEPTANCE-SPECS`). Each criterion has a stable `AC-nn` ID, one test title with the same ID, and verbatim SOURCES. A source must be a design doc named in the notes of the mission's capability (or another capability on the same backlog item), or a canonical registry. The compiler re-reads every quote; if one is gone, the result is `NEEDS_HUMAN_INPUT`.
+- **Output:** goal, project, criteria (behavioural `AC-nn` plus `Create <path>` scope criteria), scope, tests, prohibited paths, maxFiles, maxRepairs, maxModelCalls and risk. It also carries the provenance fields `mission`, `capabilityId`, `backlogId` and `scopeHash`, which `self-dev plan` re-checks against the mission store.
+- **Fails closed:**
+  - `REFUSED` for a mission that is not the current, valid, human-approved one (APPROVED or RUNNING).
+  - `NEEDS_HUMAN_SCOPE_DECISION` when a deliverable lies outside the mission's scope grant or is not an unprotected test path.
+  - `NEEDS_HUMAN_INPUT` for a missing spec, a missing cited requirement, a duplicate, malformed or misaligned ID, an ID already used by a real test title, an existing deliverable, or any `validateWorkOrder` issue.
+  - Only a `READY` draft is written.
+- **Validation:** exactly what `self-dev plan` does: P5-011 scope grant from the mission store, the committed protected-dependency closure, and the REM-007/008/009 acceptance contract (one test per behavioural ID, scope criteria proven by the diff).
+- **Linking:** `node scripts/bunty.mjs link --mission MSN-...` finds the one unlinked self-dev work order whose `MISSION_ID` names the mission. Nobody edits a registry by hand.
+- **Unchanged:** no model call, no plan, run, approval or merge; the human `APPROVAL_GRANT` decision stays; capability state changes only through the governed docs cycle. Tests: `tests/p5c-work-order-compiler.test.ts` (`GATE-SECURITY-TESTS-P5C`).
+- **CAP-MSN-002 (P5-008):** 10 criteria, AC-01 to AC-10: legal transitions, illegal transitions, checkpoint persistence, resume after reload, immutable identity, transition audit, human approval, no false COMPLETE, project isolation, and blocked and failed states. Deliverables are `services/self-development/src/phase5/capabilities/mission-lifecycle.ts` and `tests/p5-mission-lifecycle.test.ts`. The runtime project allows 2 new files and 200 changed lines per work order, which is tight for ten tested criteria.
+
 ## CONTINUE controller (DEC-030)
 
 `node scripts/bunty.mjs continue` (also `npm run bunty -- continue`) reads current state, the capability registry, backlog, gap register, project registry and [`BUNTY_CONTINUE_POLICY.json`](BUNTY_CONTINUE_POLICY.json). It never writes them.
@@ -145,7 +161,7 @@ The certified engine may build Phase 5 code only in `services/self-development/s
 - **Ranking:** capability priority, then backlog priority, then blocking power (open capabilities that depend on it, directly or indirectly). A remaining tie is `AMBIGUOUS`: the tied candidates are listed and the controller stops.
 - **Engine executability:** the candidate's directories are checked against the protected boundary and the runtime feature scope. Protected work is `SELF_DEV_ENGINE` only when P5-011 can authorize it for that capability (scope authorization `PENDING_HUMAN_APPROVAL`); other protected or out-of-scope work is labelled `NEEDS_APPROVED_SCOPE_CHANGE`, and its approval is refused. A PLANNED mission is re-evaluated on `continue`; an approved mission's scope never changes.
 - **Persistence:** `artifacts/phase5/PRJ-BUNTY/mission-state.json` holds CURRENT_MISSION, LAST_COMPLETED_MISSION, NEXT_RECOMMENDED_MISSION, PENDING_APPROVAL, BLOCKERS, LAST_RUN and LAST_ACCEPTED_COMMIT. It is written atomically after the transition is appended to the hash-chained `missions.jsonl`. A restart resumes the open mission. A state file that disagrees with the ledger raises a CONTRACT_DEFECT incident and the controller refuses.
-- **Execution:** `approve` (human `USR-` with `BUNTY_AUTH_MODE=development`) writes an incomplete work-order input draft. The human completes it and runs the existing `scripts/self-dev.mjs plan`, `run` and `decide`; `link`, `sync` and `complete` only read the engine's work orders and ledgers. There is no auto-approval, auto-execution or auto-merge.
+- **Execution:** `approve` (human `USR-` with `BUNTY_AUTH_MODE=development`) writes a work-order input skeleton; `prepare` replaces it with the complete compiled input (P5-015). The human reviews it and runs the existing `scripts/self-dev.mjs plan`, `run` and `decide`; `link`, `sync` and `complete` only read the engine's work orders and ledgers. There is no auto-approval, auto-execution or auto-merge.
 - **NO_FALSE_DONE:** completing a mission does not change any capability. The output says so; capability state changes only through the governed docs cycle.
 - **Failures:** printed with ERROR_ID, INCIDENT_ID, MISSION_ID, WORK_ID, PROJECT_ID, CLASS, EVIDENCE, RETRY_SAFE, HUMAN_REQUIRED and NEXT_ACTION. Nothing is retried automatically.
 

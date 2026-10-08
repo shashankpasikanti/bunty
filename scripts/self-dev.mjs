@@ -29,6 +29,7 @@ import {
   validateWorkOrder,
   writeRepositoryIndex,
 } from "../dist/services/self-development/src/index.js";
+import { draftProvenanceIssues } from "../dist/services/self-development/src/phase5/index.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const env = loadModelEnv(root);
@@ -48,6 +49,7 @@ function usage() {
                    "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "maxModelCalls": 2, "risk": "LOW", "mission": "MSN-..."}
       maxModelCalls (1-6, optional) lowers the work order's model-call budget; it can never raise it
       mission (optional) names a human-approved PRJ-BUNTY mission; its P5-011 scope grant is re-checked at plan and run
+      capabilityId, backlogId, scopeHash (optional, written by bunty prepare) must match that mission
   node scripts/self-dev.mjs plan --as USR-... --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [...]
       text flags are refused with SHELL_ARGUMENT_MUTATION if a shell (for example cmd.exe via npm run) altered them
   node scripts/self-dev.mjs preflight [--project PRJ-PHASE1000]
@@ -108,6 +110,7 @@ async function plan() {
     if (!(error instanceof ScopeAuthorizationError)) throw error;
     grantIssues = error.reasons.map((reason) => `Scope authorization refused: ${reason}`);
   }
+  grantIssues.push(...draftProvenanceIssues(root, input).map((issue) => `Mission provenance refused: ${issue}`));
   const checked = validateWorkOrder(order, closure, grant);
   const validation = { valid: checked.valid && grantIssues.length === 0, issues: [...grantIssues, ...checked.issues] };
   mkdirSync(workDir(order.WORK_ID), { recursive: true });
@@ -130,6 +133,7 @@ async function plan() {
   console.log(`CONTEXT_ID: ${context.CONTEXT_ID} (~${context.TOKEN_ESTIMATE} tokens)`);
   for (const file of context.FILES_SELECTED) console.log(`  + ${file.role} ${file.path} — ${file.why}`);
   console.log(`  ${context.FILES_REJECTED.length} candidate file(s) rejected (see context.json for reasons).`);
+  if (order.MISSION_ID) console.log(`Link: node scripts/bunty.mjs link --mission ${order.MISSION_ID} (finds ${order.WORK_ID} by its MISSION_ID)`);
   console.log(`Next: npm run self-dev -- run --as ${requester.userId} --work ${order.WORK_ID}`);
 }
 

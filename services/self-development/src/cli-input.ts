@@ -17,6 +17,10 @@ export interface SelfDevInput {
   readonly risk?: WorkOrderRisk;
   /** Human-approved mission whose scope grant the work order relies on; checked against the mission store, never trusted. */
   readonly mission?: string;
+  /** Mission provenance written by `bunty prepare`; only valid with `mission` and re-checked at plan against the mission store. */
+  readonly capabilityId?: string;
+  readonly backlogId?: string;
+  readonly scopeHash?: string;
 }
 
 /** Equal to the createWorkOrder default, so input can only tighten the model-call budget. */
@@ -29,7 +33,8 @@ export class SelfDevInputError extends Error {
   }
 }
 
-const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk", "mission"]);
+const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk", "mission", "capabilityId", "backlogId", "scopeHash"]);
+const PROVENANCE_FORMATS = { capabilityId: /^CAP-[A-Z]+(-[A-Z]+)*-\d{3}$/, backlogId: /^[A-Z][A-Z0-9]*-[A-Z0-9]+(-[A-Z0-9]+)*$/, scopeHash: /^[a-f0-9]{64}$/ } as const;
 
 function modelCallLimit(value: number | undefined): number | undefined {
   if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > MAX_INPUT_MODEL_CALLS)) {
@@ -66,6 +71,11 @@ export function parseSelfDevInput(json: string): SelfDevInput {
   if (record.project !== undefined && typeof record.project !== "string") throw new SelfDevInputError("INPUT_INVALID", "project must be a string.");
   if (record.risk !== undefined && record.risk !== "LOW" && record.risk !== "MEDIUM" && record.risk !== "HIGH") throw new SelfDevInputError("INPUT_INVALID", "risk must be LOW, MEDIUM or HIGH.");
   if (record.mission !== undefined && (typeof record.mission !== "string" || !/^MSN-[A-Z0-9]{10,}$/.test(record.mission))) throw new SelfDevInputError("INPUT_INVALID", "mission must be a MSN-<ID> string.");
+  for (const [key, format] of Object.entries(PROVENANCE_FORMATS)) {
+    const value = record[key];
+    if (value !== undefined && (typeof value !== "string" || !format.test(value))) throw new SelfDevInputError("INPUT_INVALID", `${key} is malformed.`);
+  }
+  const provenance = Object.fromEntries(Object.keys(PROVENANCE_FORMATS).filter((key) => record[key] !== undefined).map((key) => [key, record[key] as string]));
   const prohibited = stringList(record.prohibited, "prohibited", false);
   const maxFiles = optionalInteger(record.maxFiles, "maxFiles");
   const maxRepairs = optionalInteger(record.maxRepairs, "maxRepairs");
@@ -82,6 +92,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
     ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
     ...(record.risk !== undefined ? { risk: record.risk as WorkOrderRisk } : {}),
     ...(record.mission !== undefined ? { mission: record.mission as string } : {}),
+    ...provenance,
   };
 }
 

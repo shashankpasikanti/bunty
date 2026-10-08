@@ -417,8 +417,8 @@
     {
       "command": "npm run check",
       "result": "PASS",
-      "last_verified_at": "2026-10-08T13:47:17+08:00",
-      "tests": 361
+      "last_verified_at": "2026-10-08T14:07:30+08:00",
+      "tests": 371
     },
     {
       "command": "npm run security",
@@ -1221,9 +1221,27 @@
       "local_state_recorded_only": ["CAP-MP-006 (P5-010)", "CAP-MP-007 (P5-013)", "CAP-MP-008 (P5-014)"],
       "model_calls": 0
     },
+    "work_order_compiler": {
+      "backlog_item": "P5-015",
+      "status": "IMPLEMENTED",
+      "decision": "DEC-032",
+      "command": "node scripts/bunty.mjs prepare --mission MSN-...",
+      "module": "services/self-development/src/phase5/work-order-compiler.ts",
+      "acceptance_specs": "docs/self-improvement/BUNTY_ACCEPTANCE_SPECS.json (GATE-P5-ACCEPTANCE-SPECS)",
+      "draft_statuses": ["READY", "NEEDS_HUMAN_INPUT", "NEEDS_HUMAN_SCOPE_DECISION", "REFUSED"],
+      "criteria_source_rule": "Every criterion cites verbatim sources in the capability's design docs or the canonical registries; a missing source gives NEEDS_HUMAN_INPUT",
+      "provenance_fields": ["mission", "capabilityId", "backlogId", "scopeHash"],
+      "auto_link": "node scripts/bunty.mjs link --mission MSN-... finds the unlinked work order by MISSION_ID",
+      "model_calls": 0,
+      "auto_approve": false,
+      "auto_run": false,
+      "capability_state_changed": false,
+      "cap_msn_002_draft": { "mission": "MSN-BB45E23FF307AD665F", "status": "READY", "criteria": 12, "behavioural_criteria": 10, "tests": 10, "scope": ["services/self-development/src/phase5/capabilities/mission-lifecycle.ts", "tests/p5-mission-lifecycle.test.ts"], "risk_note": "Runtime limit of 2 new files and 200 changed lines is tight for ten tested criteria" },
+      "tests": { "file": "tests/p5c-work-order-compiler.test.ts", "focused": "10/10", "npm_run_check": "PASS, 371/371 tests, 0 failures", "security": "PASS", "boundary_rule": "GATE-SECURITY-TESTS-P5C" }
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Run node scripts/bunty.mjs continue and approve or decline the recommended mission (on the current registries: CAP-MSN-002 via P5-008, execution path SELF_DEV_ENGINE). Approval records the mission's P5-011 scope grant (DEC-031); the work order runs only through scripts/self-dev.mjs plan, run and decide, with a human decision and no auto-merge. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED and its work-order input is prepared (READY, DEC-032). Review the draft, then run scripts/self-dev.mjs plan with it, link the work order with node scripts/bunty.mjs link --mission MSN-BB45E23FF307AD665F, and run and decide it through the certified engine, with a human decision and no auto-merge. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

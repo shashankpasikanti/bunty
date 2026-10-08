@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
 import { engineeringProjects } from "../../../engineering-executor/src/project-registry.js";
@@ -478,7 +478,7 @@ export function approveMission(context: ControllerContext, missionId: string | u
   const path = draftPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
   let approved: Mission;
   try {
-    approved = transitionMission(mission, "APPROVED", { actor: actor.actor, nextAction: `Fill in criteria and tests in ${path}, then run: node scripts/self-dev.mjs plan --as ${actor.actor} --input <draft>; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID} --work WORK-...` });
+    approved = transitionMission(mission, "APPROVED", { actor: actor.actor, nextAction: `Generate the work-order input: node scripts/bunty.mjs prepare --mission ${mission.MISSION_ID}; review ${path}, then run: node scripts/self-dev.mjs plan --as ${actor.actor} --input <draft>; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID}` });
   } catch (error) {
     return refuse(context, "NEEDS_APPROVED_SCOPE_CHANGE", (error as Error).message, { missionId: mission.MISSION_ID });
   }
@@ -534,11 +534,33 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
   };
 }
 
-/** Links a work order that the existing `self-dev plan` created for the runtime project. */
+/** Unlinked self-dev work orders that name the mission (MISSION_ID), in WORK_ID order. Read-only. */
+export function findMissionWorkOrders(root: string, mission: Pick<Mission, "MISSION_ID" | "WORK_IDS">): BuntyId<"WORK">[] {
+  const directory = join(root, "artifacts", "self-dev");
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((name) => /^WORK-[A-Z0-9]{10,}$/.test(name) && existsSync(join(directory, name, "work-order.json")))
+    .filter((name) => {
+      try {
+        return (JSON.parse(readFileSync(join(directory, name, "work-order.json"), "utf8")) as Partial<WorkOrder>).MISSION_ID === mission.MISSION_ID;
+      } catch {
+        return false;
+      }
+    })
+    .filter((name) => !mission.WORK_IDS.includes(name as BuntyId<"WORK">))
+    .sort() as BuntyId<"WORK">[];
+}
+
+/** Links a work order that the existing `self-dev plan` created for the runtime project. Without --work, the one unlinked work order naming the mission is linked. */
 export function linkMissionWork(context: ControllerContext, missionId: string | undefined, workId: string | undefined): ControllerOutcome {
   const loaded = currentMission(context, missionId);
   if ("refused" in loaded) return loaded.refused;
   const { store, state, mission } = loaded;
+  if (workId === undefined || workId === "true") {
+    const found = findMissionWorkOrders(context.root, mission);
+    if (found.length !== 1) return refuse(context, "MISSION_STATE_MISMATCH", found.length === 0 ? `No unlinked self-dev work order names ${mission.MISSION_ID}; run node scripts/self-dev.mjs plan with the prepared input first.` : `Several unlinked work orders name ${mission.MISSION_ID} (${found.join(", ")}); pass --work WORK-... to choose one.`, { missionId: mission.MISSION_ID });
+    workId = found[0];
+  }
   const evidence = readWorkOrderEvidence(context.root, workId ?? "");
   if ("error" in evidence) return refuse(context, "MISSION_STATE_MISMATCH", evidence.error, { missionId: mission.MISSION_ID });
   if (evidence.order.PROJECT_ID !== mission.RUNTIME_PROJECT_ID) return refuse(context, "PROJECT_NOT_ALLOWED", `${evidence.order.WORK_ID} belongs to ${evidence.order.PROJECT_ID}, not ${mission.RUNTIME_PROJECT_ID}.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });

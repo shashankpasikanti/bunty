@@ -6,3 +6,4 @@ export * from "./role-model.js";
 export * from "./agent-registry.js";
 export * from "./mission-store.js";
 export * from "./continue-controller.js";
+export * from "./work-order-compiler.js";

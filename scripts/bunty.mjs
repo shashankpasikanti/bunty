@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseFlags } from "../dist/services/self-development/src/index.js";
+import { buildRepositoryIndex, parseFlags, protectedDependencyClosure } from "../dist/services/self-development/src/index.js";
 import {
   FailurePatternStore,
   IncidentRegistry,
@@ -17,6 +17,7 @@ import {
   loadLessons,
   missionStatus,
   patternsFromLessons,
+  prepareMissionWorkOrder,
   refuse,
   syncMission,
 } from "../dist/services/self-development/src/phase5/index.js";
@@ -31,8 +32,9 @@ function usage() {
   console.log(`Usage (build first with npm run build). Missions for PRJ-BUNTY only; code changes run only through scripts/self-dev.mjs.
   node scripts/bunty.mjs continue          resume the open mission, or select and persist the next one; never executes it
   node scripts/bunty.mjs status            show the persisted mission state
-  node scripts/bunty.mjs approve --as USR-... --mission MSN-...    human approval; writes a work-order input draft
-  node scripts/bunty.mjs link --mission MSN-... --work WORK-...    link a work order created by self-dev plan
+  node scripts/bunty.mjs approve --as USR-... --mission MSN-...    human approval; writes a work-order input skeleton
+  node scripts/bunty.mjs prepare --mission MSN-...                 compile the approved mission into a complete work-order input (no model call)
+  node scripts/bunty.mjs link --mission MSN-... [--work WORK-...]  link the work order self-dev plan created for the mission
   node scripts/bunty.mjs sync              read linked self-dev work orders and ledgers
   node scripts/bunty.mjs complete --as USR-... --mission MSN-...   human completion (every work order ACCEPTED)
   node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]
@@ -91,11 +93,43 @@ function incidents() {
   usage();
 }
 
+async function prepare() {
+  let closure;
+  try {
+    closure = protectedDependencyClosure(await buildRepositoryIndex(root));
+  } catch (error) {
+    console.log(`WORK_ORDER_DRAFT_STATUS: REFUSED\nMISSING:\n  - the committed repository index is unavailable (${error.message})`);
+    process.exitCode = 1;
+    return;
+  }
+  const { compiled, path, nextAction } = prepareMissionWorkOrder(context, flags.mission, closure);
+  console.log(`WORK_ORDER_DRAFT_STATUS: ${compiled.status}`);
+  console.log(`MISSION_ID: ${compiled.missionId ?? "none"}`);
+  if (compiled.input) {
+    const ids = compiled.criteria.map((item) => item.id);
+    console.log(`CAPABILITY_ID: ${compiled.input.capabilityId} (backlog ${compiled.input.backlogId})`);
+    console.log(`SCOPE_HASH: ${compiled.input.scopeHash}`);
+    console.log(`CRITERIA: ${compiled.input.criteria.length} (${ids.length} behavioural ${ids.join(", ")}; ${compiled.input.criteria.length - ids.length} scope)`);
+    console.log(`TESTS: ${compiled.input.tests.length}`);
+    for (const item of compiled.criteria) console.log(`  ${item.id} ${item.topic} — sources: ${[...new Set(item.sources)].join(", ")}`);
+    console.log(`SCOPE: ${compiled.input.scope.join(", ")}`);
+    console.log(`DRAFT: ${path}`);
+  } else {
+    console.log("MISSING:");
+    for (const item of compiled.missing) console.log(`  - ${item}`);
+    process.exitCode = 1;
+  }
+  console.log("MODEL_CALLS: 0");
+  console.log(`NEXT_ACTION: ${nextAction}`);
+  console.log("STOP: the work order is not planned, approved or run by prepare.");
+}
+
 const commands = {
   continue: () => print(continueMission(context)),
   status: () => print(missionStatus(context)),
   sync: () => print(syncMission(context)),
   approve: () => print(approveMission(context, flags.mission, actor())),
+  prepare,
   link: () => print(linkMissionWork(context, flags.mission, flags.work)),
   complete: () => print(completeMission(context, flags.mission, actor())),
   cancel: () => print(cancelMission(context, flags.mission, actor(), flags.reason ?? "")),

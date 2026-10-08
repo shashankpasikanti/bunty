@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "rule": "Acceptance criteria that node scripts/bunty.mjs prepare compiles into a mission's work-order input. Every criterion cites verbatim SOURCES from the capability's design docs or the canonical registries; the compiler re-checks each quote and returns NEEDS_HUMAN_INPUT when one is missing. Protected as GATE-P5-ACCEPTANCE-SPECS: BUNTY cannot edit its own acceptance criteria.",
+  "decision": "DEC-032",
+  "specs": [
+    {
+      "CAPABILITY_ID": "CAP-MSN-002",
+      "BACKLOG_ID": "P5-008",
+      "GOAL": "Implement the CAP-MSN-002 mission lifecycle module with checkpoint and resume in services/self-development/src/phase5/capabilities/mission-lifecycle.ts, building on the existing mission contract (services/self-development/src/phase5/mission-contract.ts) without modifying it, and prove each acceptance criterion with one test in tests/p5-mission-lifecycle.test.ts.",
+      "DELIVERABLES": {
+        "implementation": "services/self-development/src/phase5/capabilities/mission-lifecycle.ts",
+        "test": "tests/p5-mission-lifecycle.test.ts"
+      },
+      "MAX_FILES": 2,
+      "PROHIBITED": [
+        "services/self-development/src/phase5/mission-contract.ts",
+        "services/self-development/src/phase5/mission-store.ts",
+        "services/self-development/src/phase5/continue-controller.ts",
+        "services/self-development/src/scope-authorization.ts",
+        "services/engineering-executor/",
+        "docs/"
+      ],
+      "CRITERIA": [
+        {
+          "ID": "AC-01",
+          "TOPIC": "legal lifecycle transitions",
+          "CRITERION": "AC-01 The lifecycle module applies every transition in the documented mission state diagram: DRAFT to PLANNED, PLANNED to APPROVED, APPROVED to RUNNING, RUNNING to CHECKPOINTED and back, RUNNING to VERIFYING, VERIFYING to REVIEW, REVIEW to HUMAN_APPROVAL, HUMAN_APPROVAL to COMPLETE, BLOCKED to PLANNED, and the documented BLOCKED, FAILED and CANCELLED exits.",
+          "TEST": "AC-01 applies every documented legal mission transition",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "CAP-MSN-002 defines its own state machine and keeps this mapping for reporting." },
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Tests in the slice cover every allowed and forbidden transition." }
+          ]
+        },
+        {
+          "ID": "AC-02",
+          "TOPIC": "illegal transition rejection",
+          "CRITERION": "AC-02 The lifecycle module rejects every transition that is not in the documented state diagram, including any exit from the terminal states COMPLETE, FAILED and CANCELLED and BLOCKED directly to RUNNING, and a rejected transition leaves the mission unchanged.",
+          "TEST": "AC-02 rejects undocumented transitions and exits from terminal states",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Terminal states are final." },
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Returns to `PLANNED`, never directly to `RUNNING`." }
+          ]
+        },
+        {
+          "ID": "AC-03",
+          "TOPIC": "checkpoint persistence",
+          "CRITERION": "AC-03 Checkpointing a RUNNING mission moves it to CHECKPOINTED and produces a serializable checkpoint record that holds the full mission state, including WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE.",
+          "TEST": "AC-03 checkpointing a running mission persists its full state",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "`RUNNING` to `CHECKPOINTED` and back: state is persisted" },
+            { "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md", "quote": "Mission state, checkpoints and evidence are persisted (queue, checkpoint store, audit ledger) before a step is acknowledged." }
+          ]
+        },
+        {
+          "ID": "AC-04",
+          "TOPIC": "resume after reload or restart",
+          "CRITERION": "AC-04 Resuming from a checkpoint record after it is serialized to JSON and parsed again returns the mission to RUNNING with the same WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE as at the checkpoint.",
+          "TEST": "AC-04 resumes from a reloaded checkpoint without losing evidence",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "resume continues from the checkpoint without losing evidence" },
+            { "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md", "quote": "On restart, steps with expired leases resume from the last checkpoint." }
+          ]
+        },
+        {
+          "ID": "AC-05",
+          "TOPIC": "immutable mission identity",
+          "CRITERION": "AC-05 No transition, checkpoint or resume changes MISSION_ID, PROJECT_ID or CAPABILITY_ID, and resuming a checkpoint whose MISSION_ID differs from the mission is rejected.",
+          "TEST": "AC-05 keeps mission identity immutable across transitions and resume",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Retrying failed work creates a new mission that references the old one; history is never rewritten." }
+          ]
+        },
+        {
+          "ID": "AC-06",
+          "TOPIC": "audit evidence for transitions",
+          "CRITERION": "AC-06 Every applied transition, checkpoint and resume produces an audit record with MISSION_ID, the previous status, the new status and the actor, appended in order, and earlier audit records are never changed.",
+          "TEST": "AC-06 records an ordered audit entry for every transition",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md", "quote": "Mission state, checkpoints and evidence are persisted (queue, checkpoint store, audit ledger) before a step is acknowledged." },
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "history is never rewritten" }
+          ]
+        },
+        {
+          "ID": "AC-07",
+          "TOPIC": "human approval gate preservation",
+          "CRITERION": "AC-07 PLANNED to APPROVED succeeds only with a human USR- actor, and a BUNTY, service-principal or missing actor is rejected.",
+          "TEST": "AC-07 requires a human USR actor to approve a mission",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "a human approves the mission. BUNTY Prime may propose but never approve." }
+          ]
+        },
+        {
+          "ID": "AC-08",
+          "TOPIC": "no false COMPLETE state",
+          "CRITERION": "AC-08 HUMAN_APPROVAL to COMPLETE is rejected unless a human USR- actor closes the mission and every linked work order is ACCEPTED, and a mission with no linked work order never reaches COMPLETE.",
+          "TEST": "AC-08 never reports COMPLETE without human closure and accepted work",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "a human approval record exists, and NO_FALSE_DONE holds (DEC-025)" },
+            { "doc": "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json", "quote": "COMPLETE needs every work order ACCEPTED" }
+          ]
+        },
+        {
+          "ID": "AC-09",
+          "TOPIC": "project isolation",
+          "CRITERION": "AC-09 Resuming a checkpoint whose PROJECT_ID differs from the mission's PROJECT_ID is rejected, so a mission stays in exactly one project.",
+          "TEST": "AC-09 rejects a checkpoint from another project",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Exactly one project" }
+          ]
+        },
+        {
+          "ID": "AC-10",
+          "TOPIC": "failure and blocked states",
+          "CRITERION": "AC-10 Moving a mission to BLOCKED requires a recorded blocker and NEXT_ACTION, and moving it to FAILED requires an incident ID; either transition is rejected without them.",
+          "TEST": "AC-10 requires a blocker for BLOCKED and an incident for FAILED",
+          "SOURCES": [
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "Always records the blocker and `NEXT_ACTION`." },
+            { "doc": "docs/agents/BUNTY_MISSION_CONTRACT.md", "quote": "An incident is mandatory." }
+          ]
+        }
+      ]
+    }
+  ]
+}
