@@ -51,8 +51,8 @@ The original plan in document 29 numbered phases differently from the delivered 
 | Phase 1 Core + one engineering mission | Phase 1 | Done (historical) |
 | Phase 2 Reliability + Knowledge | Phase 2A to 2E | RAG, OPS and UX areas |
 | Phase 3 Radar + Autonomous R&D | Phase 3 readiness gate only (BDB-001) | CAP-RES-001, CAP-RES-002 (GATED) |
-| Phase 4 Business Skills | Delivered Phase 4 is Controlled Self-Development (BSD-001 to BSD-012) | Self Development area; business skills move to the Productivity area |
-| Phase 5 Process Intelligence | Not started | CAP-SI-006 |
+| Phase 4 Business Skills | Delivered Phase 4 is Controlled Self-Development (BSD-001 to BSD-012), CLOSED with BSD-012 = PASS | Self Development area; business skills move to the Productivity area |
+| Phase 5 Process Intelligence | Phase 5 Self-Improvement Intelligence: READY (not started) | Self-Improvement Intelligence area, CAP-SI-001 to CAP-SI-009 (process intelligence is CAP-SI-006) |
 | Phase 6 Multilingual + Cross-device | Not started | CAP-INT-005 |
 | Phase 7 Multimodal / Ambient | Not started | Multimodal and Future Interaction areas |
 | Phase 8 Physical AI / Robotics | Not started | CAP-LT-001, CAP-LT-002 (DEFERRED) |
@@ -67,16 +67,22 @@ As of 2026-10-08, from [`BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.
 |---|---|
 | REM-008 | PASS (566d1cd) |
 | REM-009 | PASS (b109c04) |
+| BSD-012 | PASS (Phase 4 CLOSED) |
 | BSD-012 Runs 1 to 4 | FAIL (historical, unchanged) |
-| BSD-012 Run 5 | ACCEPTED: WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, commit 6537ac49cd5745a253cb6ba99622d52f42c0d4b2 |
+| BSD-012 Run 5 | ACCEPTED (historical): WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, commit 6537ac49cd5745a253cb6ba99622d52f42c0d4b2 |
 | FIRST_GOVERNED_SELF_BUILD | ACHIEVED |
 | RUN5_BRANCH_UNMERGED | YES (bunty/accepted/WORK-19817FDC23BEE0A168) |
+| FINAL CERTIFICATION ATTEMPT 1 | FAIL (historical): WORK-179DFE6DBCC3695971, acceptance-test evidence scope contamination (code and model correct) |
+| REM-010A Acceptance-test evidence scope isolation | PASS (closure audit PASS, NO_FALSE_DONE_GATE PASS) |
+| FINAL CERTIFICATION ATTEMPT 2 | PASS / ACCEPTED: WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, commit cb64c4d34c0b948c8a4323674e527c093f1084f6 |
+| FINAL_SELF_BUILD_CERTIFICATION | PASS (FINAL_CERTIFICATION_ACCEPTED = YES) |
+| SELF_BUILD_READY | YES |
+| CERT_BRANCH_UNMERGED | YES (bunty/accepted/WORK-8C4C7C73CE2C9D0CFE) |
 | MERGED_TO_MAIN | NO |
-| SELF_BUILD_READY | HOLD / FINAL SELF-BUILD CERTIFICATION |
-| FINAL CERTIFICATION ATTEMPT 1 | FAIL: WORK-179DFE6DBCC3695971, acceptance-test evidence scope contamination (code and model correct) |
-| REM-010A Acceptance-test evidence scope isolation | PASS |
-| READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 | YES (requires a human decision to start) |
+| Governed Self Development (CAP-SD-001) | PROVEN |
+| Self-Build Certification (CAP-SD-004) | PROVEN |
 | REM-010 Repair Feedback / Retry Intelligence | PLANNED, priority HIGH, certification blocker NO, autonomous repair maturity blocker YES |
+| Phase 5 Self-Improvement Intelligence | READY |
 | LIVE_EXTERNAL_DATA_READY | NO |
 | Jev | SHADOW_ONLY, authority NONE |
 
@@ -86,7 +92,7 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 | Area | Capabilities | Direction |
 |---|---|---|
-| Self Development (SD) | CAP-SD-001 to CAP-SD-008 | Certify the governed self-build, then REM-010 repair intelligence. |
+| Self Development (SD) | CAP-SD-001 to CAP-SD-008 | Governed self-build is certified. Next is REM-010 repair intelligence. |
 | Self-Improvement Intelligence (SI) | CAP-SI-001 to CAP-SI-009 | Error intelligence, failure memory, capability registry, gap engine, priority engine, process intelligence, adaptive resources, checkpoint/resume, anti-thrashing. |
 | Research (RES) | CAP-RES-001 to CAP-RES-004 | Technology Radar and Autonomous R&D stay GATED until the Phase 3 readiness gate opens. |
 | Models (MOD) | CAP-MOD-001 to CAP-MOD-004 | Tiering runtime, local Ollama routing, evidence-based escalation. |
@@ -102,9 +108,15 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 ## Sequence
 
-1. Human decision on final self-build certification attempt 2 (CAP-SD-004). Not started automatically.
-2. REM-010 repair feedback / retry intelligence (CAP-SD-003).
-3. Self-improvement foundations that the Next-Work Engine needs: failure memory (CAP-SI-002), gap engine (CAP-SI-004), priority engine (CAP-SI-005).
+1. Phase 5 Self-Improvement Intelligence foundation, in this order:
+   1. Error Intelligence (CAP-SI-001)
+   2. Failure Memory (CAP-SI-002)
+   3. Capability / Gap Engine (CAP-SI-003, CAP-SI-004)
+   4. Priority Engine (CAP-SI-005)
+   5. Process Intelligence (CAP-SI-006)
+   6. The project audit / multi-project orchestration foundation (CAP-MP-001)
+2. REM-010 repair feedback / retry intelligence (CAP-SD-003), PLANNED / HIGH. It needs an approved frozen-executor change.
+3. Each accepted self-build branch is merged only by its own human decision.
 4. Read-only audits of the portfolio projects in the focus order of the [project registry](BUNTY_PROJECT_REGISTRY.md), following the revenue priority policy below.
 5. Open production blockers in the [gap register](BUNTY_GAP_REGISTER.md) (identity, RAG drift, remote backup, sandbox coverage) before any live external data.
 6. Later areas (Productivity, Multimodal, Future Interaction) once the above have evidence. Long Term stays DEFERRED.
@@ -180,7 +192,12 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 | Pending approvals | Approval records in current state |
 | Recommended next mission, and why | Priority Engine output with cited evidence |
 
-Today, without the Priority Engine, the answer for PRJ-BUNTY is: last completed work REM-010A (acceptance-test evidence scope isolation, after certification attempt 1 failed); no active mission; pending decision is whether to run final self-build certification attempt 2; next recommended work after that is REM-010.
+Today, without the Priority Engine, the answer for PRJ-BUNTY is:
+
+- **Last completed work:** final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE). With it, BSD-012 = PASS, SELF_BUILD_READY = YES and Phase 4 is closed.
+- **Active mission:** none.
+- **Pending decisions:** whether to merge the accepted branches, bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
+- **Next recommended work:** the Phase 5 foundation (Error Intelligence, Failure Memory, Capability / Gap Engine, Priority Engine, Process Intelligence, and the project audit / multi-project orchestration foundation), with REM-010 PLANNED / HIGH.
 
 ## Cross-project rule
 

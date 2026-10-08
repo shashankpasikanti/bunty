@@ -65,7 +65,18 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `RUN5_BRANCH_UNMERGED = YES`, `MERGED_TO_MAIN = NO`, `REM-008 = PASS`, `REM-009 = PASS` (`b109c04`), `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`, `FINAL CERTIFICATION ATTEMPT 1 = FAIL`, `REM-010A = PASS`, `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES`.** Runs 1 to 4 remain FAIL.
+Status as of 2026-10-08: Phase 4 is CLOSED. BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 = PASS`, `FINAL_SELF_BUILD_CERTIFICATION = PASS`, `FINAL_CERTIFICATION_ACCEPTED = YES`, `SELF_BUILD_READY = YES`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `CERT_BRANCH_UNMERGED = YES`, `MERGED_TO_MAIN = NO`, `REM-007 = PASS`, `REM-008 = PASS`, `REM-009 = PASS` (`b109c04`), `REM-010A = PASS`, `CLOSURE_AUDIT = PASS`, `NO_FALSE_DONE_GATE = PASS`.** Runs 1 to 4 remain FAIL. Run 5 remains historical ACCEPTED and unmerged. Final certification attempt 1 remains historical FAIL.
+
+- Final self-build certification attempt 2 is PASS and ACCEPTED.
+  - Work order `WORK-8C4C7C73CE2C9D0CFE`: create a deterministic `formatProjectCount(count)` helper for BUNTY, with 3 behavioural and 3 scope criteria.
+  - Executor run `RUN-SDB834ED689DF26595` produced patch `PATCH-221A1A8329DF49C2B0` on base `85a3f0a`. The run used 1 model call (18,806 input and 961 output tokens, $0.047222).
+  - Test run `TRUN-621A91142AD8AA042B` ran in the Docker sandbox.
+    - `TYPECHECK`, `SECURITY`, `NAMED_TESTS` (3/3) and `ACCEPTANCE_EVIDENCE` (3 behavioural criteria bound, 3 scope criteria proven) passed.
+    - `FULL_REGRESSION` passed: 26 shards, 337 tests, 0 failures, against `ATTEST-85A3F0A4C2D7-FC06FF3E` (334 attested plus the new test file).
+    - `WEB_BUILD` was not applicable and `LINT` is not configured.
+  - Independent review `REV-C018F9162017A20AB2` returned `PASS`.
+  - Human reviewer `USR-REVIEWER001` approved it (`APP-59FF2AC027932BDAC8`). The approval created commit `cb64c4d34c0b948c8a4323674e527c093f1084f6` on `bunty/accepted/WORK-8C4C7C73CE2C9D0CFE`. The branch is not merged, and `main` was not moved by the acceptance.
+  - This is the first governed run that exercised the REM-009 canonical acceptance contract, the REM-008 structured evidence and the REM-010A acceptance scope together.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
 - Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
@@ -93,7 +104,7 @@ Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `servi
   - Typecheck, `FULL_REGRESSION` (314 tests against `ATTEST-3FD8EB0D4530-B0A5E93E`), security and `NAMED_TESTS` passed in `TRUN-211E5B3547FB1CEC79`. Review `REV-F5DC5B24438E35265A` returned `PASS`.
   - Human reviewer `USR-REVIEWER001` approved it (`APP-6D4567D7819F1E6107`). The approval created commit `6537ac4` on `bunty/accepted/WORK-19817FDC23BEE0A168`. The branch, commit and evidence are preserved unchanged.
   - After acceptance a defect was found. AC-02 and AC-03 were accepted on shifted test titles: `AC-02 AC-01 …` is a determinism test, and `AC-03 AC-02 …` is the 950ms test. The frozen executor numbers its own criteria starting from the goal sentence, so each title carried both numberings, and REM-007 read only the leading ID. The feature code itself is correct.
-- REM-008 acceptance evidence alignment is PASS. It was found because of Run 5, and `SELF_BUILD_READY` is on hold for it.
+- REM-008 acceptance evidence alignment is PASS. It was found because of Run 5, and `SELF_BUILD_READY` was held for it until certification attempt 2 passed.
   - A test title must carry exactly one acceptance ID, at its start. Titles with two IDs, or with an ID that does not start the title, are rejected.
   - A work order whose criteria carry IDs is structured. Each criterion is either behavioural (it starts with an ID and must be proven by exactly one test) or scope (`Create <path>`, `Modify <path>`, `Do not modify <path>`, `Do not modify existing [implementation|test] files`). Scope criteria are proven by the diff, and the review recomputes them independently. Unrecognised criteria, test requirements without an ID, and mismatched IDs are refused when the work order is planned.
   - Each behavioural ID is bound to structured evidence: the test file, the source test title (which must equal the passing title), the assertion methods, and the expected observable whenever the criterion has the form `call(literals) returns <literal>`. The bound test must call that function and assert that exact value.
@@ -289,8 +300,10 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Phase 3 capabilities not started.
 - BSD-012 controlled self-build demonstration:
   - Results: Run 1 FAIL (harness, input, path and worktree defects), Run 2 FAIL (Docker baseline timeout before any model call), Run 3 FAIL (required test supplied as a file path), Run 4 FAIL (exact-title matching rejected AC-01), Run 5 ACCEPTED (first governed self-build, not merged to `main`).
-  - REM-001 to REM-005, REM-007 to REM-009 and REM-010A are done. Final certification attempt 1 (`WORK-179DFE6DBCC3695971`) is FAIL (acceptance-test evidence scope contamination). `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`; certification has not been granted.
-  - Any further run needs new human approval.
+  - Final certification attempt 1 (`WORK-179DFE6DBCC3695971`) is FAIL (acceptance-test evidence scope contamination).
+  - Final certification attempt 2 (`WORK-8C4C7C73CE2C9D0CFE`, `APP-59FF2AC027932BDAC8`, commit `cb64c4d`) is PASS and ACCEPTED.
+  - `BSD-012 = PASS`, `SELF_BUILD_READY = YES`. Neither accepted branch is merged.
+  - Any further self-build run needs new human approval.
 
 ## Known Accepted Limitations
 
@@ -340,9 +353,15 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 Recommended next action:
 
-1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
-2. A human decides whether to start final self-build certification attempt 2 (`READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES`). It is not started automatically, and attempt 1 stays FAIL.
-3. A human decides separately whether to merge `bunty/accepted/WORK-19817FDC23BEE0A168`. It is not merged, and merging stays a human action.
-4. After the certification decision, REM-010 repair feedback / retry intelligence, then the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).
+1. Phase 5 Self-Improvement Intelligence foundation (`READY`), in this order:
+   1. Error Intelligence (CAP-SI-001)
+   2. Failure Memory (CAP-SI-002)
+   3. Capability / Gap Engine (CAP-SI-003, CAP-SI-004)
+   4. Priority Engine (CAP-SI-005)
+   5. Process Intelligence (CAP-SI-006)
+   6. The project audit / multi-project orchestration foundation (CAP-MP-001)
+2. REM-010 repair feedback / retry intelligence stays PLANNED, priority HIGH. Any fix touches the frozen executor and needs its own approval.
+3. Merging is a separate human decision for each accepted branch. Neither `bunty/accepted/WORK-8C4C7C73CE2C9D0CFE` nor `bunty/accepted/WORK-19817FDC23BEE0A168` is merged.
+4. Then continue with the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).
 
 Do not run BSD-012 again without a new, explicit human approval. Replaying an existing patch with zero model calls is not supported by the current architecture. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.

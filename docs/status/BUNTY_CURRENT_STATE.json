@@ -67,7 +67,7 @@
       "BSD-009": "PASS",
       "BSD-010": "PASS",
       "BSD-011": "PASS",
-      "BSD-012": "RUN_5_ACCEPTED / NOT_MERGED (Runs 1-4 FAIL)"
+      "BSD-012": "PASS (final certification attempt 2 ACCEPTED, not merged; Runs 1-4 FAIL; Run 5 ACCEPTED, not merged; certification attempt 1 FAIL)"
     },
     "bsd012_run1": {
       "result": "FAIL",
@@ -285,7 +285,39 @@
       "certification_rerun": false,
       "coding_model_calls": 0
     },
-    "ready_for_final_self_build_certification_attempt_2": true,
+    "final_certification_attempt_2": {
+      "status": "PASS",
+      "decision": "ACCEPTED",
+      "work_id": "WORK-8C4C7C73CE2C9D0CFE",
+      "goal": "Create a deterministic formatProjectCount(count) helper for BUNTY.",
+      "executor_run_id": "RUN-SDB834ED689DF26595",
+      "patch_id": "PATCH-221A1A8329DF49C2B0",
+      "base_revision": "85a3f0a4c2d751b01b0b0556253c35f00e537006",
+      "test_run_id": "TRUN-621A91142AD8AA042B",
+      "isolation": "DOCKER_SANDBOX",
+      "attestation_id": "ATTEST-85A3F0A4C2D7-FC06FF3E",
+      "checks": { "TYPECHECK": "PASS", "FULL_REGRESSION": "PASS, 26 shards, 337 tests, 0 failures (attested 334 plus the new test file)", "SECURITY": "PASS", "WEB_BUILD": "SKIPPED_NOT_APPLICABLE", "LINT": "NOT_CONFIGURED", "NAMED_TESTS": "PASS, 3/3", "ACCEPTANCE_EVIDENCE": "PASS, 3 behavioural criteria bound, 3 scope criteria proven" },
+      "review_id": "REV-C018F9162017A20AB2",
+      "independent_review": "PASS",
+      "approval_id": "APP-59FF2AC027932BDAC8",
+      "approver": "USR-REVIEWER001",
+      "human_approval": "PASS",
+      "commit_id": "cb64c4d34c0b948c8a4323674e527c093f1084f6",
+      "accepted_branch": "bunty/accepted/WORK-8C4C7C73CE2C9D0CFE",
+      "merged": false,
+      "main_head_moved_by_acceptance": false,
+      "model_calls": 1,
+      "input_tokens": 18806,
+      "output_tokens": 961,
+      "cost_usd": 0.047222,
+      "prerequisites": { "REM-007": "PASS", "REM-008": "PASS", "REM-009": "PASS", "REM-010A": "PASS", "closure_audit": "PASS", "no_false_done_gate": "PASS" }
+    },
+    "ready_for_final_self_build_certification_attempt_2": "CLOSED: attempt 2 ran and was ACCEPTED (WORK-8C4C7C73CE2C9D0CFE)",
+    "bsd012": "PASS",
+    "final_self_build_certification": "PASS",
+    "final_certification_accepted": true,
+    "cert_branch_unmerged": true,
+    "phase4_status": "CLOSED",
     "first_governed_self_build": "ACHIEVED",
     "run5_branch_unmerged": true,
     "merged_to_main": false,
@@ -301,7 +333,7 @@
     },
     "accepted_change_target": "bunty/accepted/<WORK-ID> branch only; HEAD and current branch never move",
     "frozen_files_changed": "REM-005 approved opt-in hook (5 executor files) and REM-009 approved canonical acceptance contract (3 executor files)",
-    "self_build_ready": "HOLD / FINAL SELF-BUILD CERTIFICATION",
+    "self_build_ready": "YES",
     "live_external_data_ready": false
   },
   "frozen_baselines": {
@@ -1080,6 +1112,6 @@
     "project_registry": "docs/roadmap/BUNTY_PROJECT_REGISTRY.json",
     "rule": "This file stays the source of truth for current state and evidence IDs; each roadmap domain has one canonical file in docs/roadmap."
   },
-  "recommended_next_action": "A human decides whether to start final self-build certification attempt 2 (ready_for_final_self_build_certification_attempt_2 = true; not started automatically; attempt 1 WORK-179DFE6DBCC3695971 stays FAIL). Merging bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. After the certification decision, REM-010 repair feedback / retry intelligence. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Phase 5 Self-Improvement Intelligence foundation (READY): Error Intelligence (CAP-SI-001), Failure Memory (CAP-SI-002), Capability / Gap Engine (CAP-SI-003, CAP-SI-004), Priority Engine (CAP-SI-005), Process Intelligence (CAP-SI-006), and the project audit / multi-project orchestration foundation (CAP-MP-001). REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

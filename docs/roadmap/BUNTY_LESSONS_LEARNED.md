@@ -28,6 +28,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-010 | Connection strings printed to output expose secrets | VERIFIED | An operator session printed a database connection string including its password (no repository evidence ID; value never recorded). |
 | LESSON-011 | Restrictions passed to a component are useless if its prompt never renders them | OPEN | Found during REM-009 |
 | LESSON-012 | Regression evidence must never enter an acceptance identity namespace | VERIFIED | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
+| LESSON-013 | A NO_FALSE_DONE closure audit before certification | VERIFIED | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -183,4 +184,17 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Reusable failure pattern | Each kind of evidence proves one thing: acceptance tests prove acceptance IDs, the full regression proves regression safety. Never let one evidence set be searched for the other's identifiers. |
 | Status | VERIFIED |
 | Evidence | WORK-179DFE6DBCC3695971, TRUN-6438DB77A321C3BBCD, REV-37DA0BF7551282F415 |
+| Risks | RSK-005 |
+
+## LESSON-013: A NO_FALSE_DONE closure audit before certification
+
+| Field | Value |
+|---|---|
+| Incident | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) |
+| Root-cause evidence | Before attempt 2, the REM-010A closure audit (85a3f0a) replayed attempt 1 exactly against the pre-fix and fixed builds, audited every acceptance-pipeline stage and ran a fresh structured fixture. Attempt 2 then passed every check on its first governed run (TRUN-621A91142AD8AA042B). |
+| Remediation | Gate each certification attempt behind a closure audit: exact reproduction before the fix, exact pass after it, adjacent boundaries audited, full regression, and a fresh end-to-end fixture. |
+| Verification | Attempt 2 ACCEPTED: REV-C018F9162017A20AB2 PASS, APP-59FF2AC027932BDAC8, commit cb64c4d (not merged). Attempt 1 stays FAIL. |
+| Reusable failure pattern | A remediation is done only when the exact failure is reproduced before the fix and passes after it, and the neighbouring failure modes are proven to fail closed. Spending a governed run on an unaudited fix risks another certification failure. |
+| Status | VERIFIED |
+| Evidence | 85a3f0a, WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, cb64c4d |
 | Risks | RSK-005 |

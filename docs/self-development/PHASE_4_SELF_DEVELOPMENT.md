@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-012 Run 5 ACCEPTED (first governed self-build, not merged); REM-008 acceptance evidence alignment PASS; REM-009 canonical acceptance contract PASS (`b109c04`, approved frozen change); REM-010 repair feedback PLANNED; final certification attempt 1 FAIL (acceptance-test evidence scope contamination); REM-010A acceptance-test evidence scope isolation PASS (closure audit PASS); BSD-011 model tiering DESIGN ONLY; `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-012 Run 5 ACCEPTED (first governed self-build, not merged); REM-008 acceptance evidence alignment PASS; REM-009 canonical acceptance contract PASS (`b109c04`, approved frozen change); REM-010 repair feedback PLANNED; final certification attempt 1 FAIL (acceptance-test evidence scope contamination); REM-010A acceptance-test evidence scope isolation PASS (closure audit PASS); final certification attempt 2 PASS / ACCEPTED (`WORK-8C4C7C73CE2C9D0CFE`, commit `cb64c4d`, not merged); BSD-011 model tiering DESIGN ONLY; `BSD-012 = PASS`; `SELF_BUILD_READY = YES`; Phase 4 CLOSED
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -314,7 +314,7 @@ Evidence:
 - Duplicate, malformed, reordered, aliased and mismatched contracts are refused, and the executor refuses them (and a bug-fix-classified goal) without a model call. Legacy orders keep the old goal and goal-derived criteria; `tests/executor-v2.test.ts` and `tests/executor-security.test.ts` pass unmodified.
 - Host `npm run check` passes 323/323, the focused executor and self-development suites pass 128/128, and security passes. BSD-012 was not rerun and no coding model was called. The executor is re-frozen (`FROZEN_PATHS` unchanged); see the [freeze record](../status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md).
 
-`BSD-012 Run 5 = ACCEPTED` (Runs 1 to 4 FAIL) and stays preserved, unchanged and unmerged as historical evidence of the defect. `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`. `MERGED_TO_MAIN = NO`. `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`. REM-007 is PASS at `8eb0467`, REM-008 is PASS at `566d1cd`, and REM-009 is PASS at `b109c04`. `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES`; certification has not been started. Replaying an existing patch with zero model calls is not supported. Any further run needs a new, explicit human approval.
+`BSD-012 Run 5 = ACCEPTED` (Runs 1 to 4 FAIL) and stays preserved, unchanged and unmerged as historical evidence of the defect. `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`. `MERGED_TO_MAIN = NO`. At that point `SELF_BUILD_READY` was on hold for final self-build certification; it is now `YES` (see [Phase 4 closure](#phase-4-closure)). REM-007 is PASS at `8eb0467`, REM-008 is PASS at `566d1cd`, and REM-009 is PASS at `b109c04`. `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES` was recorded then; certification had not yet started. Replaying an existing patch with zero model calls is not supported. Any further run needs a new, explicit human approval.
 
 ## REM-010: repair feedback / retry intelligence (planned)
 
@@ -391,3 +391,50 @@ All twelve hold.
 - The frozen executor's internal acceptance check matches an ID anywhere in any title. It can report a false MET only, and BUNTY's verifier is authoritative.
 - A patch that modifies an existing test file brings all of that file's titles into the acceptance scope.
 - Test titles built at runtime cannot be bound to source.
+
+## Final certification attempt 2: PASS (ACCEPTED)
+
+Work order `WORK-8C4C7C73CE2C9D0CFE` asked for a deterministic `formatProjectCount(count)` helper for BUNTY. It had 3 behavioural criteria (`AC-01` to `AC-03`) and 3 scope criteria, with `MAX_FILES` 2 and `MAX_REPAIR_ATTEMPTS` 1.
+
+- Executor run `RUN-SDB834ED689DF26595` produced patch `PATCH-221A1A8329DF49C2B0` on base `85a3f0a`, the REM-010A closure audit commit. It used 1 model call (18,806 input and 961 output tokens, $0.047222).
+- Test run `TRUN-621A91142AD8AA042B` ran in the Docker sandbox:
+
+  | Check | Result |
+  | --- | --- |
+  | TYPECHECK | PASS |
+  | FULL_REGRESSION | PASS: 26 shards, 337 tests, 0 failures, against `ATTEST-85A3F0A4C2D7-FC06FF3E` (334 attested plus the new test file) |
+  | SECURITY | PASS |
+  | NAMED_TESTS | PASS, 3/3, run over the patch's own test file only |
+  | ACCEPTANCE_EVIDENCE | PASS: 3 behavioural criteria bound, 3 scope criteria proven by the diff |
+  | WEB_BUILD | Not applicable |
+  | LINT | Not configured |
+
+- Independent review `REV-C018F9162017A20AB2` returned `PASS`.
+- Human reviewer `USR-REVIEWER001` approved it with `APPROVAL_GRANT` (`APP-59FF2AC027932BDAC8`). The approval created commit `cb64c4d34c0b948c8a4323674e527c093f1084f6` on `bunty/accepted/WORK-8C4C7C73CE2C9D0CFE`. Status is `ACCEPTED`.
+- The branch is not merged, and `main` was not moved by the acceptance.
+
+Attempt 1 (`WORK-179DFE6DBCC3695971`) stays historical FAIL and is not reinterpreted. Run 5 (`WORK-19817FDC23BEE0A168`) stays historical ACCEPTED and unmerged.
+
+## Phase 4 closure
+
+**`BSD-012 = PASS`, `FINAL_SELF_BUILD_CERTIFICATION = PASS`, `FINAL_CERTIFICATION_ACCEPTED = YES`, `SELF_BUILD_READY = YES`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`.** Phase 4 Controlled Self-Development is CLOSED.
+
+- **How certification was reached:**
+  - REM-007 gave named tests a stable ID.
+  - REM-008 aligned acceptance evidence.
+  - REM-009 made the Work Order the only authority for acceptance criteria.
+  - REM-010A scoped acceptance identity to the patch's own test files.
+  - A NO_FALSE_DONE closure audit passed before attempt 2.
+  - Attempt 2 is the first governed run that exercised all four together.
+- **Policy is unchanged.** BUNTY stops at `PROPOSED`. Acceptance creates a commit on `bunty/accepted/<WORK-ID>` only. Merging stays a human action.
+- **Open follow-ups**, none of which blocks certification:
+  - REM-010 repair feedback / retry intelligence: PLANNED, priority HIGH; tracked as GAP-001.
+  - GAP-011: frozen executor prompt delimiter escaping.
+  - Both need approved frozen-executor changes.
+- **Next phase:** Phase 5 Self-Improvement Intelligence (`READY`). The foundation work, in order:
+  1. Error Intelligence
+  2. Failure Memory
+  3. Capability / Gap Engine
+  4. Priority Engine
+  5. Process Intelligence
+  6. The project audit / multi-project orchestration foundation

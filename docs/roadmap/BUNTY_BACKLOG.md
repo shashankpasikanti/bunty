@@ -48,7 +48,7 @@ One index of every BUNTY work item. Item statuses are the ones recorded by the s
 | BSD-009 | Human approval gate | PASS | DONE | CAP-SD-008 | b4e48c2 |  |
 | BSD-010 | Self-development audit trail | PASS | DONE | CAP-SD-001 | b4e48c2 |  |
 | BSD-011 | Cost / model router | PASS | DONE | CAP-MOD-001 | b4e48c2, 6cfd3b2 | Deterministic-first tier policy and usage record; model tiering runtime is design only (6cfd3b2). |
-| BSD-012 | Controlled self-build demonstration | RUN_5_ACCEPTED / NOT_MERGED | HIGH | CAP-SD-001, CAP-SD-004 | WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, 6537ac4 | Runs 1 to 4 FAIL. Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) FAIL: acceptance-test evidence scope contamination, fixed by REM-010A. Attempt 2 not started. |
+| BSD-012 | Controlled self-build demonstration | PASS | DONE | CAP-SD-001, CAP-SD-004 | WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, cb64c4d, WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, 6537ac4 | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) PASS / ACCEPTED: commit cb64c4d on bunty/accepted/WORK-8C4C7C73CE2C9D0CFE, not merged. Runs 1 to 4 FAIL. Run 5 ACCEPTED, not merged. Attempt 1 (WORK-179DFE6DBCC3695971) FAIL: acceptance-test evidence scope contamination, fixed by REM-010A. |
 
 ## Deepening backlog (BDB)
 

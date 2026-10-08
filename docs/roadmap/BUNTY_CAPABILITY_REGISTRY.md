@@ -23,23 +23,22 @@ Total capabilities: 75
 | Status | Count |
 |---|---|
 | PLANNED | 40 |
-| READY | 1 |
 | IN_PROGRESS | 2 |
 | PARTIAL | 13 |
 | GATED | 4 |
-| IMPLEMENTED | 11 |
-| PROVEN | 2 |
+| IMPLEMENTED | 9 |
+| PROVEN | 5 |
 | DEFERRED | 2 |
 
 ## Self Development (SD)
 
 | Done | ID | Capability | Status | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| [x] | CAP-SD-001 | Governed self-development | PROVEN | HIGH | WORK-19817FDC23BEE0A168, PATCH-D3DF45F853EB40E4B0, TRUN-211E5B3547FB1CEC79, REV-F5DC5B24438E35265A, APP-6D4567D7819F1E6107, 6537ac4, ATTEST-3FD8EB0D4530-B0A5E93E |  | BSD-001, BSD-012 | GAP-011 | Proven for one controlled demonstration (BSD-012 Run 5, first governed self-build). Accepted branch bunty/accepted/WORK-19817FDC23BEE0A168 is not merged to main. Runs 1 to 4 remain FAIL. |
-| [ ] | CAP-SD-002 | Canonical acceptance contract | IMPLEMENTED | HIGH | b109c04, REM-009 | CAP-SD-005 | REM-009 | GAP-003 | Host-tested (npm run check 323/323). Approved frozen executor change. Not yet exercised in a governed run. |
+| [x] | CAP-SD-001 | Governed self-development | PROVEN | HIGH | WORK-19817FDC23BEE0A168, PATCH-D3DF45F853EB40E4B0, TRUN-211E5B3547FB1CEC79, REV-F5DC5B24438E35265A, APP-6D4567D7819F1E6107, 6537ac4, ATTEST-3FD8EB0D4530-B0A5E93E, WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, cb64c4d |  | BSD-001, BSD-012 | GAP-011 | Proven by BSD-012 Run 5 (first governed self-build) and by final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE, ACCEPTED). Neither accepted branch is merged to main. Runs 1 to 4 and certification attempt 1 remain FAIL. |
+| [x] | CAP-SD-002 | Canonical acceptance contract | PROVEN | HIGH | b109c04, REM-009, WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2 | CAP-SD-005 | REM-009 | GAP-003 | Host-tested (npm run check 323/323). Approved frozen executor change. Exercised in a governed run by final self-build certification attempt 2 (ACCEPTED). |
 | [ ] | CAP-SD-003 | Repair feedback / retry intelligence | PLANNED | HIGH |  | CAP-SD-001 | REM-010 | GAP-001 | Not a certification blocker; blocks mature autonomous repair loops. |
-| [ ] | CAP-SD-004 | Final self-build certification | READY | HIGH |  | CAP-SD-001, CAP-SD-002, CAP-SD-005 | BSD-012 | GAP-002 | Attempt 1 (WORK-179DFE6DBCC3695971) FAIL: acceptance-test evidence scope contamination, fixed by REM-010A. READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES. Attempt 2 not started; requires a human decision. |
-| [ ] | CAP-SD-005 | Named-test identity and structured acceptance evidence | IMPLEMENTED | HIGH | 8eb0467, 566d1cd, REM-007, REM-008, REM-010A |  | REM-007, REM-008, REM-010A | GAP-021 | Host-tested. Run 5 was accepted before REM-008; REM-008 rejects the Run 5 test file. REM-010A scopes acceptance identity to the patch's own test files. |
+| [x] | CAP-SD-004 | Final self-build certification | PROVEN | HIGH | WORK-8C4C7C73CE2C9D0CFE, PATCH-221A1A8329DF49C2B0, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, cb64c4d, ATTEST-85A3F0A4C2D7-FC06FF3E | CAP-SD-001, CAP-SD-002, CAP-SD-005 | BSD-012 | GAP-002 | Attempt 2 PASS / ACCEPTED: commit cb64c4d on bunty/accepted/WORK-8C4C7C73CE2C9D0CFE, not merged. SELF_BUILD_READY = YES. Attempt 1 (WORK-179DFE6DBCC3695971) stays historical FAIL. |
+| [x] | CAP-SD-005 | Named-test identity and structured acceptance evidence | PROVEN | HIGH | 8eb0467, 566d1cd, REM-007, REM-008, REM-010A, WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2 |  | REM-007, REM-008, REM-010A | GAP-021 | Host-tested. Run 5 was accepted before REM-008; REM-008 rejects the Run 5 test file. REM-010A scopes acceptance identity to the patch's own test files. Proven in a governed run: certification attempt 2 bound AC-01/02/03 with NAMED_TESTS and ACCEPTANCE_EVIDENCE PASS. |
 | [ ] | CAP-SD-006 | Staged validation and baseline attestation | IMPLEMENTED | MEDIUM | a507ca1, 93c05cf, 12d6f57, ATTEST-3FD8EB0D4530-B0A5E93E |  | REM-005 | GAP-004 | Run 5 full regression ran against an attestation. The separate REM-005 Docker evidence collection remains ENVIRONMENT_RESOURCE_BLOCKED on this host. |
 | [ ] | CAP-SD-007 | Protected change boundary and approved-path enforcement | IMPLEMENTED | HIGH | 2a6789d, ebb42de, BSD-004, REM-003 |  | BSD-004, REM-003 |  | PROTECTED_CHANGE = DENY; frozen paths enforced. |
 | [x] | CAP-SD-008 | Independent change review and human approval gate | PROVEN | HIGH | REV-F5DC5B24438E35265A, APP-6D4567D7819F1E6107, 90ad44f, b4e48c2 |  | BSD-008, BSD-009 |  | Exercised in BSD-012 Run 5; approval by a human who is not the implementer created a commit on the accepted branch only. |

@@ -27,7 +27,7 @@ Intended focus list from the human, 2026-10-08. It is a list, not an evidence-ba
 
 | ID | Name | Status | Current phase | Deployment | Revenue readiness |
 |---|---|---|---|---|---|
-| PRJ-BUNTY | BUNTY | ACTIVE | Phase 4 Controlled Self-Development; SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION | LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN | UNKNOWN |
+| PRJ-BUNTY | BUNTY | ACTIVE | Phase 4 complete (SELF_BUILD_READY = YES); Phase 5 Self-Improvement Intelligence READY | LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN | UNKNOWN |
 | PRJ-CONNECT | Project Connect / WhatsApp Recruitment CRM | UNKNOWN / NEEDS_AUDIT | UNKNOWN | UNKNOWN | UNKNOWN |
 | PRJ-ADE | ADE | UNKNOWN / NEEDS_AUDIT | UNKNOWN | UNKNOWN | UNKNOWN |
 | PRJ-ARCHAEON | Archaeon | UNKNOWN / NEEDS_AUDIT | UNKNOWN | UNKNOWN | UNKNOWN |
@@ -45,20 +45,20 @@ Intended focus list from the human, 2026-10-08. It is a list, not an evidence-ba
 | NAME | BUNTY |
 | STATUS | ACTIVE |
 | REPOSITORY | C:\New AI OS system\New Projects\Bunty AI |
-| CURRENT_PHASE | Phase 4 Controlled Self-Development; SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION |
-| LAST_APPROVED_COMMIT | main: the REM-010A remediation commit (latest code change; see git log), after b109c04 (REM-009). Last governed self-build acceptance: 6537ac4 on bunty/accepted/WORK-19817FDC23BEE0A168 (APP-6D4567D7819F1E6107), not merged. |
+| CURRENT_PHASE | Phase 4 complete (SELF_BUILD_READY = YES); Phase 5 Self-Improvement Intelligence READY |
+| LAST_APPROVED_COMMIT | main: 85a3f0a (REM-010A closure audit; latest code change 504cd7d). Final self-build certification acceptance: cb64c4d on bunty/accepted/WORK-8C4C7C73CE2C9D0CFE (APP-59FF2AC027932BDAC8), not merged. Earlier acceptance: 6537ac4 on bunty/accepted/WORK-19817FDC23BEE0A168 (APP-6D4567D7819F1E6107), not merged. |
 | TECH_STACK | TypeScript, Next.js, NestJS, PostgreSQL with pgvector, Docker sandbox, Playwright (DEC-001 to DEC-008) |
 | DESIGN_SYSTEM | docs/ui and docs/standards/07_UI_UX_DESIGN_SYSTEM_STANDARD.md |
 | BRANDING | UNKNOWN |
 | SECURITY_POLICY | docs/security/00_SECURITY_PROGRAM_INDEX.md; SECURITY_READY = NO; LIVE_EXTERNAL_DATA_READY = NO |
 | ROADMAP | docs/roadmap/BUNTY_MASTER_ROADMAP.md |
 | BACKLOG | docs/roadmap/BUNTY_BACKLOG.md |
-| KNOWN_ERRORS | GAP-001, GAP-002, GAP-004, GAP-005, GAP-011 |
+| KNOWN_ERRORS | GAP-001, GAP-004, GAP-005, GAP-011 |
 | CAPABILITIES | docs/roadmap/BUNTY_CAPABILITY_REGISTRY.md |
 | DEPLOYMENT_STATE | LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN |
 | REVENUE_READINESS | UNKNOWN |
-| CURRENT_MISSION | None active. Certification attempt 1 (WORK-179DFE6DBCC3695971) FAIL; REM-010A PASS. Awaiting the human decision on certification attempt 2. |
-| NEXT_RECOMMENDED_ACTION | Human decides whether to run final self-build certification attempt 2; REM-010 follows it. |
+| CURRENT_MISSION | None active. Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) PASS / ACCEPTED; BSD-012 PASS; Phase 4 closed. |
+| NEXT_RECOMMENDED_ACTION | Phase 5 foundation: Error Intelligence, Failure Memory, Capability / Gap Engine, Priority Engine, Process Intelligence, project audit / multi-project orchestration foundation. REM-010 stays PLANNED / HIGH. |
 | LAST_UPDATED | 2026-10-08 |
 | NOTES | PRJ-FIXTURECLEAN0 is a test fixture in the engineering registry, not a portfolio project. |
 
