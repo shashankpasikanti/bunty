@@ -1,0 +1,45 @@
+{
+  "policy": "BUNTY_CONTINUE_POLICY",
+  "schema_version": 1,
+  "last_updated": "2026-10-08",
+  "description": "Rules the CONTINUE controller (node scripts/bunty.mjs continue) uses to pick the next mission. Advisory only: it recommends and persists a mission, then stops for human approval. Execution goes only through the certified self-development engine (scripts/self-dev.mjs).",
+  "project_id": "PRJ-BUNTY",
+  "runtime_project_id": "PRJ-PHASE1000",
+  "phase_gate": {
+    "allowed_phase": "Phase 5",
+    "require_self_build_ready": "YES",
+    "allowed_phase5_statuses": ["ARCHITECTURE_DEFINED", "FIRST_SLICE_IMPLEMENTED", "IN_PROGRESS"]
+  },
+  "allowed_backlog_prefixes": ["P5-"],
+  "eligible_backlog_statuses": ["PLANNED", "OPEN", "READY"],
+  "excluded_capability_statuses": ["PROVEN", "COMPLETE", "BLOCKED", "GATED", "DEFERRED", "REJECTED"],
+  "frozen_change_flag": "REQUIRES_FROZEN_CHANGE",
+  "dependency_satisfied": {
+    "minimum_verification_level": "FULL_REGRESSION_VERIFIED",
+    "or_statuses": ["PROVEN", "COMPLETE"]
+  },
+  "verification_level_order": ["NONE", "IMPLEMENTED", "SUBSYSTEM_VERIFIED", "INTEGRATION_VERIFIED", "FULL_REGRESSION_VERIFIED", "SECURITY_VERIFIED", "END_TO_END_CERTIFIED", "PROVEN"],
+  "risk": {
+    "source": "Highest SEVERITY among the capability's OPEN gaps (GAP_REFS); LOW when it has none.",
+    "allowed_levels": ["LOW", "MEDIUM"],
+    "note": "Work orders refuse RISK_LEVEL HIGH, so HIGH and CRITICAL candidates are reported, never selected."
+  },
+  "capability_priority_rank": { "CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3 },
+  "backlog_priority_rank": { "P0": 0, "CRITICAL": 0, "P1": 1, "HIGH": 1, "P2": 2, "MEDIUM": 2, "P3": 3, "LOW": 3 },
+  "ranking": ["capability priority", "backlog priority", "blocking power (open capabilities that depend on it, directly or indirectly)"],
+  "tie_rule": "AMBIGUOUS: list the tied candidates and stop for a human decision. Never break a tie by ID order.",
+  "area_directories": {
+    "SI": ["services/self-development/src/phase5/"],
+    "ERR": ["services/self-development/src/phase5/"],
+    "MEM": ["services/self-development/src/phase5/"],
+    "GAP": ["services/self-development/src/phase5/"],
+    "PRI": ["services/self-development/src/phase5/"],
+    "PI": ["services/self-development/src/phase5/"],
+    "AGT": ["services/self-development/src/phase5/"],
+    "MSN": ["services/self-development/src/phase5/"],
+    "OPS": ["services/self-development/src/phase5/"],
+    "MP": ["services/self-development/src/phase5/"],
+    "UX": ["packages/ui/src/", "apps/web/app/"]
+  },
+  "estimated_cost": "The work order budget ceiling (maxModelCalls, maxCostUsd). No model is called to estimate it."
+}

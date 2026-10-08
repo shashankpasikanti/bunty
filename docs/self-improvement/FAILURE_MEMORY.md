@@ -1,6 +1,6 @@
 # Failure Memory (CAP-SI-002)
 
-Status: ARCHITECTURE DEFINED. Children CAP-MEM-FAIL-001 to CAP-MEM-FAIL-003 are `PLANNED`.
+Status: ARCHITECTURE DEFINED. CAP-MEM-FAIL-001 is `IMPLEMENTED` (SECURITY_VERIFIED) in `services/self-development/src/phase5/failure-patterns.ts`; CAP-MEM-FAIL-002 and CAP-MEM-FAIL-003 are `PLANNED`.
 Last updated: 2026-10-08
 
 Failure memory lets BUNTY reuse what it learned from earlier failures, but only after proving the lesson applies. Its documentation foundation already exists: [`docs/roadmap/BUNTY_LESSONS_LEARNED.json`](../roadmap/BUNTY_LESSONS_LEARNED.json) (LESSON-001 to LESSON-013). Nothing consumes it at runtime yet.

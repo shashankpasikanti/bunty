@@ -1,0 +1,237 @@
+import { createHash } from "node:crypto";
+import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
+import type { BuntyErrorClass } from "../../../../packages/errors/src/index.js";
+import type { EngineeringErrorRecord } from "../../../engineering-executor/src/types.js";
+
+/** Phase 5 failure classes (docs/self-improvement/ERROR_INTELLIGENCE.md). */
+export const FAILURE_CLASSES = [
+  "CODE_DEFECT",
+  "TEST_DEFECT",
+  "HARNESS_DEFECT",
+  "CONTRACT_DEFECT",
+  "MODEL_DEFECT",
+  "CONTEXT_DEFECT",
+  "DEPENDENCY_FAILURE",
+  "RESOURCE_EXHAUSTION",
+  "TIMEOUT",
+  "NETWORK_FAILURE",
+  "AUTH_FAILURE",
+  "POLICY_DENIAL",
+  "SECURITY_EVENT",
+  "DATA_QUALITY",
+  "EXTERNAL_PROVIDER",
+  "CONFIGURATION",
+  "ENVIRONMENT",
+  "UNKNOWN",
+] as const;
+export type FailureClass = (typeof FAILURE_CLASSES)[number];
+
+export const FAILURE_LAYERS = [
+  "MODEL",
+  "PROMPT",
+  "CONTEXT",
+  "EXECUTOR",
+  "VERIFIER",
+  "REVIEW",
+  "APPROVAL",
+  "ORCHESTRATOR",
+  "SANDBOX",
+  "HOST",
+  "CLI",
+  "STORAGE",
+  "NETWORK",
+  "PROVIDER",
+  "POLICY",
+  "TEST_SUITE",
+  "PRODUCT_CODE",
+] as const;
+export type FailureLayer = (typeof FAILURE_LAYERS)[number];
+
+export const ROOT_CAUSE_STATUSES = ["UNKNOWN", "SUSPECTED", "REPRODUCED", "PROVEN", "REMEDIATED", "VERIFIED"] as const;
+export type RootCauseStatus = (typeof ROOT_CAUSE_STATUSES)[number];
+
+export interface FailureRecord {
+  readonly ERROR_ID: BuntyId<"ERR">;
+  readonly INCIDENT_ID: BuntyId<"INC">;
+  readonly MISSION_ID?: BuntyId<"MSN">;
+  readonly WORK_ID?: BuntyId<"WORK">;
+  readonly RUN_ID?: BuntyId<"RUN">;
+  readonly PROJECT_ID: BuntyId<"PRJ">;
+  readonly CLASS: FailureClass;
+  readonly LAYER: FailureLayer;
+  readonly ROOT_CAUSE_STATUS: RootCauseStatus;
+  readonly SUMMARY: string;
+  readonly EVIDENCE: readonly string[];
+  readonly RELATED_FAILURES: readonly BuntyId<"ERR">[];
+  readonly KNOWN_PATTERN?: BuntyId<"PAT">;
+  readonly RETRY_SAFE: boolean;
+  readonly ROLLBACK_REQUIRED: boolean;
+  readonly HUMAN_REQUIRED: boolean;
+  readonly RECOVERY_ACTION: string;
+  readonly NEXT_ACTION: string;
+  readonly LESSON_ID?: string;
+}
+
+const BUNTY_ERROR_CLASS_MAP: Readonly<Record<BuntyErrorClass, FailureClass>> = {
+  USER_INPUT: "DATA_QUALITY",
+  VALIDATION: "DATA_QUALITY",
+  AUTH: "AUTH_FAILURE",
+  PERMISSION: "AUTH_FAILURE",
+  POLICY: "POLICY_DENIAL",
+  NOT_FOUND: "CONFIGURATION",
+  CONFLICT: "CONFIGURATION",
+  DEPENDENCY: "DEPENDENCY_FAILURE",
+  MODEL: "EXTERNAL_PROVIDER",
+  TOOL: "HARNESS_DEFECT",
+  INTERNAL: "HARNESS_DEFECT",
+  TIMEOUT: "TIMEOUT",
+  RATE_LIMIT: "EXTERNAL_PROVIDER",
+  INTEGRATION: "EXTERNAL_PROVIDER",
+  DATABASE: "DEPENDENCY_FAILURE",
+  NETWORK: "NETWORK_FAILURE",
+  SECURITY: "SECURITY_EVENT",
+  UNKNOWN: "UNKNOWN",
+};
+
+/** Maps, never rewrites, the H1-E operational error class. A MODEL error with evidence of wrong output is MODEL_DEFECT. */
+export function classifyBuntyError(errorClass: BuntyErrorClass, options: { readonly wrongModelOutput?: boolean } = {}): FailureClass {
+  if (errorClass === "MODEL" && options.wrongModelOutput) return "MODEL_DEFECT";
+  return BUNTY_ERROR_CLASS_MAP[errorClass] ?? "UNKNOWN";
+}
+
+/** Executor test failures: introduced by the patch counts against the code; present at baseline never does. */
+export function classifyExecutorError(record: Pick<EngineeringErrorRecord, "introducedByCurrentPatch" | "status">): { readonly CLASS: FailureClass; readonly LAYER: FailureLayer; readonly ROOT_CAUSE_STATUS: RootCauseStatus } {
+  if (record.introducedByCurrentPatch) return { CLASS: "CODE_DEFECT", LAYER: "PRODUCT_CODE", ROOT_CAUSE_STATUS: "SUSPECTED" };
+  return { CLASS: record.status === "EXISTING" ? "ENVIRONMENT" : "TEST_DEFECT", LAYER: "TEST_SUITE", ROOT_CAUSE_STATUS: "SUSPECTED" };
+}
+
+/** Failure codes raised by the self-development orchestrator and the CONTINUE controller. */
+export const CONTROLLER_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: FailureClass; readonly LAYER: FailureLayer }>> = {
+  ENVIRONMENT_RESOURCE_BLOCKED: { CLASS: "RESOURCE_EXHAUSTION", LAYER: "HOST" },
+  REGISTRY_UNREADABLE: { CLASS: "CONFIGURATION", LAYER: "STORAGE" },
+  REGISTRY_CONTRACT_INVALID: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  MISSION_STATE_MISMATCH: { CLASS: "CONTRACT_DEFECT", LAYER: "STORAGE" },
+  LEDGER_TAMPERED: { CLASS: "SECURITY_EVENT", LAYER: "STORAGE" },
+  PROJECT_NOT_ALLOWED: { CLASS: "POLICY_DENIAL", LAYER: "POLICY" },
+  NEEDS_APPROVED_SCOPE_CHANGE: { CLASS: "POLICY_DENIAL", LAYER: "POLICY" },
+  APPROVER_NOT_HUMAN: { CLASS: "POLICY_DENIAL", LAYER: "APPROVAL" },
+  WORK_REFUSED: { CLASS: "POLICY_DENIAL", LAYER: "ORCHESTRATOR" },
+  WORK_REJECTED: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  ACCEPTANCE_CONTRACT_REFUSED: { CLASS: "CONTRACT_DEFECT", LAYER: "VERIFIER" },
+  PATH_REJECTED: { CLASS: "MODEL_DEFECT", LAYER: "MODEL" },
+  PATCH_REFUSED: { CLASS: "SECURITY_EVENT", LAYER: "EXECUTOR" },
+  VALIDATION_REFUSED: { CLASS: "HARNESS_DEFECT", LAYER: "VERIFIER" },
+  CONTEXT_INSUFFICIENT: { CLASS: "CONTEXT_DEFECT", LAYER: "CONTEXT" },
+  TEST_FAILED: { CLASS: "TEST_DEFECT", LAYER: "TEST_SUITE" },
+};
+
+export function classifyControllerFailure(code: string): { readonly CLASS: FailureClass; readonly LAYER: FailureLayer } {
+  return CONTROLLER_FAILURE_MAP[code] ?? { CLASS: "UNKNOWN", LAYER: "ORCHESTRATOR" };
+}
+
+export interface RetryContext {
+  readonly boundaryCrossed?: boolean;
+  readonly repeatedSignatures?: boolean;
+  readonly budgetExhausted?: boolean;
+  readonly partialWritesOutsideWorktree?: boolean;
+}
+
+export interface RetryDecision {
+  readonly RETRY_SAFE: boolean;
+  readonly ROLLBACK_REQUIRED: boolean;
+  readonly HUMAN_REQUIRED: boolean;
+  readonly reason: string;
+}
+
+const RETRYABLE_CLASSES: readonly FailureClass[] = ["TIMEOUT", "NETWORK_FAILURE", "EXTERNAL_PROVIDER"];
+const HUMAN_CLASSES: readonly FailureClass[] = ["SECURITY_EVENT", "POLICY_DENIAL", "AUTH_FAILURE", "UNKNOWN"];
+
+/** Only adds stops on top of anti-thrashing and the work order budgets; it never permits what they refuse. */
+export function retrySafety(failureClass: FailureClass, context: RetryContext = {}): RetryDecision {
+  const rollback = context.partialWritesOutsideWorktree === true;
+  if (context.boundaryCrossed) return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: true, reason: "protected boundary crossed" };
+  if (context.repeatedSignatures) return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: true, reason: "same failure signatures as the previous attempt" };
+  if (context.budgetExhausted) return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: true, reason: "repair or model budget exhausted" };
+  if (HUMAN_CLASSES.includes(failureClass)) return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: true, reason: `${failureClass} requires a human` };
+  if (failureClass === "RESOURCE_EXHAUSTION") return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: false, reason: "retry only after the resource preflight passes" };
+  if (RETRYABLE_CLASSES.includes(failureClass) && !rollback) return { RETRY_SAFE: true, ROLLBACK_REQUIRED: false, HUMAN_REQUIRED: false, reason: "transient failure; retry with backoff within budget" };
+  return { RETRY_SAFE: false, ROLLBACK_REQUIRED: rollback, HUMAN_REQUIRED: true, reason: `${failureClass} needs a remediation before the same work is retried` };
+}
+
+/** Project IDs are catalog names (PRJ-BUNTY, PRJ-PHASE1000), not hashed instance IDs. */
+export function isProjectId(value: unknown): value is BuntyId<"PRJ"> {
+  return typeof value === "string" && /^PRJ-[A-Z0-9]+(-[A-Z0-9]+)*$/.test(value);
+}
+
+const seedHash = (parts: readonly unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+export function incidentIdFor(projectId: string, sourceKey: string): BuntyId<"INC"> {
+  return createBuntyId("INC", seedHash(["INC", projectId, sourceKey]));
+}
+
+export function errorIdFor(projectId: string, sourceKey: string, code: string): BuntyId<"ERR"> {
+  return createBuntyId("ERR", seedHash(["ERR", projectId, sourceKey, code]));
+}
+
+export interface FailureInput {
+  readonly projectId: BuntyId<"PRJ">;
+  readonly sourceKey: string;
+  readonly code: string;
+  readonly summary: string;
+  readonly evidence?: readonly string[];
+  readonly missionId?: BuntyId<"MSN">;
+  readonly workId?: BuntyId<"WORK">;
+  readonly runId?: BuntyId<"RUN">;
+  readonly classification?: { readonly CLASS: FailureClass; readonly LAYER: FailureLayer };
+  readonly rootCauseStatus?: RootCauseStatus;
+  readonly retryContext?: RetryContext;
+  readonly nextAction?: string;
+}
+
+/** Builds a classified failure record with deterministic ERROR_ID and INCIDENT_ID. */
+export function buildFailureRecord(input: FailureInput): FailureRecord {
+  const classification = input.classification ?? classifyControllerFailure(input.code);
+  const retry = retrySafety(classification.CLASS, input.retryContext);
+  const nextAction = input.nextAction ?? (retry.HUMAN_REQUIRED ? `Human review required: ${retry.reason}.` : retry.RETRY_SAFE ? "Retry within the remaining budget." : `Resolve before retrying: ${retry.reason}.`);
+  return {
+    ERROR_ID: errorIdFor(input.projectId, input.sourceKey, input.code),
+    INCIDENT_ID: incidentIdFor(input.projectId, input.sourceKey),
+    ...(input.missionId ? { MISSION_ID: input.missionId } : {}),
+    ...(input.workId ? { WORK_ID: input.workId } : {}),
+    ...(input.runId ? { RUN_ID: input.runId } : {}),
+    PROJECT_ID: input.projectId,
+    CLASS: classification.CLASS,
+    LAYER: classification.LAYER,
+    ROOT_CAUSE_STATUS: input.rootCauseStatus ?? (classification.CLASS === "UNKNOWN" ? "UNKNOWN" : "SUSPECTED"),
+    SUMMARY: input.summary.slice(0, 400),
+    EVIDENCE: [...(input.evidence ?? [])],
+    RELATED_FAILURES: [],
+    RETRY_SAFE: retry.RETRY_SAFE,
+    ROLLBACK_REQUIRED: retry.ROLLBACK_REQUIRED,
+    HUMAN_REQUIRED: retry.HUMAN_REQUIRED,
+    RECOVERY_ACTION: retry.reason,
+    NEXT_ACTION: nextAction,
+  };
+}
+
+/** Fails closed on any missing or out-of-vocabulary field. */
+export function validateFailureRecord(record: FailureRecord): readonly string[] {
+  const issues: string[] = [];
+  const idOf = (value: unknown, prefix: string) => typeof value === "string" && isBuntyId(value) && value.startsWith(`${prefix}-`);
+  if (!idOf(record.ERROR_ID, "ERR")) issues.push("ERROR_ID is malformed.");
+  if (!idOf(record.INCIDENT_ID, "INC")) issues.push("INCIDENT_ID is malformed.");
+  if (!isProjectId(record.PROJECT_ID)) issues.push("PROJECT_ID is malformed.");
+  if (record.MISSION_ID !== undefined && !idOf(record.MISSION_ID, "MSN")) issues.push("MISSION_ID is malformed.");
+  if (record.WORK_ID !== undefined && !idOf(record.WORK_ID, "WORK")) issues.push("WORK_ID is malformed.");
+  if (record.RUN_ID !== undefined && !idOf(record.RUN_ID, "RUN")) issues.push("RUN_ID is malformed.");
+  if (!FAILURE_CLASSES.includes(record.CLASS)) issues.push("CLASS is not a Phase 5 failure class.");
+  if (!FAILURE_LAYERS.includes(record.LAYER)) issues.push("LAYER is not a known layer.");
+  if (!ROOT_CAUSE_STATUSES.includes(record.ROOT_CAUSE_STATUS)) issues.push("ROOT_CAUSE_STATUS is invalid.");
+  if (typeof record.SUMMARY !== "string" || record.SUMMARY.trim() === "") issues.push("SUMMARY is required.");
+  if (!Array.isArray(record.EVIDENCE)) issues.push("EVIDENCE must be a list.");
+  for (const flag of ["RETRY_SAFE", "ROLLBACK_REQUIRED", "HUMAN_REQUIRED"] as const) if (typeof record[flag] !== "boolean") issues.push(`${flag} must be boolean.`);
+  if (record.RETRY_SAFE && record.HUMAN_REQUIRED) issues.push("A failure cannot be both RETRY_SAFE and HUMAN_REQUIRED.");
+  if (["SECURITY_EVENT", "POLICY_DENIAL"].includes(record.CLASS) && (record.RETRY_SAFE || !record.HUMAN_REQUIRED)) issues.push(`${record.CLASS} must require a human and must not be retry-safe.`);
+  if (typeof record.NEXT_ACTION !== "string" || record.NEXT_ACTION.trim() === "") issues.push("NEXT_ACTION is required.");
+  return issues;
+}

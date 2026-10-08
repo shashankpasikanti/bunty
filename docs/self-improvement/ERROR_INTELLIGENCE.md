@@ -1,6 +1,6 @@
 # Error Intelligence (CAP-SI-001)
 
-Status: ARCHITECTURE DEFINED. Children CAP-ERR-001 to CAP-ERR-005 are `PLANNED`.
+Status: ARCHITECTURE DEFINED. CAP-ERR-001 and CAP-ERR-002 are `IMPLEMENTED` (SECURITY_VERIFIED) in `services/self-development/src/phase5/error-intelligence.ts` and `incident-registry.ts`; CAP-ERR-003 to CAP-ERR-005 are `PLANNED`.
 Last updated: 2026-10-08
 
 Error intelligence turns every failure BUNTY meets into a classified, evidenced incident with a safe next step. It builds on what exists and replaces none of it:

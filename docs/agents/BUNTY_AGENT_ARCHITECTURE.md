@@ -1,6 +1,6 @@
 # BUNTY Agent Architecture
 
-Status: DESIGNED ONLY. No runtime agent exists. Capabilities CAP-AGT-001 to CAP-AGT-012 are `PLANNED`.
+Status: No runtime agent exists and zero agents are registered. CAP-AGT-001 (agent record schema) and CAP-AGT-002 (role model) are `IMPLEMENTED` (SECURITY_VERIFIED) in `services/self-development/src/phase5/agent-registry.ts` and `role-model.ts`; CAP-AGT-003 to CAP-AGT-012 are `PLANNED`.
 Last updated: 2026-10-08
 
 BUNTY will run work through specialised agents, each bound to one role, one project and one mission at a time, under the same governance that certified Phase 4. This document fixes identities, roles, permissions and boundaries before any agent is built.

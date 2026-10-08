@@ -1,0 +1,682 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
+import { engineeringProjects } from "../../../engineering-executor/src/project-registry.js";
+import { ledgerPath, readLedger, verifyLedger } from "../audit-ledger.js";
+import { scopeViolation } from "../protected-boundary.js";
+import type { WorkOrder } from "../work-order.js";
+import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
+import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
+import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, capabilityDoneLabel, createMission, linkWorkOrder, transitionMission, validateMission, type ExecutionPath, type Mission, type MissionLevel, type MissionStatus } from "./mission-contract.js";
+import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
+
+export const CANONICAL_REGISTRY_PATHS = {
+  currentState: "docs/status/BUNTY_CURRENT_STATE.json",
+  capabilities: "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json",
+  backlog: "docs/roadmap/BUNTY_BACKLOG.json",
+  gaps: "docs/roadmap/BUNTY_GAP_REGISTER.json",
+  projects: "docs/roadmap/BUNTY_PROJECT_REGISTRY.json",
+  policy: "docs/self-improvement/BUNTY_CONTINUE_POLICY.json",
+} as const;
+
+export interface CapabilityRecord {
+  readonly CAPABILITY_ID: string;
+  readonly NAME: string;
+  readonly AREA: string;
+  readonly STATUS: string;
+  readonly VERIFICATION_LEVEL: string;
+  readonly PRIORITY: string;
+  readonly DEPENDS_ON: readonly string[];
+  readonly BACKLOG_REFS: readonly string[];
+  readonly GAP_REFS: readonly string[];
+}
+
+export interface BacklogItem {
+  readonly ID: string;
+  readonly TITLE: string;
+  readonly STATUS: string;
+  readonly PRIORITY: string;
+  readonly CAPABILITY_REFS: readonly string[];
+  readonly REQUIRES_FROZEN_CHANGE?: string;
+}
+
+export interface GapRecord {
+  readonly GAP_ID: string;
+  readonly SEVERITY: string;
+  readonly STATUS: string;
+}
+
+export interface ProjectRecord {
+  readonly PROJECT_ID: string;
+  readonly RUNTIME_PROJECT_ID?: string;
+  readonly STATUS: string;
+}
+
+export interface ContinuePolicy {
+  readonly project_id: BuntyId<"PRJ">;
+  readonly runtime_project_id: BuntyId<"PRJ">;
+  readonly phase_gate: { readonly allowed_phase: string; readonly require_self_build_ready: string; readonly allowed_phase5_statuses: readonly string[] };
+  readonly allowed_backlog_prefixes: readonly string[];
+  readonly eligible_backlog_statuses: readonly string[];
+  readonly excluded_capability_statuses: readonly string[];
+  readonly frozen_change_flag: "REQUIRES_FROZEN_CHANGE";
+  readonly dependency_satisfied: { readonly minimum_verification_level: string; readonly or_statuses: readonly string[] };
+  readonly verification_level_order: readonly string[];
+  readonly risk: { readonly allowed_levels: readonly string[] };
+  readonly capability_priority_rank: Readonly<Record<string, number>>;
+  readonly backlog_priority_rank: Readonly<Record<string, number>>;
+  readonly area_directories: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface CanonicalRegistries {
+  readonly currentState: { readonly phase4_self_development?: { readonly self_build_ready?: string }; readonly phase5_self_improvement?: { readonly status?: string } };
+  readonly capabilities: readonly CapabilityRecord[];
+  readonly backlog: readonly BacklogItem[];
+  readonly gaps: readonly GapRecord[];
+  readonly projects: readonly ProjectRecord[];
+  readonly policy: ContinuePolicy;
+  /** sha256 over the canonical files (line endings normalised); identical registries give identical MISSION_IDs. */
+  readonly hash: string;
+}
+
+export class ControllerError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+    this.name = "ControllerError";
+  }
+}
+
+/** Reads the canonical registries. Never writes them: the controller has no API that changes registry status. */
+export function loadCanonicalRegistries(root: string): CanonicalRegistries {
+  const texts: Record<string, string> = {};
+  for (const [key, path] of Object.entries(CANONICAL_REGISTRY_PATHS)) {
+    try {
+      texts[key] = readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
+    } catch {
+      throw new ControllerError("REGISTRY_UNREADABLE", `Canonical registry ${path} cannot be read.`);
+    }
+  }
+  const parse = (key: keyof typeof CANONICAL_REGISTRY_PATHS) => {
+    try {
+      return JSON.parse(texts[key] ?? "") as Record<string, unknown>;
+    } catch {
+      throw new ControllerError("REGISTRY_UNREADABLE", `Canonical registry ${CANONICAL_REGISTRY_PATHS[key]} is not valid JSON.`);
+    }
+  };
+  const capabilities = parse("capabilities").capabilities;
+  const backlog = parse("backlog").items;
+  const gaps = parse("gaps").gaps;
+  const projects = parse("projects").projects;
+  const policy = parse("policy") as unknown as ContinuePolicy;
+  if (!Array.isArray(capabilities) || !Array.isArray(backlog) || !Array.isArray(gaps) || !Array.isArray(projects)) throw new ControllerError("REGISTRY_CONTRACT_INVALID", "A canonical registry is missing its record list.");
+  if (!isProjectId(policy.project_id) || !isProjectId(policy.runtime_project_id) || !policy.phase_gate || !Array.isArray(policy.allowed_backlog_prefixes)) throw new ControllerError("REGISTRY_CONTRACT_INVALID", "BUNTY_CONTINUE_POLICY.json is incomplete.");
+  const hash = createHash("sha256");
+  for (const key of Object.keys(CANONICAL_REGISTRY_PATHS)) hash.update(`${key}\n${texts[key]}\n`);
+  return { currentState: parse("currentState"), capabilities, backlog, gaps, projects, policy, hash: hash.digest("hex") };
+}
+
+export interface Candidate {
+  readonly capability: CapabilityRecord;
+  readonly backlog: BacklogItem;
+  readonly capabilityRank: number;
+  readonly backlogRank: number;
+  readonly blockingPower: number;
+  readonly risk: MissionLevel;
+  readonly executionPath: ExecutionPath;
+  readonly executionReasons: readonly string[];
+  readonly expectedScope: readonly string[];
+}
+
+export interface Exclusion {
+  readonly id: string;
+  readonly reason: string;
+}
+
+export type SelectionResult =
+  | { readonly kind: "SELECTED"; readonly candidate: Candidate; readonly whySelected: string; readonly considered: readonly Candidate[]; readonly excluded: readonly Exclusion[]; readonly humanDecisions: readonly Exclusion[] }
+  | { readonly kind: "AMBIGUOUS"; readonly tied: readonly Candidate[]; readonly considered: readonly Candidate[]; readonly excluded: readonly Exclusion[]; readonly humanDecisions: readonly Exclusion[] }
+  | { readonly kind: "NONE"; readonly reason: string; readonly excluded: readonly Exclusion[]; readonly humanDecisions: readonly Exclusion[] }
+  | { readonly kind: "REFUSED"; readonly code: string; readonly reason: string };
+
+const RISK_ORDER: readonly MissionLevel[] = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+
+function riskFor(capability: CapabilityRecord, gaps: readonly GapRecord[]): MissionLevel {
+  const levels = capability.GAP_REFS.map((id) => gaps.find((gap) => gap.GAP_ID === id)).filter((gap): gap is GapRecord => gap !== undefined && gap.STATUS === "OPEN").map((gap) => RISK_ORDER.indexOf(gap.SEVERITY as MissionLevel));
+  if (levels.some((level) => level < 0)) return "CRITICAL";
+  return RISK_ORDER[Math.max(0, ...levels)] ?? "CRITICAL";
+}
+
+export function dependencySatisfied(dependency: CapabilityRecord | undefined, policy: ContinuePolicy): boolean {
+  if (!dependency) return false;
+  if (policy.dependency_satisfied.or_statuses.includes(dependency.STATUS)) return true;
+  const order = policy.verification_level_order;
+  const level = order.indexOf(dependency.VERIFICATION_LEVEL);
+  return level >= 0 && level >= order.indexOf(policy.dependency_satisfied.minimum_verification_level);
+}
+
+/** Number of open capabilities that depend on this one, directly or through other capabilities. */
+export function blockingPower(capabilityId: string, capabilities: readonly CapabilityRecord[], policy: ContinuePolicy): number {
+  const closed = new Set(["PROVEN", "COMPLETE", "REJECTED", ...policy.dependency_satisfied.or_statuses]);
+  const seen = new Set<string>();
+  const queue = [capabilityId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const dependent of capabilities.filter((item) => item.DEPENDS_ON.includes(current))) {
+      if (seen.has(dependent.CAPABILITY_ID) || closed.has(dependent.STATUS)) continue;
+      seen.add(dependent.CAPABILITY_ID);
+      queue.push(dependent.CAPABILITY_ID);
+    }
+  }
+  seen.delete(capabilityId);
+  return seen.size;
+}
+
+/** Whether the certified engine may change the candidate's directories today (protected boundary + runtime feature scope). */
+export function engineExecutability(root: string, area: string, policy: ContinuePolicy): { readonly path: ExecutionPath; readonly reasons: readonly string[]; readonly scope: readonly string[] } {
+  const scope = policy.area_directories[area] ?? [];
+  if (scope.length === 0) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`Area ${area} has no mapped directory in the continue policy.`], scope };
+  const runtime = engineeringProjects(root).find((project) => project.id === policy.runtime_project_id);
+  if (!runtime) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`${policy.runtime_project_id} is not registered for the engineering executor.`], scope };
+  const reasons: string[] = [];
+  for (const directory of scope) {
+    const violation = scopeViolation(directory);
+    if (violation) reasons.push(violation);
+    if (!runtime.profile.featureScope.sourceDirectories.some((allowed) => directory.startsWith(allowed))) reasons.push(`${directory} is outside the ${runtime.id} feature scope.`);
+  }
+  return { path: reasons.length > 0 ? "NEEDS_APPROVED_SCOPE_CHANGE" : "SELF_DEV_ENGINE", reasons, scope };
+}
+
+/** Deterministic, read-only selection of the next PRJ-BUNTY mission from the canonical registries. */
+export function selectNextMission(registries: CanonicalRegistries, options: { readonly root: string; readonly projectId: string }): SelectionResult {
+  const { policy } = registries;
+  if (options.projectId !== policy.project_id) return { kind: "REFUSED", code: "PROJECT_NOT_ALLOWED", reason: `CONTINUE acts on ${policy.project_id} only; ${options.projectId} was refused.` };
+  const project = registries.projects.find((item) => item.PROJECT_ID === policy.project_id);
+  if (!project || project.STATUS !== "ACTIVE" || project.RUNTIME_PROJECT_ID !== policy.runtime_project_id) return { kind: "REFUSED", code: "REGISTRY_CONTRACT_INVALID", reason: `${policy.project_id} is not ACTIVE with runtime project ${policy.runtime_project_id} in the project registry.` };
+  if (registries.currentState.phase4_self_development?.self_build_ready !== policy.phase_gate.require_self_build_ready) return { kind: "REFUSED", code: "REGISTRY_CONTRACT_INVALID", reason: "Current state does not record SELF_BUILD_READY = YES." };
+  const phase5 = registries.currentState.phase5_self_improvement?.status ?? "";
+  if (!policy.phase_gate.allowed_phase5_statuses.includes(phase5)) return { kind: "REFUSED", code: "REGISTRY_CONTRACT_INVALID", reason: `Phase 5 status ${phase5 || "missing"} is not an allowed phase for CONTINUE.` };
+
+  const excluded: Exclusion[] = [];
+  const humanDecisions: Exclusion[] = [];
+  const considered: Candidate[] = [];
+  const byId = new Map(registries.capabilities.map((capability) => [capability.CAPABILITY_ID, capability]));
+  for (const item of registries.backlog) {
+    if (!policy.allowed_backlog_prefixes.some((prefix) => item.ID.startsWith(prefix))) continue;
+    if (item[policy.frozen_change_flag] === "YES") {
+      if (policy.eligible_backlog_statuses.includes(item.STATUS)) humanDecisions.push({ id: item.ID, reason: `Requires an approved frozen-executor change (${item.TITLE}); a human decision, never selected automatically.` });
+      continue;
+    }
+    if (!policy.eligible_backlog_statuses.includes(item.STATUS)) continue;
+    const backlogRank = policy.backlog_priority_rank[item.PRIORITY];
+    if (backlogRank === undefined) {
+      excluded.push({ id: item.ID, reason: `Backlog priority ${item.PRIORITY} is not ranked by the policy.` });
+      continue;
+    }
+    for (const capabilityId of item.CAPABILITY_REFS) {
+      const capability = byId.get(capabilityId);
+      const key = `${capabilityId} via ${item.ID}`;
+      if (!capability) {
+        excluded.push({ id: key, reason: "Capability is not in the registry." });
+        continue;
+      }
+      if (policy.excluded_capability_statuses.includes(capability.STATUS)) {
+        excluded.push({ id: key, reason: `Capability status ${capability.STATUS} is excluded.` });
+        continue;
+      }
+      const unmet = capability.DEPENDS_ON.filter((dependency) => !dependencySatisfied(byId.get(dependency), policy));
+      if (unmet.length > 0) {
+        excluded.push({ id: key, reason: `Dependencies not satisfied: ${unmet.map((id) => `${id} (${byId.get(id)?.STATUS ?? "MISSING"}/${byId.get(id)?.VERIFICATION_LEVEL ?? "NONE"})`).join(", ")}.` });
+        continue;
+      }
+      const risk = riskFor(capability, registries.gaps);
+      if (!policy.risk.allowed_levels.includes(risk)) {
+        excluded.push({ id: key, reason: `Risk ${risk} is outside the risk policy.` });
+        continue;
+      }
+      const capabilityRank = policy.capability_priority_rank[capability.PRIORITY];
+      if (capabilityRank === undefined) {
+        excluded.push({ id: key, reason: `Capability priority ${capability.PRIORITY} is not ranked by the policy.` });
+        continue;
+      }
+      const executability = engineExecutability(options.root, capability.AREA, policy);
+      considered.push({ capability, backlog: item, capabilityRank, backlogRank, blockingPower: blockingPower(capability.CAPABILITY_ID, registries.capabilities, policy), risk, executionPath: executability.path, executionReasons: executability.reasons, expectedScope: executability.scope });
+    }
+  }
+  if (considered.length === 0) return { kind: "NONE", reason: "No eligible candidate: every Phase 5 backlog capability is excluded, blocked by dependencies or needs a human decision.", excluded, humanDecisions };
+  const compare = (a: Candidate, b: Candidate) => a.capabilityRank - b.capabilityRank || a.backlogRank - b.backlogRank || b.blockingPower - a.blockingPower;
+  const ranked = [...considered].sort(compare);
+  const best = ranked[0]!;
+  const tied = ranked.filter((candidate) => compare(candidate, best) === 0);
+  if (tied.length > 1) return { kind: "AMBIGUOUS", tied, considered: ranked, excluded, humanDecisions };
+  const runnerUp = ranked[1];
+  const whySelected = [
+    `Highest-ranked of ${considered.length} eligible candidate(s): capability priority ${best.capability.PRIORITY}, backlog ${best.backlog.ID} priority ${best.backlog.PRIORITY}, unblocks ${best.blockingPower} open capabilit${best.blockingPower === 1 ? "y" : "ies"}.`,
+    best.capability.DEPENDS_ON.length > 0 ? `Dependencies satisfied: ${best.capability.DEPENDS_ON.join(", ")}.` : "No dependencies.",
+    runnerUp ? `Next best: ${runnerUp.capability.CAPABILITY_ID} (priority ${runnerUp.capability.PRIORITY}, backlog ${runnerUp.backlog.PRIORITY}, unblocks ${runnerUp.blockingPower}).` : "",
+  ].filter(Boolean).join(" ");
+  return { kind: "SELECTED", candidate: best, whySelected, considered: ranked, excluded, humanDecisions };
+}
+
+export function missionFromCandidate(candidate: Candidate, whySelected: string, registries: CanonicalRegistries, createdAt: string): Mission {
+  return createMission({
+    projectId: registries.policy.project_id,
+    runtimeProjectId: registries.policy.runtime_project_id,
+    capabilityId: candidate.capability.CAPABILITY_ID,
+    backlogId: candidate.backlog.ID,
+    goal: `${candidate.capability.NAME} (${candidate.capability.CAPABILITY_ID}) for backlog ${candidate.backlog.ID}: ${candidate.backlog.TITLE}`,
+    why: whySelected,
+    priority: (["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(candidate.capability.PRIORITY) ? candidate.capability.PRIORITY : "LOW") as MissionLevel,
+    risk: candidate.risk,
+    riskRefs: candidate.capability.GAP_REFS,
+    dependencies: candidate.capability.DEPENDS_ON,
+    expectedScope: candidate.expectedScope,
+    executionPath: candidate.executionPath,
+    registryHash: registries.hash,
+    createdAt,
+  });
+}
+
+export interface ControllerContext {
+  readonly root: string;
+  readonly projectId?: string;
+  readonly now?: () => string;
+}
+
+export interface FailureReport {
+  readonly ERROR_ID: string;
+  readonly INCIDENT_ID: string;
+  readonly MISSION_ID: string | null;
+  readonly WORK_ID: string | null;
+  readonly PROJECT_ID: string;
+  readonly CLASS: string;
+  readonly EVIDENCE: readonly string[];
+  readonly RETRY_SAFE: boolean;
+  readonly HUMAN_REQUIRED: boolean;
+  readonly NEXT_ACTION: string;
+}
+
+export type ControllerOutcome =
+  | { readonly kind: "PLANNED" | "RESUMED"; readonly mission: Mission; readonly state: MissionState; readonly selection?: SelectionResult }
+  | { readonly kind: "AMBIGUOUS" | "NONE" | "REQUIRES_REGISTRY_UPDATE"; readonly state: MissionState; readonly selection: SelectionResult | null; readonly message: string }
+  | { readonly kind: "REFUSED"; readonly failure: FailureReport; readonly message: string };
+
+const toReport = (record: FailureRecord): FailureReport => ({
+  ERROR_ID: record.ERROR_ID,
+  INCIDENT_ID: record.INCIDENT_ID,
+  MISSION_ID: record.MISSION_ID ?? null,
+  WORK_ID: record.WORK_ID ?? null,
+  PROJECT_ID: record.PROJECT_ID,
+  CLASS: record.CLASS,
+  EVIDENCE: record.EVIDENCE,
+  RETRY_SAFE: record.RETRY_SAFE,
+  HUMAN_REQUIRED: record.HUMAN_REQUIRED,
+  NEXT_ACTION: record.NEXT_ACTION,
+});
+
+/** Records a classified controller failure in the PRJ-BUNTY incident registry and returns the refusal. Never retries. */
+export function refuse(context: ControllerContext, code: string, message: string, ids: { readonly missionId?: BuntyId<"MSN">; readonly workId?: BuntyId<"WORK"> } = {}, evidence: readonly string[] = []): ControllerOutcome {
+  const projectId = loadPolicyProject(context.root);
+  const record = buildFailureRecord({
+    projectId,
+    sourceKey: `CONTROLLER:${code}:${ids.missionId ?? "NO-MISSION"}:${ids.workId ?? "NO-WORK"}:${createHash("sha256").update(message).digest("hex").slice(0, 16)}`,
+    code,
+    summary: message,
+    evidence: evidence.length > 0 ? evidence : [`artifacts/phase5/${projectId}/missions.jsonl`],
+    ...(ids.missionId ? { missionId: ids.missionId } : {}),
+    ...(ids.workId ? { workId: ids.workId } : {}),
+  });
+  new IncidentRegistry(context.root, projectId, context.now).record(incidentEntry(record, record.SUMMARY));
+  return { kind: "REFUSED", failure: toReport(record), message };
+}
+
+function loadPolicyProject(root: string): BuntyId<"PRJ"> {
+  try {
+    const policy = JSON.parse(readFileSync(join(root, CANONICAL_REGISTRY_PATHS.policy), "utf8")) as { project_id?: string };
+    if (isProjectId(policy.project_id)) return policy.project_id;
+  } catch {
+    // fall through to the fixed project
+  }
+  return "PRJ-BUNTY";
+}
+
+function openStore(context: ControllerContext): { readonly store: MissionStore; readonly state: MissionState } | { readonly refused: ControllerOutcome } {
+  const projectId = loadPolicyProject(context.root);
+  if (context.projectId !== undefined && context.projectId !== projectId) return { refused: refuse(context, "PROJECT_NOT_ALLOWED", `CONTINUE acts on ${projectId} only; ${context.projectId} was refused.`) };
+  const store = new MissionStore(context.root, projectId, context.now);
+  try {
+    const state = store.load();
+    if (state.CURRENT_MISSION) {
+      const issues = validateMission(state.CURRENT_MISSION);
+      if (issues.length > 0) return { refused: refuse(context, "MISSION_STATE_MISMATCH", `Stored mission ${state.CURRENT_MISSION.MISSION_ID} is invalid: ${issues.join(" ")}`, { missionId: state.CURRENT_MISSION.MISSION_ID }) };
+    }
+    return { store, state };
+  } catch (error) {
+    if (error instanceof MissionStateError) return { refused: refuse(context, error.code, error.message) };
+    throw error;
+  }
+}
+
+/**
+ * "BUNTY, continue.": resume the open mission, or select, persist and show the next one.
+ * It never executes anything; the mission waits for a human approval.
+ */
+export function continueMission(context: ControllerContext): ControllerOutcome {
+  const opened = openStore(context);
+  if ("refused" in opened) return opened.refused;
+  const { store, state } = opened;
+  if (state.CURRENT_MISSION && OPEN_MISSION_STATUSES.includes(state.CURRENT_MISSION.STATUS)) return { kind: "RESUMED", mission: state.CURRENT_MISSION, state };
+  let registries: CanonicalRegistries;
+  try {
+    registries = loadCanonicalRegistries(context.root);
+  } catch (error) {
+    if (error instanceof ControllerError) return refuse(context, error.code, error.message);
+    throw error;
+  }
+  const selection = selectNextMission(registries, { root: context.root, projectId: context.projectId ?? registries.policy.project_id });
+  if (selection.kind === "REFUSED") return refuse(context, selection.code, selection.reason);
+  if (selection.kind === "AMBIGUOUS") {
+    const message = `AMBIGUOUS: ${selection.tied.map((candidate) => `${candidate.capability.CAPABILITY_ID} (${candidate.backlog.ID})`).join(", ")} rank equally. A human must choose; CONTINUE stops.`;
+    const next = store.commit("SELECTION_AMBIGUOUS", { ...state, NEXT_RECOMMENDED_MISSION: null, PENDING_APPROVAL: { GATE: "MISSION_APPROVAL", REF: "AMBIGUOUS", ACTION: "Human decision: choose between the tied candidates by updating the recorded priorities." }, BLOCKERS: [message] });
+    return { kind: "AMBIGUOUS", state: next, selection, message };
+  }
+  if (selection.kind === "NONE") {
+    const next = store.commit("SELECTION_NONE", { ...state, NEXT_RECOMMENDED_MISSION: null, PENDING_APPROVAL: null, BLOCKERS: [selection.reason, ...selection.humanDecisions.map((item) => `${item.id}: ${item.reason}`)] });
+    return { kind: "NONE", state: next, selection, message: selection.reason };
+  }
+  const mission = missionFromCandidate(selection.candidate, selection.whySelected, registries, (context.now ?? (() => new Date().toISOString()))());
+  if (state.CLOSED_MISSIONS.includes(mission.MISSION_ID)) {
+    const message = `Mission ${mission.MISSION_ID} for ${mission.CAPABILITY_ID} was already closed and the canonical registries have not changed since. Update the capability, backlog and evidence records through the governed docs cycle before continuing.`;
+    return { kind: "REQUIRES_REGISTRY_UPDATE", state, selection, message };
+  }
+  const issues = validateMission(mission);
+  if (issues.length > 0) return refuse(context, "REGISTRY_CONTRACT_INVALID", `Selected mission is invalid: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  const next = store.commit(
+    "MISSION_PLANNED",
+    {
+      ...state,
+      CURRENT_MISSION: mission,
+      NEXT_RECOMMENDED_MISSION: { MISSION_ID: mission.MISSION_ID, CAPABILITY_ID: mission.CAPABILITY_ID, BACKLOG_ID: mission.BACKLOG_ID },
+      PENDING_APPROVAL: { GATE: "MISSION_APPROVAL", REF: mission.MISSION_ID, ACTION: mission.NEXT_ACTION },
+      BLOCKERS: mission.EXECUTION_PATH === "SELF_DEV_ENGINE" ? [] : [`NEEDS_APPROVED_SCOPE_CHANGE: ${selection.candidate.executionReasons.join(" ")}`],
+    },
+    {},
+    { registryHash: registries.hash, considered: selection.considered.map((candidate) => candidate.capability.CAPABILITY_ID) },
+  );
+  return { kind: "PLANNED", mission, state: next, selection };
+}
+
+export interface HumanActor {
+  readonly actor: string | undefined;
+  readonly authMode: string | undefined;
+}
+
+function humanCheck(context: ControllerContext, actor: HumanActor, missionId?: BuntyId<"MSN">): ControllerOutcome | undefined {
+  if (actor.authMode !== "development") return refuse(context, "APPROVER_NOT_HUMAN", "Refusing: set BUNTY_AUTH_MODE=development explicitly (production identity is fail-closed).", missionId ? { missionId } : {});
+  if (typeof actor.actor !== "string" || !/^USR-[A-Z0-9]{10,}$/.test(actor.actor) || !isBuntyId(actor.actor)) return refuse(context, "APPROVER_NOT_HUMAN", "A human USR-<ID> identity is required; BUNTY and service principals cannot approve, complete or cancel missions.", missionId ? { missionId } : {});
+  return undefined;
+}
+
+function currentMission(context: ControllerContext, missionId: string | undefined): { readonly store: MissionStore; readonly state: MissionState; readonly mission: Mission } | { readonly refused: ControllerOutcome } {
+  const opened = openStore(context);
+  if ("refused" in opened) return opened;
+  const mission = opened.state.CURRENT_MISSION;
+  if (!mission || mission.MISSION_ID !== missionId) return { refused: refuse(context, "MISSION_STATE_MISMATCH", `Mission ${missionId ?? "(none)"} is not the current mission (${mission?.MISSION_ID ?? "none"}).`) };
+  return { ...opened, mission };
+}
+
+export function draftPath(root: string, projectId: string, missionId: string): string {
+  return join(phase5Dir(root, projectId), "drafts", `${missionId}.work-order-input.json`);
+}
+
+/** Human approval of a planned mission. Writes an incomplete work-order input draft for the existing `self-dev plan`. */
+export function approveMission(context: ControllerContext, missionId: string | undefined, actor: HumanActor): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const denied = humanCheck(context, actor, mission.MISSION_ID);
+  if (denied) return denied;
+  if (mission.STATUS !== "PLANNED") return refuse(context, "MISSION_STATE_MISMATCH", `Mission ${mission.MISSION_ID} is ${mission.STATUS}; only a PLANNED mission can be approved.`, { missionId: mission.MISSION_ID });
+  if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") return refuse(context, "NEEDS_APPROVED_SCOPE_CHANGE", `Mission ${mission.MISSION_ID} targets ${mission.EXPECTED_SCOPE.join(", ")}, which the certified engine may not change today. Approve the scope change (P5-011) first; approval refused.`, { missionId: mission.MISSION_ID });
+  const draft = {
+    goal: mission.GOAL,
+    project: mission.RUNTIME_PROJECT_ID,
+    criteria: [],
+    scope: [...mission.EXPECTED_SCOPE],
+    tests: [],
+    prohibited: [],
+    maxFiles: 3,
+    maxRepairs: MISSION_DEFAULTS.maxRetries,
+    maxModelCalls: mission.MODEL_POLICY.maxModelCalls,
+    risk: mission.RISK.LEVEL === "LOW" ? "LOW" : "MEDIUM",
+  };
+  const path = draftPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
+  mkdirSync(join(phase5Dir(context.root, mission.PROJECT_ID), "drafts"), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(draft, null, 2)}\n`);
+  const approved = transitionMission(mission, "APPROVED", { actor: actor.actor, nextAction: `Fill in criteria and tests in ${path}, then run: node scripts/self-dev.mjs plan --as ${actor.actor} --input <draft>; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID} --work WORK-...` });
+  const next = store.commit("MISSION_APPROVED", { ...state, CURRENT_MISSION: approved, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: path, ACTION: approved.NEXT_ACTION }, BLOCKERS: [] }, {}, { approvedBy: actor.actor, draft: path });
+  return { kind: "RESUMED", mission: approved, state: next };
+}
+
+interface WorkOrderEvidence {
+  readonly order: WorkOrder;
+  readonly runIds: readonly BuntyId<"RUN">[];
+  readonly commit: { readonly COMMIT_ID: string; readonly BRANCH: string | null } | null;
+  readonly haltCode: string | null;
+  readonly verified: boolean;
+}
+
+const HALT_EVENTS = ["ENVIRONMENT_RESOURCE_BLOCKED", "WORK_REFUSED", "WORK_REJECTED", "ACCEPTANCE_CONTRACT_REFUSED", "PATH_REJECTED", "PATCH_REFUSED", "VALIDATION_REFUSED"];
+
+/** Reads a self-dev work order and its verified ledger. Read-only: the engine's artifacts are never modified. */
+export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEvidence | { readonly error: string } {
+  if (!isBuntyId(workId) || !workId.startsWith("WORK-")) return { error: "WORK_ID is malformed." };
+  const file = join(root, "artifacts", "self-dev", workId, "work-order.json");
+  if (!existsSync(file)) return { error: `${workId} was not planned by self-dev (no work-order.json).` };
+  const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
+  const entries = readLedger(ledgerPath(root, workId as BuntyId<"WORK">));
+  const verification = verifyLedger(entries);
+  if (!verification.valid) return { error: `Ledger for ${workId} failed verification at entry ${verification.brokenAt}: ${verification.reason}.` };
+  const runIds = [...new Set(entries.filter((entry) => entry.event === "EXECUTOR_RUN").map((entry) => (entry.data as { runId?: string }).runId).filter((id): id is string => typeof id === "string" && isBuntyId(id) && id.startsWith("RUN-")))] as BuntyId<"RUN">[];
+  const approved = entries.filter((entry) => entry.event === "DECISION_APPROVED").at(-1);
+  const approvedData = approved?.data as { COMMIT_ID?: string; acceptedBranch?: string } | undefined;
+  const commitId = approved?.ids.COMMIT_ID ?? approvedData?.COMMIT_ID;
+  const halt = entries.filter((entry) => HALT_EVENTS.includes(entry.event)).at(-1);
+  return {
+    order,
+    runIds,
+    commit: commitId ? { COMMIT_ID: commitId, BRANCH: approvedData?.acceptedBranch ?? null } : null,
+    haltCode: halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
+    verified: entries.some((entry) => entry.event === "VERIFIED"),
+  };
+}
+
+/** Links a work order that the existing `self-dev plan` created for the runtime project. */
+export function linkMissionWork(context: ControllerContext, missionId: string | undefined, workId: string | undefined): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const evidence = readWorkOrderEvidence(context.root, workId ?? "");
+  if ("error" in evidence) return refuse(context, "MISSION_STATE_MISMATCH", evidence.error, { missionId: mission.MISSION_ID });
+  if (evidence.order.PROJECT_ID !== mission.RUNTIME_PROJECT_ID) return refuse(context, "PROJECT_NOT_ALLOWED", `${evidence.order.WORK_ID} belongs to ${evidence.order.PROJECT_ID}, not ${mission.RUNTIME_PROJECT_ID}.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
+  if (!/^USR-/.test(evidence.order.REQUESTER)) return refuse(context, "APPROVER_NOT_HUMAN", `${evidence.order.WORK_ID} was not requested by a human.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
+  let linked: Mission;
+  try {
+    linked = linkWorkOrder(mission, evidence.order.WORK_ID);
+  } catch (error) {
+    return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
+  }
+  const nextAction = `Run the governed work order: node scripts/self-dev.mjs run --as USR-<HUMAN> --work ${evidence.order.WORK_ID}; then node scripts/bunty.mjs sync`;
+  const next = store.commit("WORK_ORDER_LINKED", { ...state, CURRENT_MISSION: { ...linked, NEXT_ACTION: nextAction }, PENDING_APPROVAL: { GATE: "WORK_ORDER_RUN", REF: evidence.order.WORK_ID, ACTION: nextAction } }, { WORK_ID: evidence.order.WORK_ID });
+  return { kind: "RESUMED", mission: next.CURRENT_MISSION!, state: next };
+}
+
+function stepTo(mission: Mission, path: readonly MissionStatus[], nextAction: string): Mission {
+  let current = mission;
+  for (const status of path.slice(path.indexOf(mission.STATUS) + 1)) current = transitionMission(current, status, { nextAction });
+  return current;
+}
+
+/** Updates the mission from the engine's own work orders and ledgers. Failures are classified into incidents; nothing is retried. */
+export function syncMission(context: ControllerContext): ControllerOutcome {
+  const opened = openStore(context);
+  if ("refused" in opened) return opened.refused;
+  const { store, state } = opened;
+  const mission = state.CURRENT_MISSION;
+  if (!mission || mission.WORK_IDS.length === 0 || !OPEN_MISSION_STATUSES.includes(mission.STATUS)) return { kind: "NONE", state, selection: null, message: "No open mission with a linked work order to sync." };
+  const evidence: WorkOrderEvidence[] = [];
+  for (const workId of mission.WORK_IDS) {
+    const item = readWorkOrderEvidence(context.root, workId);
+    if ("error" in item) return refuse(context, "LEDGER_TAMPERED", item.error, { missionId: mission.MISSION_ID, workId });
+    evidence.push(item);
+  }
+  const latest = evidence.at(-1)!;
+  const runIds = [...new Set(evidence.flatMap((item) => item.runIds))];
+  const statuses = evidence.map((item) => item.order.STATUS);
+  let updated: Mission = { ...mission, RUN_IDS: runIds };
+  let pending = state.PENDING_APPROVAL;
+  const incidents: BuntyId<"INC">[] = [...mission.INCIDENT_IDS];
+  const started = statuses.some((status) => !["DRAFT", "READY"].includes(status));
+  if (started && updated.STATUS === "APPROVED") updated = stepTo(updated, ["RUNNING"], "Self-development run in progress.");
+  const stopped = evidence.find((item) => item.order.STATUS === "REJECTED" || item.order.STATUS === "HUMAN_REVIEW_REQUIRED");
+  if (stopped && ["RUNNING", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
+    const code = stopped.order.STATUS === "REJECTED" ? "WORK_REJECTED" : stopped.haltCode ?? "UNKNOWN";
+    const record = buildFailureRecord({
+      projectId: mission.PROJECT_ID,
+      sourceKey: `MISSION:${mission.MISSION_ID}:${stopped.order.WORK_ID}:${stopped.order.STATUS}`,
+      code,
+      summary: `${stopped.order.WORK_ID} stopped at ${stopped.order.STATUS} (${code}).`,
+      evidence: [`artifacts/self-dev/${stopped.order.WORK_ID}/ledger.jsonl`],
+      missionId: mission.MISSION_ID,
+      workId: stopped.order.WORK_ID,
+      ...(stopped.runIds[0] ? { runId: stopped.runIds[0] } : {}),
+      nextAction: "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED).",
+    });
+    new IncidentRegistry(context.root, mission.PROJECT_ID, context.now).record(incidentEntry(record, record.SUMMARY));
+    if (!incidents.includes(record.INCIDENT_ID)) incidents.push(record.INCIDENT_ID);
+    updated = stepTo({ ...updated, INCIDENT_IDS: incidents }, ["BLOCKED"], record.NEXT_ACTION);
+    pending = { GATE: "BLOCKED_MISSION_DECISION", REF: record.INCIDENT_ID, ACTION: record.NEXT_ACTION };
+  } else if (statuses.length > 0 && statuses.every((status) => status === "ACCEPTED")) {
+    updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${mission.MISSION_ID}`);
+    pending = { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: updated.NEXT_ACTION };
+  } else if (statuses.includes("PROPOSED")) {
+    updated = stepTo(updated, latest.verified ? ["VERIFYING", "REVIEW"] : ["VERIFYING"], `Human work-order decision required: node scripts/self-dev.mjs decide --as USR-<REVIEWER> --roles REVIEWER --work ${latest.order.WORK_ID} --decision APPROVE|REJECT`);
+    pending = { GATE: "WORK_ORDER_DECISION", REF: latest.order.WORK_ID, ACTION: updated.NEXT_ACTION };
+  }
+  const accepted = [...evidence].reverse().find((item) => item.commit !== null);
+  const next = store.commit(
+    "MISSION_SYNCED",
+    {
+      ...state,
+      CURRENT_MISSION: updated,
+      PENDING_APPROVAL: pending,
+      LAST_RUN: { WORK_ID: latest.order.WORK_ID, RUN_IDS: latest.runIds, WORK_STATUS: latest.order.STATUS, AT: (context.now ?? (() => new Date().toISOString()))() },
+      LAST_ACCEPTED_COMMIT: accepted?.commit ? { COMMIT_ID: accepted.commit.COMMIT_ID, WORK_ID: accepted.order.WORK_ID, BRANCH: accepted.commit.BRANCH } : state.LAST_ACCEPTED_COMMIT,
+      BLOCKERS: updated.STATUS === "BLOCKED" ? [`Mission blocked: ${pending?.REF ?? "see incidents"}`] : [],
+    },
+    { WORK_ID: latest.order.WORK_ID },
+  );
+  return { kind: "RESUMED", mission: updated, state: next };
+}
+
+const CAPABILITY_UNCHANGED = "Capability state is unchanged: update STATUS, VERIFICATION_LEVEL and evidence through the governed docs cycle (NO_FALSE_DONE).";
+
+/** Human completion. Requires every linked work order to be ACCEPTED by the engine's own human decision. */
+export function completeMission(context: ControllerContext, missionId: string | undefined, actor: HumanActor): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const denied = humanCheck(context, actor, mission.MISSION_ID);
+  if (denied) return denied;
+  const statuses: Record<string, WorkOrder["STATUS"]> = {};
+  for (const workId of mission.WORK_IDS) {
+    const item = readWorkOrderEvidence(context.root, workId);
+    if ("error" in item) return refuse(context, "LEDGER_TAMPERED", item.error, { missionId: mission.MISSION_ID, workId });
+    statuses[workId] = item.order.STATUS;
+  }
+  let completed: Mission;
+  try {
+    completed = transitionMission(mission, "COMPLETE", { actor: actor.actor, workOrderStatuses: statuses, nextAction: CAPABILITY_UNCHANGED });
+  } catch (error) {
+    return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID });
+  }
+  const next = store.commit("MISSION_COMPLETED", {
+    ...state,
+    CURRENT_MISSION: null,
+    LAST_COMPLETED_MISSION: { MISSION_ID: completed.MISSION_ID, CAPABILITY_ID: completed.CAPABILITY_ID, BACKLOG_ID: completed.BACKLOG_ID, STATUS: "COMPLETE", CLOSED_BY: actor.actor ?? null, AT: (context.now ?? (() => new Date().toISOString()))() },
+    NEXT_RECOMMENDED_MISSION: null,
+    PENDING_APPROVAL: null,
+    BLOCKERS: [],
+    CLOSED_MISSIONS: [...state.CLOSED_MISSIONS, completed.MISSION_ID],
+  }, { MISSION_ID: completed.MISSION_ID }, { mission: completed });
+  return { kind: "RESUMED", mission: completed, state: next };
+}
+
+export function cancelMission(context: ControllerContext, missionId: string | undefined, actor: HumanActor, reason: string): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const denied = humanCheck(context, actor, mission.MISSION_ID);
+  if (denied) return denied;
+  let cancelled: Mission;
+  try {
+    cancelled = transitionMission(mission, "CANCELLED", { actor: actor.actor, nextAction: `${CAPABILITY_UNCHANGED} Cancelled: ${reason || "no reason given"}` });
+  } catch (error) {
+    return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID });
+  }
+  const next = store.commit("MISSION_CANCELLED", {
+    ...state,
+    CURRENT_MISSION: null,
+    LAST_COMPLETED_MISSION: { MISSION_ID: cancelled.MISSION_ID, CAPABILITY_ID: cancelled.CAPABILITY_ID, BACKLOG_ID: cancelled.BACKLOG_ID, STATUS: "CANCELLED", CLOSED_BY: actor.actor ?? null, AT: (context.now ?? (() => new Date().toISOString()))() },
+    NEXT_RECOMMENDED_MISSION: null,
+    PENDING_APPROVAL: null,
+    BLOCKERS: [],
+    CLOSED_MISSIONS: [...state.CLOSED_MISSIONS, cancelled.MISSION_ID],
+  }, { MISSION_ID: cancelled.MISSION_ID }, { mission: cancelled, reason });
+  return { kind: "RESUMED", mission: cancelled, state: next };
+}
+
+export function missionStatus(context: ControllerContext): ControllerOutcome {
+  const opened = openStore(context);
+  if ("refused" in opened) return opened.refused;
+  if (opened.state.CURRENT_MISSION) return { kind: "RESUMED", mission: opened.state.CURRENT_MISSION, state: opened.state };
+  return { kind: "NONE", state: opened.state, selection: null, message: "No current mission. Run: node scripts/bunty.mjs continue" };
+}
+
+/** The mission card shown before any execution. Always ends with APPROVAL_REQUIRED: YES. */
+export function formatMissionCard(mission: Mission, capability: { readonly STATUS: string; readonly VERIFICATION_LEVEL: string } | undefined): string[] {
+  return [
+    `MISSION_ID: ${mission.MISSION_ID}`,
+    `STATUS: ${mission.STATUS}`,
+    `PROJECT_ID: ${mission.PROJECT_ID} (runtime ${mission.RUNTIME_PROJECT_ID})`,
+    `CAPABILITY_ID: ${mission.CAPABILITY_ID} (backlog ${mission.BACKLOG_ID})`,
+    `CAPABILITY_STATE: ${capability ? capabilityDoneLabel(capability) : "UNKNOWN (not in registry)"}`,
+    `GOAL: ${mission.GOAL}`,
+    `WHY_SELECTED: ${mission.WHY}`,
+    `PRIORITY: ${mission.PRIORITY}`,
+    `DEPENDENCIES: ${mission.DEPENDENCIES.length > 0 ? mission.DEPENDENCIES.join(", ") : "none"}`,
+    `RISK: ${mission.RISK.LEVEL}${mission.RISK.RISK_REFS.length > 0 ? ` (${mission.RISK.RISK_REFS.join(", ")})` : ""}`,
+    `MODEL_POLICY: ${mission.MODEL_POLICY.route}, max ${mission.MODEL_POLICY.maxModelCalls} model calls per work order; no model call is made by CONTINUE`,
+    `EXPECTED_SCOPE: ${mission.EXPECTED_SCOPE.join(", ") || "none mapped"}`,
+    `ESTIMATED_COST: ceiling $${mission.COST_BUDGET.maxCostUsd.toFixed(2)} and ${mission.MODEL_POLICY.maxModelCalls} model calls per work order (budget ceiling, not a forecast)`,
+    `EXECUTION_PATH: ${mission.EXECUTION_PATH === "SELF_DEV_ENGINE" ? "SELF_DEV_ENGINE (scripts/self-dev.mjs plan -> run -> decide)" : "NEEDS_APPROVED_SCOPE_CHANGE (the certified engine may not change these paths today; see P5-011)"}`,
+    `WORK_IDS: ${mission.WORK_IDS.join(", ") || "none"}`,
+    `NEXT_ACTION: ${mission.NEXT_ACTION}`,
+    "APPROVAL_REQUIRED: YES",
+  ];
+}
+
+export function formatFailure(failure: FailureReport): string[] {
+  return [
+    `ERROR_ID: ${failure.ERROR_ID}`,
+    `INCIDENT_ID: ${failure.INCIDENT_ID}`,
+    `MISSION_ID: ${failure.MISSION_ID ?? "none"}`,
+    `WORK_ID: ${failure.WORK_ID ?? "none"}`,
+    `PROJECT_ID: ${failure.PROJECT_ID}`,
+    `CLASS: ${failure.CLASS}`,
+    `EVIDENCE: ${failure.EVIDENCE.join(", ")}`,
+    `RETRY_SAFE: ${failure.RETRY_SAFE ? "YES" : "NO"}`,
+    `HUMAN_REQUIRED: ${failure.HUMAN_REQUIRED ? "YES" : "NO"}`,
+    `NEXT_ACTION: ${failure.NEXT_ACTION}`,
+  ];
+}

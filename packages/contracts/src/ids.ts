@@ -38,7 +38,11 @@ export type BuntyPrefix =
   | "PLAN"
   | "PATCH"
   | "TRUN"
-  | "REV";
+  | "REV"
+  | "INC"
+  | "MSN"
+  | "ROLE"
+  | "PAT";
 
 export type BuntyId<TPrefix extends BuntyPrefix = BuntyPrefix> = `${TPrefix}-${string}`;
 

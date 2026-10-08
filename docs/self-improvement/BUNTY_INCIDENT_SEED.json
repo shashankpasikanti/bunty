@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "status": "CANONICAL_INCIDENT_SEED",
+  "project_id": "PRJ-BUNTY",
+  "description": "Historical BUNTY incidents reconstructed read-only from documented evidence (docs/status/BUNTY_CURRENT_STATE.md, docs/roadmap/BUNTY_LESSONS_LEARNED.json). Backfilled into the incident registry by `node scripts/bunty.mjs incidents backfill`. Historical results are unchanged: Runs 1 to 4 and certification attempt 1 stay FAIL. Certification attempt 2 passed and has no incident.",
+  "incidents": [
+    {
+      "SOURCE_KEY": "BSD-012-RUN-1",
+      "TITLE": "BSD-012 Run 1",
+      "WORK_ID": "WORK-0301332F717D5A109C",
+      "OUTCOME": "FAIL",
+      "failures": [
+        { "CODE": "SHELL_INPUT_CORRUPTED", "CLASS": "DATA_QUALITY", "LAYER": "CLI", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "Windows cmd.exe caret handling corrupted the work-order input passed on the command line.", "EVIDENCE": ["WORK-0301332F717D5A109C", "REV-19196D8F1770CC18BA", "91d52e2"], "LESSON_ID": "LESSON-001" },
+        { "CODE": "UNAPPROVED_PATHS_WRITTEN", "CLASS": "MODEL_DEFECT", "LAYER": "MODEL", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "The model wrote unapproved file names outside the approved paths.", "EVIDENCE": ["WORK-0301332F717D5A109C", "ebb42de"], "LESSON_ID": "LESSON-002" },
+        { "CODE": "GIT_HEAD_UNRESOLVABLE", "CLASS": "ENVIRONMENT", "LAYER": "SANDBOX", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "Tooling assumed a normal Git checkout; HEAD was unresolvable inside the isolated worktree.", "EVIDENCE": ["WORK-0301332F717D5A109C", "a346d81"], "LESSON_ID": "LESSON-003" }
+      ]
+    },
+    {
+      "SOURCE_KEY": "BSD-012-RUN-2",
+      "TITLE": "BSD-012 Run 2",
+      "WORK_ID": "WORK-F58158C70E4B0B4F87",
+      "RUN_ID": "RUN-SDB27896B0496BD8D8",
+      "OUTCOME": "FAIL",
+      "failures": [
+        { "CODE": "BASELINE_TIMEOUT", "CLASS": "TIMEOUT", "LAYER": "SANDBOX", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "One monolithic baseline test command exceeded the bounded runtime budget.", "EVIDENCE": ["WORK-F58158C70E4B0B4F87", "RUN-SDB27896B0496BD8D8", "93c05cf"], "LESSON_ID": "LESSON-005" }
+      ]
+    },
+    {
+      "SOURCE_KEY": "BSD-012-RUN-3",
+      "TITLE": "BSD-012 Run 3",
+      "WORK_ID": "WORK-717C40F9F4D731653A",
+      "OUTCOME": "FAIL",
+      "failures": [
+        { "CODE": "TEST_REQUIREMENT_IS_PATH", "CLASS": "CONTRACT_DEFECT", "LAYER": "VERIFIER", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "A required test supplied as a file path could never match a test title.", "EVIDENCE": ["WORK-717C40F9F4D731653A", "REV-9B149F17B26F24B509", "REV-83011E86F0DA10ECE9"], "LESSON_ID": "LESSON-006" }
+      ]
+    },
+    {
+      "SOURCE_KEY": "BSD-012-RUN-4",
+      "TITLE": "BSD-012 Run 4",
+      "WORK_ID": "WORK-7644331D64D3354A99",
+      "OUTCOME": "FAIL",
+      "failures": [
+        { "CODE": "EXACT_TITLE_MATCHING", "CLASS": "HARNESS_DEFECT", "LAYER": "VERIFIER", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "Exact-title matching rejected correct work that reworded a test title.", "EVIDENCE": ["WORK-7644331D64D3354A99", "PATCH-D3CF9568DFB501782D", "REV-3ABCE62684AB3745DD", "8eb0467"], "LESSON_ID": "LESSON-007" }
+      ]
+    },
+    {
+      "SOURCE_KEY": "BSD-012-RUN-5",
+      "TITLE": "BSD-012 Run 5 (accepted; defect found afterwards)",
+      "WORK_ID": "WORK-19817FDC23BEE0A168",
+      "OUTCOME": "ACCEPTED",
+      "failures": [
+        { "CODE": "DOUBLE_CRITERION_NUMBERING", "CLASS": "CONTRACT_DEFECT", "LAYER": "EXECUTOR", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "Two authorities numbered the same acceptance criteria, producing a false-positive acceptance.", "EVIDENCE": ["WORK-19817FDC23BEE0A168", "PATCH-D3DF45F853EB40E4B0", "APP-6D4567D7819F1E6107", "566d1cd", "b109c04"], "LESSON_ID": "LESSON-008" }
+      ]
+    },
+    {
+      "SOURCE_KEY": "FINAL-CERT-ATTEMPT-1",
+      "TITLE": "Final self-build certification attempt 1",
+      "WORK_ID": "WORK-179DFE6DBCC3695971",
+      "OUTCOME": "FAIL",
+      "failures": [
+        { "CODE": "ACCEPTANCE_SCOPE_CONTAMINATION", "CLASS": "HARNESS_DEFECT", "LAYER": "VERIFIER", "ROOT_CAUSE_STATUS": "VERIFIED", "SUMMARY": "Full-regression test titles contaminated the work order's acceptance-ID namespace; code and model were correct.", "EVIDENCE": ["WORK-179DFE6DBCC3695971", "TRUN-6438DB77A321C3BBCD", "REV-37DA0BF7551282F415"], "LESSON_ID": "LESSON-012" }
+      ]
+    }
+  ]
+}

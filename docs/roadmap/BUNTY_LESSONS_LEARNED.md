@@ -29,6 +29,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-011 | Restrictions passed to a component are useless if its prompt never renders them | OPEN | Found during REM-009 |
 | LESSON-012 | Regression evidence must never enter an acceptance identity namespace | VERIFIED | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
 | LESSON-013 | A NO_FALSE_DONE closure audit before certification | VERIFIED | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) |
+| LESSON-014 | Check the protected boundary and feature scope before choosing a code location | VERIFIED | Phase 5 runtime planning proposed packages/memory/src as a self-developable home; it is protected by P3-MEMORY, and governance imports would make any new module protected too |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -197,4 +198,17 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Reusable failure pattern | A remediation is done only when the exact failure is reproduced before the fix and passes after it, and the neighbouring failure modes are proven to fail closed. Spending a governed run on an unaudited fix risks another certification failure. |
 | Status | VERIFIED |
 | Evidence | 85a3f0a, WORK-8C4C7C73CE2C9D0CFE, TRUN-621A91142AD8AA042B, REV-C018F9162017A20AB2, APP-59FF2AC027932BDAC8, cb64c4d |
+| Risks | RSK-005 |
+
+## LESSON-014: Check the protected boundary and feature scope before choosing a code location
+
+| Field | Value |
+|---|---|
+| Incident | Phase 5 runtime planning proposed packages/memory/src as a self-developable home; it is protected by P3-MEMORY, and governance imports would make any new module protected too |
+| Root-cause evidence | protectedMatch() and protectedDependencyClosure() in services/self-development/src/protected-boundary.ts: of the PRJ-PHASE1000 feature scope only packages/ui/src, packages/language/src and apps/web/app (minus protected files) are writable, and none can host governance code. |
+| Remediation | CONTINUE computes engine-executability per candidate from scopeViolation() and the runtime feature scope and labels protected work NEEDS_APPROVED_SCOPE_CHANGE instead of failing at run time; the scope change is P5-011. |
+| Verification | tests/p5a-mission-foundation.test.ts: Phase 5 areas resolve to NEEDS_APPROVED_SCOPE_CHANGE and approval is refused with a POLICY_DENIAL incident. |
+| Reusable failure pattern | Placing new code by convenience without checking the protected boundary, the dependency closure and the runtime feature scope produces work the engine will refuse late. |
+| Status | VERIFIED |
+| Evidence | tests/p5a-mission-foundation.test.ts, GAP-027 |
 | Risks | RSK-005 |

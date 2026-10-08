@@ -38,13 +38,20 @@ This file stays the source of truth for current state and evidence IDs. The road
 
 ## Phase 5 Self-Improvement Intelligence
 
-`ARCHITECTURE_DEFINED`. Implementation has not started.
+`FIRST_SLICE_IMPLEMENTED`. Phase 5 is not complete.
+
+- First slice (P5-001 to P5-005): CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001 and CAP-AGT-002 are `IMPLEMENTED` with `VERIFICATION_LEVEL = SECURITY_VERIFIED`. They are not END_TO_END_CERTIFIED because they were written manually as protected governance code in `services/self-development/src/phase5/` (DEC-029), not built by the self-development engine. CAP-MSN-002, CAP-PRI-005 and CAP-SI-002 are `PARTIAL` / `IMPLEMENTED`.
+- Tests: `tests/p5a-mission-foundation.test.ts` 18/18, registered in `npm test` and protected as `GATE-SECURITY-TESTS-P5A`. `npm run check` PASS with 351/351 tests and 0 failures; `npm run security` PASS (2026-10-08T13:25:57+08:00). Model calls: 0.
+- Incident seed `docs/self-improvement/BUNTY_INCIDENT_SEED.json`: BSD-012 Runs 1 to 5 and final certification attempt 1 (6 incidents, 8 classified failures). Attempt 2 passed and has no incident. Failure patterns come from the VERIFIED lessons.
+- CONTINUE controller (DEC-030): `node scripts/bunty.mjs continue`. Advisory only and PRJ-BUNTY only. It persists one mission under `artifacts/phase5/PRJ-BUNTY/` and stops for human approval. Execution goes only through `scripts/self-dev.mjs`, with no auto-approval, auto-execution or auto-merge. Policy: `docs/self-improvement/BUNTY_CONTINUE_POLICY.json`.
+- On the current registries CONTINUE recommends CAP-MSN-002 via P5-008. Every Phase 5 mission is labelled `NEEDS_APPROVED_SCOPE_CHANGE` until the human-approved frozen-executor scope change P5-011 (GAP-027, LESSON-014).
+- Environment (names only, from code): current self-development needs `BUNTY_AUTH_MODE` and `OPENROUTER_API_KEY` (the key only when an approved work order runs). CONTINUE and the slice need no secret. Jev is not required and stays SHADOW_ONLY. No Ollama variable exists. Missing future production secrets do not block this work.
 
 - Design: [Phase 5 index](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md), [error intelligence](../self-improvement/ERROR_INTELLIGENCE.md), [failure memory](../self-improvement/FAILURE_MEMORY.md), [gap and priority engine](../self-improvement/GAP_PRIORITY_ENGINE.md), [process intelligence](../self-improvement/PROCESS_INTELLIGENCE.md), [agent architecture](../agents/BUNTY_AGENT_ARCHITECTURE.md), [role registry](../agents/BUNTY_ROLE_REGISTRY.json), [mission contract](../agents/BUNTY_MISSION_CONTRACT.md), [worker lifecycle](../agents/BUNTY_WORKER_LIFECYCLE.md), [multi-project architecture](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md).
 - 48 child capabilities added as `PLANNED` with `VERIFICATION_LEVEL = NONE`, under the existing umbrella IDs (DEC-027).
 - NO_FALSE_DONE is a permanent rule (DEC-025); every capability now carries `VERIFICATION_LEVEL`.
 - 11 roles designed; 0 agents registered.
-- First implementation slice: CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002. No hard blocker; the slice adds the `INC`, `MSN` and `ROLE` ID prefixes.
+- The slice added the `INC`, `MSN`, `ROLE` and `PAT` ID prefixes.
 - Phase 4 state is unchanged: `SELF_BUILD_READY = YES`, BSD-012 = PASS, neither accepted branch merged.
 
 ## Current Phase
@@ -332,7 +339,7 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 |---|---|
 | `npm run typecheck` | PASS |
 | `npm run test` | PASS |
-| `npm run check` | PASS |
+| `npm run check` | PASS; 351/351 tests (2026-10-08) |
 | `npm run security` | PASS |
 | `npm audit --omit=dev` | PASS; 0 vulnerabilities |
 | `npm run web:build` | PASS |
@@ -364,12 +371,7 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 
 Recommended next action:
 
-1. Phase 5 first implementation slice, after human approval (backlog P5-001 to P5-005):
-   1. Failure classification (CAP-ERR-001)
-   2. Incident registry with a read-only backfill from BSD-012 Runs 1 to 5 and certification attempts 1 and 2 (CAP-ERR-002)
-   3. Failure pattern registry seeded from the lessons (CAP-MEM-FAIL-001)
-   4. Mission contract schema (CAP-MSN-001)
-   5. Agent registry and role schemas, no runtime agents (CAP-AGT-001, CAP-AGT-002)
+1. Run `node scripts/bunty.mjs continue` and approve or decline the recommended mission (currently CAP-MSN-002 via P5-008). Phase 5 missions can be executed by the engine only after the human-approved scope change P5-011; until then, approval is refused with a POLICY_DENIAL incident.
 2. REM-010 repair feedback / retry intelligence stays PLANNED, priority HIGH. Any fix touches the frozen executor and needs its own approval.
 3. Merging is a separate human decision for each accepted branch. Neither `bunty/accepted/WORK-8C4C7C73CE2C9D0CFE` nor `bunty/accepted/WORK-19817FDC23BEE0A168` is merged.
 4. Then continue with the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).

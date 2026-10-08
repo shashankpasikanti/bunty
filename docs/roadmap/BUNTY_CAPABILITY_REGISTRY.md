@@ -28,11 +28,11 @@ Total capabilities: 123
 
 | Status | Count |
 |---|---|
-| PLANNED | 88 |
+| PLANNED | 79 |
 | IN_PROGRESS | 2 |
-| PARTIAL | 13 |
+| PARTIAL | 16 |
 | GATED | 4 |
-| IMPLEMENTED | 9 |
+| IMPLEMENTED | 15 |
 | PROVEN | 5 |
 | DEFERRED | 2 |
 
@@ -53,8 +53,8 @@ Total capabilities: 123
 
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| [ ] | CAP-SI-001 | Deep Error Intelligence |  | PARTIAL | NONE | MEDIUM | BSD-007 |  |  |  | Executor error registry and failure signatures, H1-E error taxonomy and BSD-007 cross-attempt signatures exist. No deep root-cause classification across missions. |
-| [ ] | CAP-SI-002 | Failure Memory / Failure Pattern Registry |  | PLANNED | NONE | MEDIUM |  | CAP-SI-001 |  |  | Documentation foundation: docs/roadmap/BUNTY_LESSONS_LEARNED.json (2026-10-08). No runtime consumption. |
+| [ ] | CAP-SI-001 | Deep Error Intelligence |  | PARTIAL | NONE | MEDIUM | BSD-007 |  |  | GAP-027 | Executor error registry and failure signatures, H1-E error taxonomy and BSD-007 cross-attempt signatures exist. No deep root-cause classification across missions. |
+| [ ] | CAP-SI-002 | Failure Memory / Failure Pattern Registry |  | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-SI-001 |  |  | Documentation foundation: docs/roadmap/BUNTY_LESSONS_LEARNED.json (2026-10-08). No runtime consumption. Partial: Failure pattern store implemented (CAP-MEM-FAIL-001); lesson retrieval and applicability validation not implemented. |
 | [ ] | CAP-SI-003 | Capability Registry |  | IN_PROGRESS | NONE | MEDIUM |  |  |  |  | This registry is the documentation foundation. BUNTY does not yet read or update it at runtime. |
 | [ ] | CAP-SI-004 | Gap Engine |  | PLANNED | NONE | MEDIUM |  | CAP-SI-003 |  |  | Input data foundation: docs/roadmap/BUNTY_GAP_REGISTER.json. |
 | [ ] | CAP-SI-005 | Priority Engine |  | PLANNED | NONE | MEDIUM |  | CAP-SI-003, CAP-SI-004, CAP-MP-001 |  |  | Design only: Next-Work Engine in the master roadmap. |
@@ -67,9 +67,9 @@ Total capabilities: 123
 
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| [ ] | CAP-ERR-001 | Deep Error Classification | CAP-SI-001 | PLANNED | NONE | HIGH |  |  | P5-001 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. First implementation slice. Maps BuntyErrorClass and executor failure signatures onto the Phase 5 failure classes and layers. |
-| [ ] | CAP-ERR-002 | Incident Registry | CAP-SI-001 | PLANNED | NONE | HIGH |  | CAP-ERR-001 | P5-002 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. First implementation slice. Append-only, hash-chained, per project; backfilled read-only from BSD-012 Runs 1 to 5 and certification attempts 1 and 2. |
-| [ ] | CAP-ERR-003 | Root Cause Evidence | CAP-SI-001 | PLANNED | NONE | MEDIUM |  | CAP-ERR-002 | P5-002 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. ROOT_CAUSE_STATUS from UNKNOWN to VERIFIED, with reproduction evidence. |
+| [ ] | CAP-ERR-001 | Deep Error Classification | CAP-SI-001 | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/error-intelligence.ts |  | P5-001 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. First implementation slice. Maps BuntyErrorClass and executor failure signatures onto the Phase 5 failure classes and layers. Implemented: 18 failure classes, 17 layers, mappings from BuntyErrorClass, executor error records and controller codes; retrySafety() only adds stops. Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
+| [ ] | CAP-ERR-002 | Incident Registry | CAP-SI-001 | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/incident-registry.ts | CAP-ERR-001 | P5-002 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. First implementation slice. Append-only, hash-chained, per project; backfilled read-only from BSD-012 Runs 1 to 5 and certification attempts 1 and 2. Implemented: Per-project hash-chained incident ledger (artifacts/phase5/<PRJ>/incidents.jsonl) with deterministic INC/ERR IDs; read-only backfill from docs/self-improvement/BUNTY_INCIDENT_SEED.json (BSD-012 Runs 1 to 5, certification attempt 1). Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
+| [ ] | CAP-ERR-003 | Root Cause Evidence | CAP-SI-001 | PLANNED | NONE | MEDIUM |  | CAP-ERR-002 | P5-012 | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. ROOT_CAUSE_STATUS from UNKNOWN to VERIFIED, with reproduction evidence. |
 | [ ] | CAP-ERR-004 | Recovery Recommendation | CAP-SI-001 | PLANNED | NONE | MEDIUM |  | CAP-ERR-002, CAP-MEM-FAIL-002 |  | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. Advisory only; never applies a recovery. |
 | [ ] | CAP-ERR-005 | Retry Safety Decision | CAP-SI-001 | PLANNED | NONE | MEDIUM |  | CAP-ERR-001, CAP-SI-009 |  | GAP-022 | Design: docs/self-improvement/ERROR_INTELLIGENCE.md. Can only add stops to the existing anti-thrashing rules (CAP-SI-009). |
 
@@ -77,7 +77,7 @@ Total capabilities: 123
 
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| [ ] | CAP-MEM-FAIL-001 | Failure Pattern Registry | CAP-SI-002 | PLANNED | NONE | HIGH |  | CAP-ERR-002 | P5-003 | GAP-023 | Design: docs/self-improvement/FAILURE_MEMORY.md. First implementation slice. Seeded from LESSON-001 to LESSON-013. |
+| [ ] | CAP-MEM-FAIL-001 | Failure Pattern Registry | CAP-SI-002 | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/failure-patterns.ts | CAP-ERR-002 | P5-003 | GAP-023 | Design: docs/self-improvement/FAILURE_MEMORY.md. First implementation slice. Seeded from LESSON-001 to LESSON-013. Implemented: PAT records derived from VERIFIED lessons and linked to seeded incidents; per-project store refuses duplicates, never deletes. No applicability engine (CAP-MEM-FAIL-003). Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
 | [ ] | CAP-MEM-FAIL-002 | Lesson Retrieval | CAP-SI-002 | PLANNED | NONE | MEDIUM |  | CAP-MEM-FAIL-001 |  | GAP-023 | Design: docs/self-improvement/FAILURE_MEMORY.md. Candidate patterns for a new incident or mission. |
 | [ ] | CAP-MEM-FAIL-003 | Applicability Validation | CAP-SI-002 | PLANNED | NONE | MEDIUM |  | CAP-MEM-FAIL-002 |  | GAP-023 | Design: docs/self-improvement/FAILURE_MEMORY.md. A lesson is reused only after proving it applies (project, preconditions, signature, remediation present, no gate bypass). |
 
@@ -98,7 +98,7 @@ Total capabilities: 123
 | [ ] | CAP-PRI-002 | Revenue Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Business priority policy DEC-026; no fabricated readiness. |
 | [ ] | CAP-PRI-003 | Risk Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. |
 | [ ] | CAP-PRI-004 | Dependency Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001, CAP-GAP-003 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. |
-| [ ] | CAP-PRI-005 | Next Mission Recommendation | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001, CAP-MSN-001 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Advisory engine behind "BUNTY, continue."; never starts a mission. |
+| [ ] | CAP-PRI-005 | Next Mission Recommendation | CAP-SI-005 | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-PRI-001, CAP-MSN-001 | P5-006 | GAP-026, GAP-027 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Advisory engine behind "BUNTY, continue."; never starts a mission. Partial: CONTINUE controller (continue-controller.ts, node scripts/bunty.mjs continue) ranks by recorded priority, backlog priority and blocking power and stops on ties; priority scoring (CAP-PRI-001) not implemented. |
 
 ## Process Intelligence (PI)
 
@@ -113,8 +113,8 @@ Total capabilities: 123
 
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| [ ] | CAP-AGT-001 | Agent Registry |  | PLANNED | NONE | HIGH |  | CAP-AGT-002 | P5-005 | GAP-024 | Design: docs/agents/BUNTY_AGENT_ARCHITECTURE.md. First implementation slice (schema only, no runtime agents). |
-| [ ] | CAP-AGT-002 | Role and Permission Model |  | PLANNED | NONE | HIGH |  |  | P5-005 | GAP-024 | Design: docs/agents/BUNTY_ROLE_REGISTRY.json (11 roles, DESIGNED). First implementation slice (schema only). Bound to AuthRole and DelegatedAgentAuthority; auth stays fail-closed. |
+| [ ] | CAP-AGT-001 | Agent Registry |  | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/agent-registry.ts | CAP-AGT-002 | P5-005 | GAP-024 | Design: docs/agents/BUNTY_AGENT_ARCHITECTURE.md. First implementation slice (schema only, no runtime agents). Implemented: Agent record schema and validation (permissions within the role, one project); zero agents registered. Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
+| [ ] | CAP-AGT-002 | Role and Permission Model |  | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/role-model.ts |  | P5-005 | GAP-024 | Design: docs/agents/BUNTY_ROLE_REGISTRY.json (11 roles, DESIGNED). First implementation slice (schema only). Bound to AuthRole and DelegatedAgentAuthority; auth stays fail-closed. Implemented: Validates the role registry; maps role actions to existing AuthActions through an explicit fail-closed table; APPROVAL_GRANT, MCP_EXECUTE and BACKUP_READ are never delegated. Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
 | [ ] | CAP-AGT-003 | Agent Context Isolation |  | PLANNED | NONE | MEDIUM |  | CAP-AGT-001, CAP-MP-002 |  | GAP-024 | Design: docs/agents/BUNTY_AGENT_ARCHITECTURE.md. |
 | [ ] | CAP-AGT-004 | Agent Memory Isolation |  | PLANNED | NONE | MEDIUM |  | CAP-AGT-001 |  | GAP-024 | Design: docs/agents/BUNTY_AGENT_ARCHITECTURE.md. |
 | [ ] | CAP-AGT-005 | Agent Tool Permissions |  | PLANNED | NONE | MEDIUM |  | CAP-AGT-002 |  | GAP-024 | Design: docs/agents/BUNTY_AGENT_ARCHITECTURE.md. Deny by default. |
@@ -130,8 +130,8 @@ Total capabilities: 123
 
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| [ ] | CAP-MSN-001 | Mission Contract |  | PLANNED | NONE | HIGH |  | CAP-SD-002 | P5-004 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. First implementation slice. Wraps Work Orders without changing them. |
-| [ ] | CAP-MSN-002 | Mission Lifecycle and State Machine |  | PLANNED | NONE | MEDIUM |  | CAP-MSN-001 | P5-008 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. DRAFT to COMPLETE, or BLOCKED, FAILED, CANCELLED. |
+| [ ] | CAP-MSN-001 | Mission Contract |  | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/mission-contract.ts | CAP-SD-002 | P5-004 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. First implementation slice. Wraps Work Orders without changing them. Implemented: Mission type, transition table and fail-closed validation; deterministic MSN IDs; approval and completion need a human USR; COMPLETE needs every work order ACCEPTED; no API writes capability status. Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
+| [ ] | CAP-MSN-002 | Mission Lifecycle and State Machine |  | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-MSN-001 | P5-008 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. DRAFT to COMPLETE, or BLOCKED, FAILED, CANCELLED. Partial: Lifecycle transitions, mission persistence (mission-state.json + missions.jsonl) and resume implemented in mission-contract.ts and mission-store.ts; no worker-side checkpointing (CAP-OPS-CHK-001). |
 
 ## Research (RES)
 

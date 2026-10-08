@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import { sanitizeEvidenceContent, stableEvidenceHash } from "../../../packages/evidence/src/index.js";
 
-export type LedgerIdKey = "WORK_ID" | "PLAN_ID" | "CONTEXT_ID" | "PATCH_ID" | "TEST_RUN_ID" | "REVIEW_ID" | "APPROVAL_ID" | "COMMIT_ID";
+export type LedgerIdKey = "WORK_ID" | "PLAN_ID" | "CONTEXT_ID" | "PATCH_ID" | "TEST_RUN_ID" | "REVIEW_ID" | "APPROVAL_ID" | "COMMIT_ID" | "MISSION_ID" | "INCIDENT_ID" | "ERROR_ID" | "AGENT_ID" | "PATTERN_ID";
 
 export interface LedgerEntry {
   readonly seq: number;

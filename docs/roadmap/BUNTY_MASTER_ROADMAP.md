@@ -62,7 +62,7 @@ The original plan in document 29 numbered phases differently from the delivered 
 | Phase 2 Reliability + Knowledge | Phase 2A to 2E | RAG, OPS and UX areas |
 | Phase 3 Radar + Autonomous R&D | Phase 3 readiness gate only (BDB-001) | CAP-RES-001, CAP-RES-002 (GATED) |
 | Phase 4 Business Skills | Delivered Phase 4 is Controlled Self-Development (BSD-001 to BSD-012), CLOSED with BSD-012 = PASS | Self Development area; business skills move to the Productivity area |
-| Phase 5 Process Intelligence | Phase 5 Self-Improvement Intelligence and Agent Orchestration: ARCHITECTURE DEFINED (implementation not started) | SI area CAP-SI-001 to CAP-SI-009 as umbrellas, with children in the ERR, MEM, GAP, PRI, PI, AGT and MSN areas; design in [`docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md`](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md) |
+| Phase 5 Process Intelligence | Phase 5 Self-Improvement Intelligence and Agent Orchestration: FIRST SLICE IMPLEMENTED (P5-001 to P5-005, SECURITY_VERIFIED; not complete) | SI area CAP-SI-001 to CAP-SI-009 as umbrellas, with children in the ERR, MEM, GAP, PRI, PI, AGT and MSN areas; design in [`docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md`](../self-improvement/PHASE_5_SELF_IMPROVEMENT.md) |
 | Phase 6 Multilingual + Cross-device | Not started | CAP-INT-005 |
 | Phase 7 Multimodal / Ambient | Not started | Multimodal and Future Interaction areas |
 | Phase 8 Physical AI / Robotics | Not started | CAP-LT-001, CAP-LT-002 (DEFERRED) |
@@ -92,8 +92,10 @@ As of 2026-10-08, from [`BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.
 | Governed Self Development (CAP-SD-001) | PROVEN |
 | Self-Build Certification (CAP-SD-004) | PROVEN |
 | REM-010 Repair Feedback / Retry Intelligence | PLANNED, priority HIGH, certification blocker NO, autonomous repair maturity blocker YES |
-| Phase 5 Self-Improvement Intelligence | ARCHITECTURE DEFINED (implementation not started) |
-| Phase 5 first implementation slice | CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002 (PLANNED, not started) |
+| Phase 5 Self-Improvement Intelligence | FIRST SLICE IMPLEMENTED (not complete) |
+| Phase 5 first implementation slice | CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002: IMPLEMENTED, VERIFICATION_LEVEL SECURITY_VERIFIED (not END_TO_END_CERTIFIED; DEC-029) |
+| CONTINUE controller | `node scripts/bunty.mjs continue`: advisory, PRJ-BUNTY only, stops for human approval, executes only through `scripts/self-dev.mjs` (DEC-030); CAP-PRI-005 and CAP-MSN-002 PARTIAL |
+| Phase 5 engine execution | Blocked by GAP-027 until the approved scope change P5-011 |
 | NO_FALSE_DONE | Permanent rule (DEC-025); VERIFICATION_LEVEL recorded per capability |
 | LIVE_EXTERNAL_DATA_READY | NO |
 | Jev | SHADOW_ONLY, authority NONE |
@@ -127,8 +129,9 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 ## Sequence
 
-1. Phase 5 Self-Improvement Intelligence. The architecture is defined (P5-ARCH); implementation follows in this order:
-   1. First slice: failure classification (CAP-ERR-001), incident registry with read-only BSD-012 backfill (CAP-ERR-002), failure pattern registry (CAP-MEM-FAIL-001), mission contract (CAP-MSN-001), agent registry and role schemas (CAP-AGT-001, CAP-AGT-002). Backlog P5-001 to P5-005.
+1. Phase 5 Self-Improvement Intelligence. The architecture is defined (P5-ARCH) and the first slice is implemented; the order is:
+   1. First slice, IMPLEMENTED: failure classification (CAP-ERR-001), incident registry with read-only BSD-012 backfill (CAP-ERR-002), failure pattern registry (CAP-MEM-FAIL-001), mission contract (CAP-MSN-001), agent registry and role schemas (CAP-AGT-001, CAP-AGT-002), plus the CONTINUE controller. Backlog P5-001 to P5-005.
+   - Before the engine can build any later Phase 5 item: the approved frozen-executor scope change P5-011 (GAP-027). Until then CONTINUE labels Phase 5 missions NEEDS_APPROVED_SCOPE_CHANGE.
    2. Gap and priority engine runtime (CAP-GAP-001 to CAP-GAP-004, CAP-PRI-001 to CAP-PRI-005).
    3. Process intelligence mining (CAP-PI-001 to CAP-PI-004).
    4. Mission lifecycle and checkpointing (CAP-MSN-002, CAP-OPS-CHK-001); project local state (CAP-MP-006).
@@ -210,12 +213,12 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 | Pending approvals | Approval records in current state |
 | Recommended next mission, and why | Priority Engine output with cited evidence |
 
-Today, without the Priority Engine, the answer for PRJ-BUNTY is:
+`node scripts/bunty.mjs continue` now answers this from the canonical registries (DEC-030). Today, for PRJ-BUNTY:
 
-- **Last completed work:** Phase 5 architecture, contracts and roadmap (P5-ARCH, docs only). Before it, final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
-- **Active mission:** none.
-- **Pending decisions:** whether to merge the accepted branches, bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
-- **Next recommended work:** the Phase 5 first implementation slice (CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002), which needs your approval to start. Every later Phase 5 domain consumes its incidents, lessons, missions and roles. REM-010 stays PLANNED / HIGH.
+- **Last completed work:** the Phase 5 first implementation slice and CONTINUE controller (P5-001 to P5-005). Before it, P5-ARCH and final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
+- **Active mission:** none until a human runs `continue`; it then persists one PLANNED mission and waits.
+- **Pending decisions:** the P5-011 scope change (needed before the engine can execute Phase 5 missions), and whether to merge bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
+- **Next recommended work:** CONTINUE selects CAP-MSN-002 (P5-008, mission lifecycle and checkpointing): capability priority MEDIUM, backlog P2, unblocks 10 open capabilities; next best CAP-GAP-001. Its execution path is NEEDS_APPROVED_SCOPE_CHANGE until P5-011. REM-010 stays PLANNED / HIGH.
 
 ## Cross-project rule
 

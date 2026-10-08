@@ -417,8 +417,8 @@
     {
       "command": "npm run check",
       "result": "PASS",
-      "last_verified_at": "2026-10-07T20:34:20+08:00",
-      "tests": 301
+      "last_verified_at": "2026-10-08T13:25:57+08:00",
+      "tests": 351
     },
     {
       "command": "npm run security",
@@ -1113,8 +1113,9 @@
     "rule": "This file stays the source of truth for current state and evidence IDs; each roadmap domain has one canonical file in docs/roadmap."
   },
   "phase5_self_improvement": {
-    "status": "ARCHITECTURE_DEFINED",
-    "implementation_started": false,
+    "status": "FIRST_SLICE_IMPLEMENTED",
+    "implementation_started": true,
+    "phase5_complete": false,
     "backlog_item": "P5-ARCH",
     "architecture_docs": [
       "docs/self-improvement/PHASE_5_SELF_IMPROVEMENT.md",
@@ -1141,9 +1142,66 @@
     "first_slice_backlog": ["P5-001", "P5-002", "P5-003", "P5-004", "P5-005"],
     "first_slice_hard_blockers": [],
     "first_slice_needs": "New ID prefixes INC, MSN and ROLE in packages/contracts/src/ids.ts, added inside the slice",
-    "source_code_changed": false,
+    "first_slice_result": {
+      "status": "IMPLEMENTED",
+      "verification_level": "SECURITY_VERIFIED",
+      "not_end_to_end_certified_reason": "Written manually as protected governance code (DEC-029), not built by the self-development engine",
+      "backlog_implemented": ["P5-001", "P5-002", "P5-003", "P5-004", "P5-005"],
+      "capabilities_implemented": ["CAP-ERR-001", "CAP-ERR-002", "CAP-MEM-FAIL-001", "CAP-MSN-001", "CAP-AGT-001", "CAP-AGT-002"],
+      "capabilities_partial": ["CAP-MSN-002", "CAP-PRI-005", "CAP-SI-002"],
+      "code_location": "services/self-development/src/phase5/",
+      "modules": [
+        "services/self-development/src/phase5/error-intelligence.ts",
+        "services/self-development/src/phase5/incident-registry.ts",
+        "services/self-development/src/phase5/failure-patterns.ts",
+        "services/self-development/src/phase5/mission-contract.ts",
+        "services/self-development/src/phase5/role-model.ts",
+        "services/self-development/src/phase5/agent-registry.ts",
+        "services/self-development/src/phase5/mission-store.ts",
+        "services/self-development/src/phase5/continue-controller.ts",
+        "scripts/bunty.mjs"
+      ],
+      "committed_data": ["docs/self-improvement/BUNTY_INCIDENT_SEED.json", "docs/self-improvement/BUNTY_CONTINUE_POLICY.json", "docs/agents/BUNTY_ROLE_REGISTRY.json agent_record_fields"],
+      "id_prefixes_added": ["INC", "MSN", "ROLE", "PAT"],
+      "ledger_id_keys_added": ["MISSION_ID", "INCIDENT_ID", "ERROR_ID", "AGENT_ID", "PATTERN_ID"],
+      "tests": { "file": "tests/p5a-mission-foundation.test.ts", "focused": "18/18", "npm_run_check": "PASS, 351/351 tests, 0 failures", "security": "PASS", "boundary_rule": "GATE-SECURITY-TESTS-P5A" },
+      "incident_seed": "BSD-012 Runs 1 to 5 and final certification attempt 1 (6 incidents, 8 classified failures); attempt 2 passed and has no incident",
+      "failure_patterns": "One PAT per VERIFIED lesson, linked to seeded incidents by LESSON_ID",
+      "runtime_state": "artifacts/phase5/PRJ-BUNTY/ (gitignored): mission-state.json, missions.jsonl, incidents.jsonl, failure-patterns.json, drafts/",
+      "verified_at": "2026-10-08T13:25:57+08:00"
+    },
+    "continue_controller": {
+      "command": "node scripts/bunty.mjs continue",
+      "decision": "DEC-030",
+      "advisory_only": true,
+      "project_scope": "PRJ-BUNTY",
+      "runtime_project": "PRJ-PHASE1000",
+      "policy": "docs/self-improvement/BUNTY_CONTINUE_POLICY.json",
+      "execution_path": "scripts/self-dev.mjs plan, run, decide (certified Phase 4 engine); no second coding engine",
+      "auto_approve": false,
+      "auto_execute": false,
+      "auto_merge": false,
+      "phase5_engine_execution": "NEEDS_APPROVED_SCOPE_CHANGE until P5-011 (GAP-027, LESSON-014)",
+      "recommended_mission_on_these_registries": "CAP-MSN-002 via P5-008 (capability MEDIUM, backlog P2, blocking power 10; next best CAP-GAP-001)"
+    },
+    "gaps_opened_by_slice": ["GAP-027"],
+    "lessons_added_by_slice": ["LESSON-014"],
+    "decisions_added_by_slice": ["DEC-029", "DEC-030"],
+    "env_audit": {
+      "method": "Names only, taken from source code and .env.example; no values read or printed",
+      "current_self_dev_required": ["BUNTY_AUTH_MODE", "OPENROUTER_API_KEY"],
+      "continue_and_slice_require_secrets": false,
+      "optional": ["BUNTY_CODING_MODEL", "BUNTY_ENV_FILES", "BUNTY_EXECUTOR_SANDBOX", "BUNTY_EXECUTOR_MAX_MODEL_CALLS", "BUNTY_EXECUTOR_MAX_RETRIES", "BUNTY_EXECUTOR_MAX_RUNTIME_MS", "BUNTY_PREFLIGHT_MIN_COMMIT_MB", "BUNTY_PREFLIGHT_MIN_DISK_MB", "BUNTY_PREFLIGHT_MIN_DOCKER_MB", "BUNTY_PREFLIGHT_MIN_FREE_MB", "BUNTY_VERIFICATION_COMMANDS"],
+      "jev_shadow_only": ["JEV_API_KEY", "JEV_ENABLED", "JEV_MODE", "JEV_TIMEOUT_MS", "JEV_TIMEOUT", "JEV_MODEL", "JEV_TYPESAFE_AI", "JEV_TYPESAFEAI", "BUNTY_JEV_EXPERIMENT_ID"],
+      "ollama": [],
+      "future_production": ["DATABASE_URL", "POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD", "BACKUP_DESTINATION", "BACKUP_LOCAL_DIR", "BACKUP_STORAGE_BUCKET", "BACKUP_STORAGE_ENDPOINT", "BACKUP_STORAGE_REGION", "BACKUP_STORAGE_ACCESS_KEY_ID", "BACKUP_STORAGE_SECRET_ACCESS_KEY", "MCP_PROVIDER_SECRET_REF", "BUNTY_ALLOWED_ORIGINS", "BUNTY_API_PORT", "BUNTY_DB_PORT", "PORT", "NODE_ENV"],
+      "openrouter_sufficient_for_self_dev": true,
+      "jev_required": false,
+      "missing_secret_blockers": []
+    },
+    "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Phase 5 first implementation slice, after human approval: CAP-ERR-001 failure classification, CAP-ERR-002 incident registry with read-only BSD-012 backfill, CAP-MEM-FAIL-001 failure pattern registry, CAP-MSN-001 mission contract, CAP-AGT-001 and CAP-AGT-002 agent registry and role schemas (backlog P5-001 to P5-005). Phase 5 architecture is defined (P5-ARCH); implementation has not started. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Run node scripts/bunty.mjs continue and approve or decline the recommended mission (on the current registries: CAP-MSN-002 via P5-008). Phase 5 missions are labelled NEEDS_APPROVED_SCOPE_CHANGE: the engine can execute them only after the human-approved frozen-executor scope change P5-011 (GAP-027). REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

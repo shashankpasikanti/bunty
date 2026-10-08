@@ -1,6 +1,6 @@
 # Phase 5: Self-Improvement Intelligence and Agent Orchestration
 
-Status: ARCHITECTURE DEFINED. Implementation NOT STARTED.
+Status: FIRST SLICE IMPLEMENTED (P5-001 to P5-005, VERIFICATION_LEVEL SECURITY_VERIFIED). Phase 5 is NOT complete.
 Last updated: 2026-10-08
 
 Phase 4 is closed: `BSD-012 = PASS`, `FINAL_SELF_BUILD_CERTIFICATION = PASS`, `SELF_BUILD_READY = YES` (see [current state](../status/BUNTY_CURRENT_STATE.md)). This document is the index for Phase 5. It defines how BUNTY will understand its own failures, remember them, know its capabilities and gaps, choose the next work, run governed missions through specialised agents across several projects, and keep its records up to date. It is design only: no runtime component described here exists yet unless a capability registry entry says so.
@@ -18,7 +18,7 @@ The end state is that the user can say "BUNTY, continue." and BUNTY answers from
 | Pending approvals | Mission `HUMAN_APPROVAL` state and approval records |
 | Recommended next work, and why | [Priority engine](GAP_PRIORITY_ENGINE.md) output with its cited evidence |
 
-Until the priority engine exists, the answer is maintained by hand in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md).
+Until the priority engine exists, `node scripts/bunty.mjs continue` gives a deterministic, advisory answer from the canonical registries (see [CONTINUE controller](#continue-controller-dec-030) below), and the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md) records it.
 
 ## Domains and capability IDs
 
@@ -84,7 +84,7 @@ For the next stage, completion and revenue readiness of existing products come b
 
 Portfolio order after the Phase 5 foundation: Project Connect, ADE, Archaeon, SEO AI, Smart Recruitment AI, Digital Marketing. No readiness percentage is recorded for any of them before an audit produces evidence.
 
-## First implementation slice (recommended, not started)
+## First implementation slice (IMPLEMENTED)
 
 | Capability | What the slice delivers | Verified dependency |
 |---|---|---|
@@ -103,6 +103,40 @@ Why this slice:
 CAP-AGT-002 joins the agent registry schema in the slice because an agent record cannot be valid without a role bound to the existing authorisation model.
 
 Blockers: none hard. The slice needs new ID prefixes (`INC`, `MSN`, `ROLE`) in `packages/contracts/src/ids.ts`. That is a schema-only source change made inside the slice, not in this architecture commit. REM-010 (CAP-SD-003) and GAP-004 (resource evidence) do not block it.
+
+### Implementation status
+
+The slice is implemented as protected governance code in `services/self-development/src/phase5/` (DEC-029) and tested by `tests/p5a-mission-foundation.test.ts`, which is registered in `npm test` and protected as `GATE-SECURITY-TESTS-P5A`. Test counts and the regression and security results are recorded in [current state](../status/BUNTY_CURRENT_STATE.md).
+
+| Capability | Module | STATUS / VERIFICATION_LEVEL |
+|---|---|---|
+| CAP-ERR-001 | `error-intelligence.ts` | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-ERR-002 | `incident-registry.ts`, seed `docs/self-improvement/BUNTY_INCIDENT_SEED.json` | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-MEM-FAIL-001 | `failure-patterns.ts` | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-MSN-001 | `mission-contract.ts` | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-AGT-001 | `agent-registry.ts` (zero agents) | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-AGT-002 | `role-model.ts` | IMPLEMENTED / SECURITY_VERIFIED |
+| CAP-MSN-002, CAP-PRI-005, CAP-SI-002 | `mission-store.ts`, `continue-controller.ts`, `failure-patterns.ts` | PARTIAL / IMPLEMENTED |
+
+Notes from the implementation, recorded as evidence:
+
+- The incident seed covers BSD-012 Runs 1 to 5 and certification attempt 1. Attempt 2 passed, so it has no incident. Historical results are not reinterpreted.
+- New ID prefixes `INC`, `MSN`, `ROLE` and `PAT` were added to `packages/contracts/src/ids.ts`. Role IDs (`ROLE-PRIME`) stay catalog constants. Instance IDs (INC, ERR, MSN, PAT, AGT) are deterministic sha256-seeded IDs.
+- `DelegatedAgentAuthority.missionId` is typed as a RUN ID and `auth.ts` is protected, so delegation is per run of a mission's governed work orders. Role actions map to existing `AuthAction` values through an explicit table; `APPROVAL_GRANT`, `MCP_EXECUTE` and `BACKUP_READ` are never delegated.
+- The slice was written manually, not by the self-development engine, so it is not END_TO_END_CERTIFIED. No unprotected, in-scope home exists for governance code (GAP-027, LESSON-014). The engine can build later Phase 5 items only after the approved scope change P5-011.
+
+## CONTINUE controller (DEC-030)
+
+`node scripts/bunty.mjs continue` (also `npm run bunty -- continue`) reads current state, the capability registry, backlog, gap register, project registry and [`BUNTY_CONTINUE_POLICY.json`](BUNTY_CONTINUE_POLICY.json). It never writes them.
+
+- **Scope:** PRJ-BUNTY only (runtime project PRJ-PHASE1000). Any other project is refused with a POLICY_DENIAL incident.
+- **Eligibility:** a `P5-` backlog item with status PLANNED, OPEN or READY. Its capability must not be PROVEN, COMPLETE, BLOCKED, GATED, DEFERRED or REJECTED. Every dependency must be at FULL_REGRESSION_VERIFIED or above (or PROVEN/COMPLETE). Risk (the highest severity among the capability's open gaps) must be LOW or MEDIUM. Items flagged `REQUIRES_FROZEN_CHANGE: "YES"` are listed as human decisions and never selected.
+- **Ranking:** capability priority, then backlog priority, then blocking power (open capabilities that depend on it, directly or indirectly). A remaining tie is `AMBIGUOUS`: the tied candidates are listed and the controller stops.
+- **Engine executability:** the candidate's directories are checked against the protected boundary and the runtime feature scope. Protected or out-of-scope work is labelled `NEEDS_APPROVED_SCOPE_CHANGE`, and its approval is refused.
+- **Persistence:** `artifacts/phase5/PRJ-BUNTY/mission-state.json` holds CURRENT_MISSION, LAST_COMPLETED_MISSION, NEXT_RECOMMENDED_MISSION, PENDING_APPROVAL, BLOCKERS, LAST_RUN and LAST_ACCEPTED_COMMIT. It is written atomically after the transition is appended to the hash-chained `missions.jsonl`. A restart resumes the open mission. A state file that disagrees with the ledger raises a CONTRACT_DEFECT incident and the controller refuses.
+- **Execution:** `approve` (human `USR-` with `BUNTY_AUTH_MODE=development`) writes an incomplete work-order input draft. The human completes it and runs the existing `scripts/self-dev.mjs plan`, `run` and `decide`; `link`, `sync` and `complete` only read the engine's work orders and ledgers. There is no auto-approval, auto-execution or auto-merge.
+- **NO_FALSE_DONE:** completing a mission does not change any capability. The output says so; capability state changes only through the governed docs cycle.
+- **Failures:** printed with ERROR_ID, INCIDENT_ID, MISSION_ID, WORK_ID, PROJECT_ID, CLASS, EVIDENCE, RETRY_SAFE, HUMAN_REQUIRED and NEXT_ACTION. Nothing is retried automatically.
 
 ## Out of scope for this architecture step
 
