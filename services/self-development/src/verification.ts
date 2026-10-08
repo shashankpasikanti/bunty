@@ -16,11 +16,12 @@ import {
 } from "../../engineering-executor/src/index.js";
 import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
+import { collectAcceptanceEvidence, describeAcceptanceFailures, worktreeReader, type AcceptanceEvidence } from "./acceptance-evidence.js";
 import { describeUnmatched, matchTestRequirements, type RequirementMatch, type TestRunNames } from "./test-identity.js";
 import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
 
-export type CheckName = "TYPECHECK" | "TEST" | "FULL_REGRESSION" | "SECURITY" | "WEB_BUILD" | "LINT" | "NAMED_TESTS";
+export type CheckName = "TYPECHECK" | "TEST" | "FULL_REGRESSION" | "SECURITY" | "WEB_BUILD" | "LINT" | "NAMED_TESTS" | "ACCEPTANCE_EVIDENCE";
 export type CheckStatus = "PASS" | "FAIL" | "SKIPPED_NOT_APPLICABLE" | "NOT_CONFIGURED";
 
 export interface VerificationCheck {
@@ -52,6 +53,8 @@ export interface VerificationResult {
   readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[]; readonly matches?: readonly RequirementMatch[] };
   /** Stage 4 evidence: the complete sharded regression of this patch, compared against the baseline attestation. */
   readonly fullRegression?: FullRegressionEvidence;
+  /** Structured acceptance evidence: each behavioural AC bound to one test, each scope criterion proven by the diff. */
+  readonly acceptance?: AcceptanceEvidence;
   readonly passed: boolean;
 }
 
@@ -233,8 +236,12 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing: ${describeUnmatched(matching)}` };
   }
 
+  const isTest = (path: string) => profile.featureScope.testFilePattern.test(path) || isTestFile(path);
+  const acceptance = collectAcceptanceEvidence({ order, changePackage, matching, isTest, readFile: worktreeReader(worktree) });
+  if (acceptance.mode === "STRUCTURED") checks.push({ name: "ACCEPTANCE_EVIDENCE", status: acceptance.passed ? "PASS" : "FAIL", detail: acceptance.passed ? `${acceptance.behavioral.length} behavioural criteria bound to tests, ${acceptance.scope.length} scope criteria proven by the diff` : describeAcceptanceFailures(acceptance) });
+
   const testIntegrity = await checkPackageTestIntegrity(worktree, changePackage, project);
-  const passed = checks.every((check) => check.status !== "FAIL") && testIntegrity.passed && missing.length === 0;
+  const passed = checks.every((check) => check.status !== "FAIL") && testIntegrity.passed && missing.length === 0 && acceptance.passed;
   return {
     TEST_RUN_ID: createBuntyId("TRUN", stableEvidenceHash(JSON.stringify([order.WORK_ID, changePackage.patchSha256, started]))),
     WORK_ID: order.WORK_ID,
@@ -244,6 +251,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     testIntegrity,
     namedTests: { required, satisfied, missing, matches: matching.matches },
     ...(fullRegression ? { fullRegression } : {}),
+    ...(acceptance.mode === "STRUCTURED" ? { acceptance } : {}),
     passed,
   };
 }

@@ -1,6 +1,7 @@
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { stableEvidenceHash } from "../../../packages/evidence/src/index.js";
 import { isTestFile, type EngineeringProject } from "../../engineering-executor/src/index.js";
+import { acceptanceContractIssues, acceptanceMode, classifyCriterion, describeAcceptanceFailures, scopeEvidence } from "./acceptance-evidence.js";
 import type { ChangePackage } from "./change-package.js";
 import type { BoundaryResult } from "./protected-boundary.js";
 import type { RepositoryIndex } from "./repo-index.js";
@@ -10,7 +11,7 @@ import type { WorkOrder } from "./work-order.js";
 export type ReviewVerdict = "PASS" | "CHANGES_REQUIRED" | "REJECT";
 
 export interface ReviewCheck {
-  readonly id: "SCOPE" | "PROHIBITED_SCOPE" | "MAX_FILES" | "BOUNDARY" | "CRITERIA_COVERAGE" | "VERIFICATION" | "FULL_REGRESSION" | "TEST_INTEGRITY" | "SUSPICIOUS_TEST_EDITS" | "DUPLICATE_ARCHITECTURE" | "COMPLEXITY";
+  readonly id: "SCOPE" | "PROHIBITED_SCOPE" | "MAX_FILES" | "BOUNDARY" | "CRITERIA_COVERAGE" | "ACCEPTANCE_EVIDENCE" | "VERIFICATION" | "FULL_REGRESSION" | "TEST_INTEGRITY" | "SUSPICIOUS_TEST_EDITS" | "DUPLICATE_ARCHITECTURE" | "COMPLEXITY";
   readonly passed: boolean;
   /** The verdict this check forces when it fails. */
   readonly onFail: Exclude<ReviewVerdict, "PASS">;
@@ -89,6 +90,19 @@ export function reviewChange(input: ReviewInput): ChangeReview {
     ...(order.TEST_REQUIREMENTS.length === 0 ? ["acceptance criteria have no named tests"] : []),
   ];
   check("CRITERIA_COVERAGE", coverageGaps.length === 0, "CHANGES_REQUIRED", coverageGaps.length ? coverageGaps.join("; ") : `${order.TEST_REQUIREMENTS.length} named test(s) passing for ${order.ACCEPTANCE_CRITERIA.length} criteria`);
+
+  if (acceptanceMode(order) === "STRUCTURED") {
+    const evidence = verification?.acceptance;
+    const expectedIds = order.ACCEPTANCE_CRITERIA.map(classifyCriterion).flatMap((item) => (item.kind === "BEHAVIORAL" ? [item.id] : [])).sort();
+    const scope = scopeEvidence(order, changePackage, isTest);
+    const contract = acceptanceContractIssues(order, isTest);
+    if (!evidence || evidence.mode !== "STRUCTURED") check("ACCEPTANCE_EVIDENCE", false, "REJECT", "structured work order without structured acceptance evidence");
+    else if (JSON.stringify(evidence.behavioral.map((item) => item.id).sort()) !== JSON.stringify(expectedIds)) check("ACCEPTANCE_EVIDENCE", false, "REJECT", `acceptance evidence covers ${evidence.behavioral.map((item) => item.id).join(", ") || "nothing"}, not ${expectedIds.join(", ")}`);
+    else {
+      const gaps = [...contract, ...(evidence.passed ? [] : [describeAcceptanceFailures(evidence)]), ...scope.filter((item) => !item.met).map((item) => `scope "${item.criterion}" not met: ${item.detail}`)];
+      check("ACCEPTANCE_EVIDENCE", gaps.length === 0, "CHANGES_REQUIRED", gaps.length ? gaps.join("; ") : `${expectedIds.length} behavioural criteria bound (${evidence.behavioral.map((item) => `${item.id} -> ${item.testTitle}`).join("; ")}); ${scope.length} scope criteria met by the diff`);
+    }
+  }
 
   if (!verification) check("VERIFICATION", false, "REJECT", "BUNTY's own verification did not run");
   else if (verification.PATCH_ID !== changePackage.PATCH_ID) check("VERIFICATION", false, "REJECT", `verification ${verification.TEST_RUN_ID} was for ${verification.PATCH_ID}, not ${changePackage.PATCH_ID}`);

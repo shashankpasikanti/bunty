@@ -67,7 +67,7 @@
       "BSD-009": "PASS",
       "BSD-010": "PASS",
       "BSD-011": "PASS",
-      "BSD-012": "FAIL / AWAITING_RERUN_APPROVAL"
+      "BSD-012": "RUN_5_ACCEPTED / NOT_MERGED (Runs 1-4 FAIL)"
     },
     "bsd012_run1": {
       "result": "FAIL",
@@ -174,6 +174,44 @@
       "tests": { "h2c": "28/28", "npm_run_check": "PASS, 309/309 tests, 0 failures" },
       "bsd012_rerun": false
     },
+    "bsd012_run5": {
+      "result": "ACCEPTED",
+      "work_id": "WORK-19817FDC23BEE0A168",
+      "executor_run_id": "RUN-SD8CF69B3EBCA16E46",
+      "patch_id": "PATCH-D3DF45F853EB40E4B0",
+      "base_revision": "3fd8eb0",
+      "attestation_id": "ATTEST-3FD8EB0D4530-B0A5E93E",
+      "test_run_id": "TRUN-211E5B3547FB1CEC79",
+      "review_id": "REV-F5DC5B24438E35265A",
+      "review_result": "PASS",
+      "approval_id": "APP-6D4567D7819F1E6107",
+      "approver": "USR-REVIEWER001",
+      "accepted_branch": "bunty/accepted/WORK-19817FDC23BEE0A168",
+      "accepted_commit": "6537ac4",
+      "model_calls": 1,
+      "cost_usd": 0.060938,
+      "checks": { "TYPECHECK": "PASS", "FULL_REGRESSION": "PASS (314 tests)", "SECURITY": "PASS", "NAMED_TESTS": "PASS" },
+      "first_governed_self_build": "ACHIEVED",
+      "merged_to_main": false,
+      "post_acceptance_finding": "AC-02 and AC-03 were accepted on shifted test titles ('AC-02 AC-01 ...' asserts determinism, 'AC-03 AC-02 ...' asserts 950ms) because the frozen executor numbers its own criteria from the goal sentence and REM-007 read only the leading ID; remediated by REM-008"
+    },
+    "rem008_acceptance_evidence": {
+      "status": "PASS",
+      "title_rule": "exactly one acceptance ID per test title, at its start; multiple or misplaced IDs rejected",
+      "criteria_classes": ["BEHAVIORAL (leading AC ID, one bound test)", "SCOPE (Create/Modify/Do not modify <path>, Do not modify existing [implementation|test] files; proven by the diff, recomputed by review)"],
+      "evidence": ["test file", "source test title equal to the passing title", "assertion methods", "expected observable for 'call(literals) returns <literal>' criteria"],
+      "fails_closed_on": ["missing", "duplicate", "conflicting", "malformed", "unknown ID", "misaligned observable", "unclassified criterion", "test requirement without ID", "criterion/test ID mismatch"],
+      "checks_added": { "verification": "ACCEPTANCE_EVIDENCE", "review": "ACCEPTANCE_EVIDENCE" },
+      "run5_fixture": "rejected by the corrected verifier",
+      "aligned_fixture": "AC-01/02/03 pass",
+      "legacy_orders_without_ids": "unchanged",
+      "tests": { "h2c": "36/36", "npm_run_check": "PASS, 317/317 tests, 0 failures", "security": "PASS" },
+      "bsd012_rerun": false,
+      "coding_model_calls": 0,
+      "open_item": "frozen executor criterion numbering (derived from the goal sentence) differs from BUNTY acceptance IDs; needs an approved executor or handoff change before final self-build certification"
+    },
+    "first_governed_self_build": "ACHIEVED",
+    "merged_to_main": false,
     "policy": {
       "AUTO_IMPLEMENT": "ALLOWED",
       "AUTO_TEST": "ALLOWED",
@@ -185,7 +223,7 @@
     },
     "accepted_change_target": "bunty/accepted/<WORK-ID> branch only; HEAD and current branch never move",
     "frozen_files_changed": "REM-005 approved opt-in hook only (5 executor files)",
-    "self_build_ready": false,
+    "self_build_ready": "HOLD / REM-008",
     "live_external_data_ready": false
   },
   "frozen_baselines": {
@@ -954,6 +992,6 @@
       "resolution": "Current audit result supersedes stale advisory state; SECURITY_READY remains false for non-dependency production security gaps."
     }
   ],
-  "recommended_next_action": "On a host where self-dev preflight reports OK, run self-dev attest and collect the REM-005 Docker evidence; then a human reviews REM-005 and REM-007 and decides whether to approve a further BSD-012 run. Zero-model replay of the Run 4 patch is not supported by the current architecture. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "A human reviews REM-008 and decides how to resolve the open item (frozen executor criterion numbering vs BUNTY acceptance IDs) before final self-build certification; merging bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

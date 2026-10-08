@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-011 model tiering DESIGN ONLY; BSD-012 AWAITING_RERUN_APPROVAL; `SELF_BUILD_READY = NO`
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-012 Run 5 ACCEPTED (first governed self-build, not merged); REM-008 acceptance evidence alignment PASS; BSD-011 model tiering DESIGN ONLY; `SELF_BUILD_READY = HOLD / REM-008`
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -266,4 +266,37 @@ Evidence: h2c now has 28 tests. It reproduces Run 4's exact strings, covers ever
 
 Model tiering is a separate design-only document, [BSD_011_MODEL_TIERING_DESIGN.md](BSD_011_MODEL_TIERING_DESIGN.md). Routing code is unchanged, and no model is made universally required.
 
-`BSD_012 = FAIL / AWAITING_RERUN_APPROVAL` (Run 1 FAIL, Run 2 FAIL, Run 3 FAIL, Run 4 FAIL). REM-007 named-test identity is PASS at `8eb0467`. `SELF_BUILD_READY = NO`. Replaying the Run 4 patch with zero model calls is not supported by the current architecture. Any further run needs a new, explicit human approval.
+## BSD-012 Run 5: ACCEPTED
+
+Run 5 (`WORK-19817FDC23BEE0A168`) is ACCEPTED and is the first governed self-build. It used 1 model call ($0.061).
+
+- **Evidence.** Executor run `RUN-SD8CF69B3EBCA16E46` produced `PATCH-D3DF45F853EB40E4B0` on base `3fd8eb0`. Typecheck, `FULL_REGRESSION` (314 tests against `ATTEST-3FD8EB0D4530-B0A5E93E`), security and `NAMED_TESTS` passed in `TRUN-211E5B3547FB1CEC79`. Review `REV-F5DC5B24438E35265A` returned `PASS`.
+- **Approval.** Human reviewer `USR-REVIEWER001` approved it (`APP-6D4567D7819F1E6107`), which created commit `6537ac4` on `bunty/accepted/WORK-19817FDC23BEE0A168`. That branch is not merged to `main`. The branch, commit, ledger and patch are preserved unchanged.
+- **Finding after acceptance.** AC-02 and AC-03 were accepted on shifted test titles.
+  - The test titled `AC-02 AC-01 formatDuration is deterministic for identical input` asserts determinism, not AC-02's `"950ms"`. The test titled `AC-03 AC-02 formatDuration(950) returns "950ms"` asserts the 950ms case, not AC-03.
+  - Cause: the frozen executor derives its own criteria from the goal text, and its first criterion is the goal sentence. Its AC-02 to AC-04 are therefore BUNTY's AC-01 to AC-03, and the model wrote both numberings into each title. REM-007 read only the leading ID.
+  - The feature code itself is correct.
+
+## REM-008: acceptance evidence alignment
+
+`test-identity.ts` and the new `acceptance-evidence.ts` replace "the title starts with the ID" with structured, fail-closed evidence. Nothing here is fuzzy or model-based.
+
+- **Title rule.** A test title must carry exactly one acceptance ID, at its start. A title with two ID-like tokens (`MULTIPLE_TEST_IDS`), or with an ID that does not start it (`MISPLACED_TEST_ID`), is never evidence. Any requirement it mentions fails.
+- **Structured work orders.** A work order whose criteria or test requirements carry IDs is `STRUCTURED`. Every criterion must be one of two kinds:
+  - **Behavioural:** it starts with an ID and is proven by exactly one test.
+  - **Scope:** it has one of the forms `Create <path>`, `Modify <path>`, `Do not modify <path>` or `Do not modify existing [implementation|test] files`.
+  - The plan is refused if a criterion is unclassified, a criterion carries more than one ID, a test requirement has no ID (scope is never proven by a test), behavioural IDs and test-requirement IDs don't match, a scope path is outside `ALLOWED_SCOPE`, or scope criteria conflict.
+- **Behavioural evidence (`ACCEPTANCE_EVIDENCE` verification check).** Each behavioural ID is bound to one test in the changed test files. The record holds the file, the source title (which must equal the passing title), the assertion methods, and the evidence type. When a criterion has the form `call(literals) returns <literal>`, the bound test must contain that call and assert that exact value (`OBSERVABLE_ASSERTION`); otherwise it must make at least one assertion (`ASSERTION`).
+  - Missing, unreadable, duplicate, title-mismatched, assertion-free, misaligned or unknown-ID evidence fails.
+- **Scope evidence.** Scope criteria are proven from the change package's file list. The review recomputes them independently in its own `ACCEPTANCE_EVIDENCE` check. A structured order without structured evidence is `REJECT`.
+- **Compatibility.** Work orders without any IDs keep the legacy named-test rule.
+- **Executor handoff.** For structured orders BUNTY now adds two restriction lines: one test per behavioural ID with no other AC-number in its title, and no tests for scope criteria. The goal text is unchanged, so the executor's own derivation is unaffected.
+
+Evidence:
+- h2c has 36 tests. They rebuild the exact Run 5 order (same `WORK_ID`) and its test file byte for byte from the preserved patch, and show that the corrected verifier rejects it. They also show that a shifted variant with one ID per title is rejected because AC-02 does not assert `"950ms"` and AC-03 never calls `formatDuration(65000)`.
+- Correctly aligned AC-01/02/03 tests pass with full evidence. A fixture work order reaches `PROPOSED` end to end, and a Run 5 shaped test file is stopped by `NAMED_TESTS` and `ACCEPTANCE_EVIDENCE`.
+- Host `npm run check` passes 317/317, and security passes. BSD-012 was not rerun, no coding model was called, and the Run 5 branch is not merged.
+
+**Open item (blocks final certification).** The frozen executor still numbers its criteria starting from the goal sentence. Hiding the goal sentence makes it ask for clarification, so BUNTY cannot align the two numberings from its side. A model that follows the executor's numbering is now rejected rather than accepted. Aligning the two needs an approved change to the frozen executor or to how criteria are handed off.
+
+`BSD-012 Run 5 = ACCEPTED` (Runs 1 to 4 FAIL). `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`. `MERGED_TO_MAIN = NO`. `SELF_BUILD_READY = HOLD / REM-008`. REM-007 is PASS at `8eb0467`, and REM-008 is PASS. Replaying an existing patch with zero model calls is not supported. Any further run needs a new, explicit human approval.

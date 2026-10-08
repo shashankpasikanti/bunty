@@ -12,7 +12,8 @@ import { PHASE3_SECURITY_SHARDS, ValidationPlanError, securityShardsFor, selectV
 import { attestationBodyHash, attestationLedger, attestationPath, createAttestation, sandboxIdentity, verifyAttestation, type BaselineAttestation } from "../services/self-development/src/baseline-attestation.js";
 import { ENVIRONMENT_RESOURCE_BLOCKED, runWorkOrder } from "../services/self-development/src/orchestrator.js";
 import { createWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
-import { describeUnmatched, matchTestRequirements, requirementIdIssues, requirementIdentity, testIdOf, type TestRunNames } from "../services/self-development/src/test-identity.js";
+import { describeUnmatched, matchTestRequirements, requirementIdIssues, requirementIdentity, testIdOf, titleIdentity, type TestRunNames } from "../services/self-development/src/test-identity.js";
+import { acceptanceContractIssues, acceptanceMode, classifyCriterion, collectAcceptanceEvidence, describeAcceptanceFailures, extractTestCases, scopeEvidence } from "../services/self-development/src/acceptance-evidence.js";
 import { readLedger } from "../services/self-development/src/audit-ledger.js";
 import { reviewChange } from "../services/self-development/src/change-review.js";
 import { approvedPathViolations } from "../services/self-development/src/path-enforcement.js";
@@ -538,7 +539,7 @@ describe("h2c REM-005 staged self-development run", () => {
       requester,
       executorDeps: { model: new ScriptedModelAdapter(Array.from({ length: responses }, withTests(reworded))), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const },
       verificationSandbox: new LocalProcessTestSandbox(),
-      order: order({ testRequirements: requirements }),
+      order: order({ acceptanceCriteria: requirements, testRequirements: requirements }),
     });
     const ok = await runWorkOrder(plain(["AC-01 formatPercent is a deterministic helper returning the same output for the same input", "AC-02 formatPercent of one half returns 50%"], 3));
     try {
@@ -562,6 +563,227 @@ describe("h2c REM-005 staged self-development run", () => {
     } finally {
       await cleanup(absent);
     }
+  });
+
+  it("REM-008: proposes aligned structured evidence end to end and stops a Run 5 shaped test file", async () => {
+    const behavioural = ['AC-01 formatPercent(0.125) returns "13%"', 'AC-02 formatPercent(0.5) returns "50%"'];
+    const criteria = [...behavioural, "Modify src/format.js", "Create test/format-percent.test.js", "Do not modify existing test files"];
+    const source = (cases: readonly [string, string][]) => ['import assert from "node:assert/strict";', 'import { test } from "node:test";', 'import { formatPercent } from "../src/format.js";', "", ...cases.flatMap(([title, body]) => [`test(${JSON.stringify(title)}, () => {`, `  ${body}`, "});", ""])].join("\n");
+    const alignedFile = source([[behavioural[0]!, 'assert.equal(formatPercent(0.125), "13%");'], [behavioural[1]!, 'assert.equal(formatPercent(0.5), "50%");']]);
+    const shiftedFile = source([["AC-01 formatPercent is exported", 'assert.equal(typeof formatPercent, "function");'], [`AC-02 ${behavioural[0]!}`, 'assert.equal(formatPercent(0.125), "13%");'], [`AC-03 ${behavioural[1]!}`, 'assert.equal(formatPercent(0.5), "50%");']]);
+    const script = () => JSON.parse(scripted()) as { newFiles: { content: string }[] };
+    const runWith = (content: string) =>
+      runWorkOrder({
+        root: repoRoot,
+        requester,
+        executorDeps: { model: new ScriptedModelAdapter(Array.from({ length: 3 }, () => JSON.stringify({ ...script(), newFiles: [{ ...script().newFiles[0], content }] }))), sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const },
+        verificationSandbox: new LocalProcessTestSandbox(),
+        order: order({ acceptanceCriteria: criteria, testRequirements: behavioural }),
+      });
+    const ok = await runWith(alignedFile);
+    try {
+      assert.equal(ok.order.STATUS, "PROPOSED", `${ok.stopReason} ${JSON.stringify(ok.verification?.checks.filter((check) => check.status === "FAIL"))} ${JSON.stringify(ok.review?.checks.filter((check) => !check.passed))}`);
+      assert.equal(ok.verification?.checks.find((check) => check.name === "ACCEPTANCE_EVIDENCE")?.status, "PASS");
+      assert.deepEqual(ok.verification?.acceptance?.behavioral.map((item) => [item.id, item.code, item.evidenceType, item.testFile]), [["AC-01", "BOUND", "OBSERVABLE_ASSERTION", "test/format-percent.test.js"], ["AC-02", "BOUND", "OBSERVABLE_ASSERTION", "test/format-percent.test.js"]]);
+      assert.deepEqual(ok.verification?.acceptance?.scope.map((item) => [item.rule.type, item.met]), [["MODIFY", true], ["CREATE", true], ["KEEP_EXISTING", true]]);
+      assert.ok(ok.review?.checks.some((check) => check.id === "ACCEPTANCE_EVIDENCE" && check.passed));
+      const verification = ok.verification!;
+      const input = { order: ok.order, project: fixture(), changePackage: ok.changePackage!, patch: readFileSync(ok.changePackage!.patchPath!, "utf8"), boundary: ok.boundary!, verification, index: await buildRepositoryIndex(fixture().repository, await head()) };
+      const verdictOf = (changes: object) => reviewChange({ ...input, verification: { ...verification, ...changes } as never }).checks.find((item) => item.id === "ACCEPTANCE_EVIDENCE");
+      assert.equal(verdictOf({ acceptance: undefined })?.onFail, "REJECT", "a structured order without acceptance evidence is rejected");
+      assert.equal(verdictOf({ acceptance: { ...verification.acceptance, behavioral: verification.acceptance!.behavioral.slice(1) } })?.passed, false);
+      assert.equal(reviewChange({ ...input, changePackage: { ...input.changePackage, FILES_CHANGED: input.changePackage.FILES_CHANGED.map((file) => ({ ...file, status: "M" as const })) } }).checks.find((item) => item.id === "ACCEPTANCE_EVIDENCE")?.passed, false, "the review recomputes scope evidence from the diff itself");
+    } finally {
+      await cleanup(ok);
+    }
+    const shifted = await runWith(shiftedFile);
+    try {
+      assert.notEqual(shifted.order.STATUS, "PROPOSED");
+      assert.equal(shifted.verification?.checks.find((check) => check.name === "ACCEPTANCE_EVIDENCE")?.status, "FAIL");
+      assert.equal(shifted.verification?.checks.find((check) => check.name === "NAMED_TESTS")?.status, "FAIL");
+      assert.deepEqual(shifted.verification?.namedTests.matches?.map((match) => match.code), ["MULTIPLE_TEST_IDS", "MULTIPLE_TEST_IDS"]);
+      assert.ok(shifted.review?.checks.some((check) => check.id === "ACCEPTANCE_EVIDENCE" && !check.passed));
+    } finally {
+      await cleanup(shifted);
+    }
+  });
+});
+
+describe("h2c REM-008 acceptance evidence alignment (BSD-012 Run 5)", () => {
+  const run5Criteria = [
+    "AC-01 formatDuration is deterministic for identical input",
+    'AC-02 formatDuration(950) returns "950ms"',
+    'AC-03 formatDuration(65000) returns "1m 05s"',
+    "Create packages/ui/src/duration-format.ts",
+    "Create tests/duration-format.test.ts",
+    "Do not modify existing implementation files",
+  ];
+  const run5Requirements = ["AC-01 deterministic duration formatting", 'AC-02 formatDuration(950) returns "950ms"', 'AC-03 formatDuration(65000) returns "1m 05s"'];
+  const run5Order = createWorkOrder({
+    goal: "Create a deterministic formatDuration(ms) helper for BUNTY.",
+    requester: "USR-SHASHANK001" as BuntyId<"USR">,
+    projectId: "PRJ-PHASE1000" as BuntyId<"PRJ">,
+    acceptanceCriteria: run5Criteria,
+    allowedScope: ["packages/ui/src/duration-format.ts", "tests/duration-format.test.ts"],
+    prohibitedScope: [".env", "package.json"],
+    maxFiles: 2,
+    maxRepairAttempts: 1,
+    testRequirements: run5Requirements,
+    modelBudget: { maxModelCalls: 1 },
+    createdAt: "2026-10-08T00:22:55.272Z",
+  });
+  const testHeader = ['import { describe, it } from "node:test";', 'import assert from "node:assert/strict";', 'import { formatDuration } from "../packages/ui/src/duration-format.js";', "", 'describe("formatDuration", () => {'];
+  /** The test file of PATCH-D3DF45F853EB40E4B0, byte for byte. */
+  const run5Source = [
+    ...testHeader,
+    '  it("AC-01 formatDuration helper is exported and deterministic", () => {',
+    '    assert.equal(typeof formatDuration, "function");',
+    "    assert.equal(formatDuration(1500), formatDuration(1500));",
+    '    assert.equal(formatDuration(1500), "1s");',
+    "  });",
+    "",
+    '  it("AC-02 AC-01 formatDuration is deterministic for identical input", () => {',
+    "    const first = formatDuration(65000);",
+    "    for (let i = 0; i < 10; i += 1) {",
+    "      assert.equal(formatDuration(65000), first);",
+    "    }",
+    "    assert.equal(formatDuration(950), formatDuration(950));",
+    "  });",
+    "",
+    '  it("AC-03 AC-02 formatDuration(950) returns \\"950ms\\"", () => {',
+    '    assert.equal(formatDuration(950), "950ms");',
+    "  });",
+    "",
+    '  it("AC-04 AC-03 formatDuration(65000) returns \\"1m 05s\\"", () => {',
+    '    assert.equal(formatDuration(65000), "1m 05s");',
+    "  });",
+    "});",
+    "",
+  ].join("\n");
+  const run5Passing = ["AC-01 formatDuration helper is exported and deterministic", "AC-02 AC-01 formatDuration is deterministic for identical input", 'AC-03 AC-02 formatDuration(950) returns "950ms"', 'AC-04 AC-03 formatDuration(65000) returns "1m 05s"', "formatDuration"];
+  const created: { path: string; status: "A" | "M" | "D" | "R"; added: number; removed: number }[] = [
+    { path: "packages/ui/src/duration-format.ts", status: "A", added: 29, removed: 0 },
+    { path: "tests/duration-format.test.ts", status: "A", added: 27, removed: 0 },
+  ];
+  const isTest = (path: string) => /(^|\/)tests?\/.+\.test\.[cm]?[jt]s$/.test(path);
+  const evidenceFor = (source: string | undefined, passing: readonly string[], order = run5Order, files: typeof created = created) =>
+    collectAcceptanceEvidence({ order, changePackage: { FILES_CHANGED: files }, matching: matchTestRequirements(order.TEST_REQUIREMENTS, [{ passing, failing: [] }]), isTest, readFile: (path) => (path === "tests/duration-format.test.ts" ? source : "") });
+  const titled = (cases: readonly [string, string][]) => [...testHeader, ...cases.flatMap(([title, body]) => [`  it(${JSON.stringify(title)}, () => {`, `    ${body}`, "  });", ""]), "});", ""].join("\n");
+  const aligned = titled([
+    ["AC-01 formatDuration is deterministic for identical input", "assert.equal(formatDuration(65000), formatDuration(65000));"],
+    ['AC-02 formatDuration(950) returns "950ms"', 'assert.equal(formatDuration(950), "950ms");'],
+    ['AC-03 formatDuration(65000) returns "1m 05s"', 'assert.equal(formatDuration(65000), "1m 05s");'],
+  ]);
+  const alignedPassing = ["AC-01 formatDuration is deterministic for identical input", 'AC-02 formatDuration(950) returns "950ms"', 'AC-03 formatDuration(65000) returns "1m 05s"'];
+
+  it("rebuilds the exact Run 5 order and test file from the preserved evidence", () => {
+    assert.equal(run5Order.WORK_ID, "WORK-19817FDC23BEE0A168");
+    assert.deepEqual(validateWorkOrder(run5Order).issues, [], "the Run 5 order itself satisfies the structured acceptance contract");
+    const patch = join(repoRoot, "artifacts", "self-dev", "WORK-19817FDC23BEE0A168", "PATCH-D3DF45F853EB40E4B0.patch");
+    if (existsSync(patch)) {
+      const added = readFileSync(patch, "utf8").split("diff --git a/tests/duration-format.test.ts")[1]?.split(/\r?\n/).filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1));
+      assert.deepEqual(added, run5Source.trimEnd().split("\n"));
+    }
+  });
+
+  it("reproduces Run 5: the leading-ID rule bound AC-02 to the determinism test, and the corrected verifier rejects every shifted title", () => {
+    const leading = run5Passing.map((title) => /^(AC-\d{2,3})(?=\s|$)/.exec(title)?.[1]);
+    assert.deepEqual(leading, ["AC-01", "AC-02", "AC-03", "AC-04", undefined]);
+    assert.match(run5Passing[1]!, /deterministic/, "under REM-007 alone AC-02 (950ms) was satisfied by a determinism test");
+    const matching = matchTestRequirements(run5Requirements, [{ passing: run5Passing, failing: [] }]);
+    assert.deepEqual(matching.matches.map((match) => match.code), ["MULTIPLE_TEST_IDS", "MULTIPLE_TEST_IDS", "MULTIPLE_TEST_IDS"]);
+    assert.deepEqual(matching.satisfied, []);
+    const evidence = evidenceFor(run5Source, run5Passing);
+    assert.equal(evidence.mode, "STRUCTURED");
+    assert.equal(evidence.passed, false);
+    assert.deepEqual(evidence.behavioral.map((item) => item.code), ["NAMED_TEST_UNMATCHED", "NAMED_TEST_UNMATCHED", "NAMED_TEST_UNMATCHED"]);
+    assert.equal(evidence.issues.filter((issue) => /carries more than one acceptance ID/.test(issue)).length, 3);
+    assert.deepEqual(evidence.scope.map((item) => [item.rule.type, item.met]), [["CREATE", true], ["CREATE", true], ["KEEP_EXISTING", true]]);
+  });
+
+  it("rejects the shifted numbering even with one ID per title, because each AC is bound to its own expected observable", () => {
+    const shifted = titled([
+      ["AC-01 formatDuration helper is exported and deterministic", 'assert.equal(formatDuration(1500), "1s");'],
+      ["AC-02 formatDuration is deterministic for identical input", "assert.equal(formatDuration(950), formatDuration(950));"],
+      ['AC-03 formatDuration(950) returns "950ms"', 'assert.equal(formatDuration(950), "950ms");'],
+      ['AC-04 formatDuration(65000) returns "1m 05s"', 'assert.equal(formatDuration(65000), "1m 05s");'],
+    ]);
+    const passing = ["AC-01 formatDuration helper is exported and deterministic", "AC-02 formatDuration is deterministic for identical input", 'AC-03 formatDuration(950) returns "950ms"', 'AC-04 formatDuration(65000) returns "1m 05s"'];
+    assert.deepEqual(matchTestRequirements(run5Requirements, [{ passing, failing: [] }]).missing, [], "single-ID titles match by ID");
+    const evidence = evidenceFor(shifted, passing);
+    assert.equal(evidence.passed, false);
+    assert.deepEqual(evidence.behavioral.map((item) => [item.id, item.code]), [["AC-01", "BOUND"], ["AC-02", "OBSERVABLE_NOT_ASSERTED"], ["AC-03", "OBSERVABLE_CALL_ABSENT"]]);
+    assert.ok(evidence.issues.some((issue) => /AC-04, which is not a behavioural criterion/.test(issue)));
+  });
+
+  it("accepts correctly aligned AC-01/02/03 tests and records structured evidence for each", () => {
+    const evidence = evidenceFor(aligned, alignedPassing);
+    assert.equal(evidence.passed, true, describeAcceptanceFailures(evidence));
+    assert.deepEqual(evidence.behavioral.map((item) => [item.id, item.code, item.evidenceType, item.testFile, item.testTitle]), [
+      ["AC-01", "BOUND", "ASSERTION", "tests/duration-format.test.ts", alignedPassing[0]],
+      ["AC-02", "BOUND", "OBSERVABLE_ASSERTION", "tests/duration-format.test.ts", alignedPassing[1]],
+      ["AC-03", "BOUND", "OBSERVABLE_ASSERTION", "tests/duration-format.test.ts", alignedPassing[2]],
+    ]);
+    assert.deepEqual(evidence.behavioral[1]?.observable, { call: "formatDuration(950)", expected: { kind: "string", value: "950ms" } });
+    assert.deepEqual(evidence.behavioral[2]?.observable, { call: "formatDuration(65000)", expected: { kind: "string", value: "1m 05s" } });
+    assert.deepEqual(evidence.behavioral.map((item) => item.assertionMethods), [["equal"], ["equal"], ["equal"]]);
+  });
+
+  it("separates behavioural from scope criteria and proves scope only from the diff", () => {
+    assert.deepEqual(run5Criteria.map((text) => classifyCriterion(text).kind), ["BEHAVIORAL", "BEHAVIORAL", "BEHAVIORAL", "SCOPE", "SCOPE", "SCOPE"]);
+    const modifiedExisting = [...created, { path: "packages/ui/src/index.ts", status: "M" as const, added: 1, removed: 0 }];
+    const scope = scopeEvidence(run5Order, { FILES_CHANGED: modifiedExisting }, isTest);
+    assert.deepEqual(scope.map((item) => item.met), [true, true, false]);
+    assert.match(scope[2]!.detail, /packages\/ui\/src\/index\.ts \(M\)/);
+    assert.deepEqual(scopeEvidence(run5Order, { FILES_CHANGED: created.slice(1) }, isTest).map((item) => item.met), [false, true, true]);
+    assert.equal(evidenceFor(aligned, alignedPassing, run5Order, modifiedExisting).passed, false);
+    const issuesOf = (criteria: string[], requirements: string[], scopeEntries = ["packages/ui/src/duration-format.ts", "tests/duration-format.test.ts"]) => acceptanceContractIssues({ ACCEPTANCE_CRITERIA: criteria, TEST_REQUIREMENTS: requirements, ALLOWED_SCOPE: scopeEntries }, isTest);
+    assert.ok(issuesOf(run5Criteria, [...run5Requirements, "Create tests/duration-format.test.ts"]).some((issue) => /scope criteria are proven by the diff, not by tests/.test(issue)), "a scope criterion cannot be a fake unit test");
+    assert.ok(issuesOf([...run5Criteria, "Make it nice"], run5Requirements).some((issue) => /"Make it nice" is neither/.test(issue)));
+    assert.ok(issuesOf(run5Criteria, run5Requirements.slice(0, 2)).some((issue) => /AC-03 has no TEST_REQUIREMENTS entry/.test(issue)));
+    assert.ok(issuesOf(run5Criteria.slice(1), run5Requirements).some((issue) => /AC-01 has no behavioural ACCEPTANCE_CRITERIA entry/.test(issue)));
+    assert.ok(issuesOf(["AC-01 AC-02 formatDuration works", ...run5Criteria.slice(1)], run5Requirements).some((issue) => /more than one acceptance ID/.test(issue)));
+    assert.ok(issuesOf([...run5Criteria, "Create packages/ui/src/other.ts"], run5Requirements).some((issue) => /not in ALLOWED_SCOPE/.test(issue)));
+    assert.ok(issuesOf([...run5Criteria, "Modify packages/ui/src/duration-format.ts"], run5Requirements).some((issue) => /Scope criteria conflict/.test(issue)));
+    assert.deepEqual(issuesOf(run5Criteria, run5Requirements), []);
+    assert.deepEqual(acceptanceContractIssues({ ACCEPTANCE_CRITERIA: ["formats a ratio as a percentage string"], TEST_REQUIREMENTS: ["returns 50%"], ALLOWED_SCOPE: [] }, isTest), [], "work orders without IDs stay LEGACY");
+    assert.equal(acceptanceMode({ ACCEPTANCE_CRITERIA: ["formats a ratio"], TEST_REQUIREMENTS: ["returns 50%"] }), "LEGACY");
+  });
+
+  it("fails closed on missing, duplicate, conflicting, malformed or misaligned evidence", () => {
+    const one = (title: string, body: string) => titled([[title, body], ['AC-02 formatDuration(950) returns "950ms"', 'assert.equal(formatDuration(950), "950ms");'], ['AC-03 formatDuration(65000) returns "1m 05s"', 'assert.equal(formatDuration(65000), "1m 05s");']]);
+    const codeOf = (source: string | undefined, passing = alignedPassing) => evidenceFor(source, passing).behavioral[0]?.code;
+    assert.equal(evidenceFor(undefined, alignedPassing).passed, false, "an unreadable changed test file fails");
+    assert.equal(codeOf(one(alignedPassing[0]!, "const value = formatDuration(65000);")), "NO_ASSERTION");
+    assert.equal(codeOf(aligned.replace(alignedPassing[0]!, "AC-01 another determinism test")), "TITLE_MISMATCH");
+    const duplicated = titled([[alignedPassing[0]!, "assert.ok(true);"], [alignedPassing[0]!, "assert.ok(true);"], ['AC-02 formatDuration(950) returns "950ms"', 'assert.equal(formatDuration(950), "950ms");'], ['AC-03 formatDuration(65000) returns "1m 05s"', 'assert.equal(formatDuration(65000), "1m 05s");']]);
+    assert.equal(codeOf(duplicated), "DUPLICATE_SOURCE_TEST");
+    assert.equal(codeOf(aligned, ["AC-01 formatDuration is deterministic", "AC-01 again", ...alignedPassing.slice(1)]), "NAMED_TEST_UNMATCHED");
+    assert.equal(evidenceFor(aligned, alignedPassing.map((title) => title.replace("AC-01 ", "formatDuration AC-01 "))).passed, false);
+    assert.deepEqual(matchTestRequirements(["AC-01 x"], [{ passing: ["formatDuration AC-01 x"], failing: [] }]).matches.map((match) => match.code), ["MISPLACED_TEST_ID"]);
+    assert.deepEqual(matchTestRequirements(["AC-01 x"], [{ passing: ["AC-01 x ac-02"], failing: [] }]).matches.map((match) => match.code), ["MULTIPLE_TEST_IDS"]);
+    assert.deepEqual(matchTestRequirements(["AC-01 x"], [{ passing: ["AC-01 x"], failing: ["AC-02 AC-01 y"] }]).matches.map((match) => match.code), ["FAILING"]);
+    assert.equal(titleIdentity("AC-01 AC-010 x").kind, "MULTIPLE");
+    assert.equal(requirementIdentity("AC-01 AC-02 x").kind, "MALFORMED_ID");
+    assert.equal(requirementIdentity("formats AC-01 x").kind, "MALFORMED_ID");
+  });
+
+  it("reads literal titles, bodies and assertions from test source, ignoring strings and comments", () => {
+    const source = [
+      "// it(\"AC-09 commented out\", () => { assert.ok(true); });",
+      'const label = "it(\'AC-08 inside a string\', () => {})";',
+      'test(\'AC-01 single quotes \\u0041 and \\"escapes\\"\', () => {',
+      '  assert.deepEqual(parse("1m 05s"), { minutes: 1 }); // "ignored"',
+      "  expect(value).toBe(42);",
+      "});",
+    ].join("\n");
+    const cases = extractTestCases("tests/x.test.ts", source);
+    assert.equal(cases.length, 1);
+    assert.equal(cases[0]?.title, 'AC-01 single quotes A and "escapes"');
+    assert.deepEqual(cases[0]?.assertions.map((item) => item.method), ["deepEqual", "expect"]);
+    assert.ok(cases[0]?.assertions[0]?.literals.some((literal) => literal.kind === "string" && literal.value === "1m 05s"));
+    assert.ok(cases[0]?.assertions[1]?.literals.some((literal) => literal.kind === "number" && literal.value === 42));
+    assert.deepEqual(extractTestCases("tests/run5.test.ts", run5Source).map((item) => item.title), run5Passing.slice(0, 4));
   });
 });
 
@@ -590,7 +812,8 @@ describe("h2c BSD-012 Run 4 named-test identity", () => {
   });
 
   it("rejects a test that lacks the required ID, even with the exact English title", () => {
-    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: ["formatDuration is a deterministic helper returning the same output for the same input", "AC-1 formatDuration is a deterministic helper", "ac-01 formatDuration", "AC-01x formatDuration", "AC-01: formatDuration"], failing: [] }]), ["MISSING_ID"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: ["formatDuration is a deterministic helper returning the same output for the same input", "AC-1 formatDuration is a deterministic helper", "ac-01 formatDuration", "AC-01x formatDuration"], failing: [] }]), ["MISSING_ID"]);
+    assert.deepEqual(codes(run4Required.slice(0, 1), [{ passing: ["AC-01: formatDuration"], failing: [] }]), ["MISPLACED_TEST_ID"]);
     assert.equal(testIdOf("AC-01: formatDuration"), undefined);
     assert.equal(testIdOf("x AC-01 formatDuration"), undefined);
   });
@@ -609,7 +832,7 @@ describe("h2c BSD-012 Run 4 named-test identity", () => {
     for (const entry of malformed) assert.equal(requirementIdentity(entry).kind, "MALFORMED_ID", entry);
     assert.deepEqual(requirementIdIssues(run4Required), []);
     assert.equal(requirementIdIssues(["AC-01 a", "AC-01 b", "AC-1 c"]).length, 2);
-    const draft = (testRequirements: string[]): WorkOrderDraft => ({ goal: "Add a formatDuration helper that formats milliseconds as a duration string.", requester: "USR-HUMANREQUESTER", projectId: "PRJ-FIXTURECLEAN0", acceptanceCriteria: ["formats durations"], allowedScope: ["src/format.js", "test/format-percent.test.js"], maxFiles: 2, testRequirements, createdAt: new Date().toISOString() });
+    const draft = (testRequirements: string[]): WorkOrderDraft => ({ goal: "Add a formatDuration helper that formats milliseconds as a duration string.", requester: "USR-HUMANREQUESTER", projectId: "PRJ-FIXTURECLEAN0", acceptanceCriteria: testRequirements, allowedScope: ["src/format.js", "test/format-percent.test.js"], maxFiles: 2, testRequirements, createdAt: new Date().toISOString() });
     const issuesOf = (testRequirements: string[]) => validateWorkOrder(createWorkOrder(draft(testRequirements))).issues;
     assert.ok(issuesOf(["AC-1 formatDuration"]).some((issue) => /malformed ID/.test(issue)));
     assert.ok(issuesOf(["AC-01 a", "AC-01 b"]).some((issue) => /AC-01 2 times/.test(issue)));

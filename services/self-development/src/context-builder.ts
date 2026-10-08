@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { estimateContextTokens } from "../../../packages/context/src/index.js";
+import { acceptanceMode, classifyCriterion } from "./acceptance-evidence.js";
 import { protectedMatch } from "./protected-boundary.js";
 import { keywordsOf, type RepoFileEntry, type RepositoryIndex } from "./repo-index.js";
 import { inScope, type WorkOrder } from "./work-order.js";
@@ -256,6 +257,18 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
   };
 }
 
+/** Structured work orders tell the model which IDs are behavioural (one test each) and which criteria the diff alone proves. */
+function acceptanceRestrictions(order: WorkOrder): string[] {
+  if (acceptanceMode(order) === "LEGACY") return [];
+  const classes = order.ACCEPTANCE_CRITERIA.map(classifyCriterion);
+  const behavioral = classes.flatMap((item) => (item.kind === "BEHAVIORAL" ? [item.text] : []));
+  const scope = classes.flatMap((item) => (item.kind === "SCOPE" ? [item.text] : []));
+  return [
+    `BUNTY acceptance IDs: write exactly one test per behavioural criterion, its title beginning with that criterion's ID and containing no other AC-number, and asserting that criterion's own expected result: ${behavioral.join("; ")}. A title that carries two AC-numbers, or a test that asserts a different criterion, is rejected.`,
+    ...(scope.length ? [`Scope criteria are proven by the change itself, not by tests; do not write tests for them: ${scope.join("; ")}`] : []),
+  ];
+}
+
 /** The executor receives the work order as a goal plus restrictions; the context record names the files it should read first. */
 export function executorGoalFor(order: WorkOrder, context: ContextRecord): { readonly goal: string; readonly restrictions: readonly string[] } {
   const editable = context.FILES_SELECTED.filter((item) => item.role === "EDITABLE").map((item) => item.path);
@@ -271,6 +284,7 @@ export function executorGoalFor(order: WorkOrder, context: ContextRecord): { rea
     `Only change files inside: ${order.ALLOWED_SCOPE.join(", ")}`,
     `Create or change exactly these paths and no others (entries ending in / are directories): ${order.ALLOWED_SCOPE.join(", ")}. Any other path, rename or deletion is rejected automatically before it is applied.`,
     `Test names must include: ${order.TEST_REQUIREMENTS.join("; ")}`,
+    ...acceptanceRestrictions(order),
     ...(order.PROHIBITED_SCOPE.length ? [`Never change: ${order.PROHIBITED_SCOPE.join(", ")}`] : []),
     `Change at most ${order.MAX_FILES} files.`,
     ...(editable.length ? [`Start with: ${editable.join(", ")}`] : []),
