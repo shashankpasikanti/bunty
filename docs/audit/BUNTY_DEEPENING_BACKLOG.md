@@ -1,5 +1,7 @@
 # BUNTY Deepening Backlog
 
+> Detailed source for BDB, BNTY-BL and BSD items. The canonical index of all work items is [`docs/roadmap/BUNTY_BACKLOG.md`](../roadmap/BUNTY_BACKLOG.md).
+
 Date: 2026-10-06
 Scope: Phase 1 through Phase 2E plus H1-A through H1-E
 Mode: Post-H1 planning only

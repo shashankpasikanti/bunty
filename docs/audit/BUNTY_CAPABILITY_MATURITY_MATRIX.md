@@ -1,5 +1,7 @@
 # BUNTY Capability Maturity Matrix
 
+> 2026-10-06 snapshot, kept as historical evidence. Current capability status is in [`docs/roadmap/BUNTY_CAPABILITY_REGISTRY.md`](../roadmap/BUNTY_CAPABILITY_REGISTRY.md).
+
 Date: 2026-10-06
 Scope: Phase 1 through Phase 2E plus H1-A through H1-E
 Mode: H1 final audit and gap analysis

@@ -1,5 +1,7 @@
 # Phased Implementation Roadmap
 
+> Historical plan. The canonical roadmap is [`docs/roadmap/BUNTY_MASTER_ROADMAP.md`](../roadmap/BUNTY_MASTER_ROADMAP.md), which maps these phase numbers to the delivered work.
+
 ## Phase 0 — Audit & Freeze
 Deliver:
 - standards applicability

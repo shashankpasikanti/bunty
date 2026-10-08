@@ -1,5 +1,7 @@
 # Phase 0 Decision Log
 
+> Original wording of DEC-001 to DEC-016. The canonical decision index, including later decisions, is [`docs/roadmap/BUNTY_DECISION_LOG.md`](../../roadmap/BUNTY_DECISION_LOG.md).
+
 Status: READY_FOR_REVIEW  
 Phase: 0
 

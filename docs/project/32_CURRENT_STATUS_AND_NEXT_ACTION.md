@@ -1,5 +1,7 @@
 # Current Status
 
+> Historical record. Current state is in [`docs/status/BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.md) and the roadmap in [`docs/roadmap/BUNTY_MASTER_ROADMAP.md`](../roadmap/BUNTY_MASTER_ROADMAP.md).
+
 Status: PHASE 2E FOUNDATION IMPLEMENTED / SECURITY HARDENING BASELINE ADDED
 
 Completed conceptually:

@@ -1,0 +1,92 @@
+# BUNTY Backlog
+
+Status: CANONICAL INDEX (rendered from `BUNTY_BACKLOG.json`; edit the JSON and re-render, keeping both identical)
+Last updated: 2026-10-08
+
+One index of every BUNTY work item. Item statuses are the ones recorded by the source documents (for example PASS, DONE, OPEN); capability maturity is tracked separately in the [capability registry](BUNTY_CAPABILITY_REGISTRY.md). Detailed acceptance criteria stay in the source documents listed below.
+
+## Rules
+
+- Existing IDs are reused and never renumbered. Detailed acceptance targets stay in the source documents.
+- REM-006 was never assigned in any record; the gap in numbering is intentional history, not a missing item.
+- An item is only marked DONE or PASS when the source document or current state records the evidence.
+
+## Sources
+
+- BDB: docs/audit/BUNTY_DEEPENING_BACKLOG.md
+- BNTY-BL: docs/audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog
+- BSD: docs/audit/BUNTY_DEEPENING_BACKLOG.md#phase-4-controlled-self-development-backlog
+- REM: docs/self-development/PHASE_4_SELF_DEVELOPMENT.md
+
+## Remediation (REM)
+
+| ID | Title | Status | Priority | Certification blocker | Autonomous repair maturity blocker | Capabilities | Evidence | Notes |
+|---|---|---|---|---|---|---|---|---|
+| REM-010 | Repair Feedback / Retry Intelligence | PLANNED | HIGH | NO | YES | CAP-SD-003 |  | The executor's new-feature prompt (featurePrompt) does not receive input.restrictions, so BUNTY's restriction and repair-feedback lines between attempts never reach the model. Found during REM-009; does not invalidate REM-009. |
+| REM-001 | Windows CLI input integrity | PASS | DONE |  |  | CAP-SD-001 | 91d52e2 | BSD-012 Run 1 remediation. |
+| REM-002 | Worktree-safe repository index | PASS | DONE |  |  | CAP-SD-001 | a346d81 | BSD-012 Run 1 remediation. |
+| REM-003 | Hard approved-path enforcement | PASS | DONE |  |  | CAP-SD-007 | ebb42de | BSD-012 Run 1 remediation. |
+| REM-004 | New-file context selection | PASS | DONE |  |  | CAP-SD-001 | 36e3568 | BSD-012 Run 1 remediation. |
+| REM-005 | Staged validation | IMPLEMENTED | DONE |  |  | CAP-SD-006, CAP-SI-007 | a507ca1, 93c05cf, 12d6f57, 0ba4ec9 | Host-tested; approved frozen change. Docker evidence collection ENVIRONMENT_RESOURCE_BLOCKED on this host. |
+| REM-007 | Named-test identity by stable acceptance ID | PASS | DONE |  |  | CAP-SD-005 | 8eb0467 | BSD-012 Run 4 remediation. |
+| REM-008 | Acceptance evidence alignment | PASS | DONE |  |  | CAP-SD-005 | 566d1cd | Found because of BSD-012 Run 5. |
+| REM-009 | Canonical acceptance contract | PASS | DONE |  |  | CAP-SD-002 | b109c04 | Approved frozen executor change; executor re-frozen. |
+
+## Controlled self-development (BSD)
+
+| ID | Title | Status | Priority | Capabilities | Evidence | Notes |
+|---|---|---|---|---|---|---|
+| BSD-001 | Self-development work order | PASS | DONE | CAP-SD-001 | 2a6789d |  |
+| BSD-002 | Repository intelligence | PASS | DONE | CAP-SD-001 | 2a6789d |  |
+| BSD-003 | Minimal context builder | PASS | DONE | CAP-SD-001 | 2a6789d |  |
+| BSD-004 | Protected change boundary | PASS | DONE | CAP-SD-007 | 2a6789d |  |
+| BSD-005 | Patch executor (change package) | PASS | DONE | CAP-SD-001 | 385d752 |  |
+| BSD-006 | Verification harness | PASS | DONE | CAP-SD-001 | 385d752 |  |
+| BSD-007 | Anti-thrashing controller | PASS | DONE | CAP-SI-009 | 90ad44f |  |
+| BSD-008 | Independent change review | PASS | DONE | CAP-SD-008 | 90ad44f |  |
+| BSD-009 | Human approval gate | PASS | DONE | CAP-SD-008 | b4e48c2 |  |
+| BSD-010 | Self-development audit trail | PASS | DONE | CAP-SD-001 | b4e48c2 |  |
+| BSD-011 | Cost / model router | PASS | DONE | CAP-MOD-001 | b4e48c2, 6cfd3b2 | Deterministic-first tier policy and usage record; model tiering runtime is design only (6cfd3b2). |
+| BSD-012 | Controlled self-build demonstration | RUN_5_ACCEPTED / NOT_MERGED | HIGH | CAP-SD-001, CAP-SD-004 | WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, 6537ac4 | Runs 1 to 4 FAIL. Final self-build certification not started. |
+
+## Deepening backlog (BDB)
+
+| ID | Title | Status | Priority | Capabilities | Evidence | Notes |
+|---|---|---|---|---|---|---|
+| BDB-001 | Phase 3 readiness gate | DONE | P1 | CAP-RES-001, CAP-EXT-002 | 4bfb5ad | Gate decision LIVE_EXTERNAL_DATA_READY = NO. |
+| BDB-002 | End-to-end auth/RBAC | DONE | P1 | CAP-EXT-001, CAP-OPS-005, CAP-MP-002 | cd63b68 | Local controlled scope; no production IdP/MFA. |
+| BDB-003 | RAG provider/model drift lifecycle proof | OPEN | P1 | CAP-RAG-008, CAP-RAG-010 |  | Blocks live external data; not risk-accepted. |
+| BDB-004 | Remote encrypted backup proof | OPEN | P1 | CAP-OPS-003 |  | Blocks live external data; not risk-accepted. |
+| BDB-005 | Sandbox hostile-repo and large-repo coverage | OPEN | P1 | CAP-OPS-005 |  | Blocks live external data; not risk-accepted. |
+| BDB-006 | Hostile evidence red-team fixtures | DONE | P1 | CAP-RES-004 | cbd1bb5 | Deterministic corpus; no live web-scale run. |
+| BDB-007 | Performance SLO thresholds | OPEN | P2 |  |  |  |
+| BDB-008 | Production telemetry export | OPEN | P2 |  |  |  |
+| BDB-009 | Real MCP server compatibility | OPEN | P2 | CAP-EXT-003 |  |  |
+| BDB-010 | UI RBAC/redaction/live-state testing | OPEN | P2 | CAP-UX-001 |  |  |
+| BDB-011 | Accessibility validation | OPEN | P2 | CAP-UX-007 |  |  |
+| BDB-012 | Native-script language fixtures | OPEN | P2 |  |  |  |
+| BDB-013 | Long-running memory behaviour | OPEN | P2 | CAP-RAG-005 |  |  |
+| BDB-014 | RAG ingestion file types (HTML, PDF, OCR, DOCX, tables) | OPEN | P2 | CAP-RAG-002, CAP-RAG-003, CAP-RAG-004 |  |  |
+| BDB-015 | Supply chain depth (SBOM, provenance, signing) | OPEN | P2 |  |  |  |
+| BDB-016 | Cross-machine restore proof | OPEN | P2 | CAP-OPS-004 |  |  |
+| BDB-017 | Process event mining | OPEN | P2 | CAP-SI-006 |  |  |
+| BDB-018 | Release evidence index | OPEN | P2 |  |  |  |
+| BDB-019 | Context compression and duplicate evidence | OPEN | P2 |  |  |  |
+| BDB-020 | Older-schema restore | OPEN | P2 | CAP-OPS-004 |  |  |
+| BDB-021 | Corrupt/partial backup failure paths | OPEN | P2 | CAP-OPS-003 |  |  |
+| BDB-022 | Backend/API failure UX | OPEN | P2 | CAP-UX-002 |  |  |
+| BDB-023 | Exact-ID retrieval benchmarks | OPEN | P2 | CAP-RAG-001 |  |  |
+| BDB-024 | Concurrent run isolation | OPEN | P2 | CAP-UX-002 |  |  |
+| BDB-025 | Graph/source navigation deep links | OPEN | P3 |  |  |  |
+| BDB-026 | Operator runbook drills | OPEN | P3 |  |  |  |
+| BDB-027 | Jev shadow benchmark reporting | OPEN | P3 | CAP-RES-003 |  | Jev authority stays NONE. |
+| BDB-028 | Report-generation helper | OPEN | P3 |  |  |  |
+
+## Backlog-only items (BNTY-BL)
+
+| ID | Title | Status | Priority | Capabilities | Evidence | Notes |
+|---|---|---|---|---|---|---|
+| BNTY-BL-001 | Materialize and link chunks beyond the first 8 | BACKLOG_ONLY | UNSCHEDULED | CAP-RAG-001 |  |  |
+| BNTY-BL-002 | Readable source names for memory provenance | BACKLOG_ONLY | UNSCHEDULED | CAP-RAG-010 |  |  |
+| BNTY-BL-003 | Plain-English interpretation for Run, Task, Trace and Approval records | BACKLOG_ONLY | UNSCHEDULED | CAP-UX-001 |  |  |
+| BNTY-BL-004 | Developer workstation and resource performance | BACKLOG_ONLY | UNSCHEDULED | CAP-SI-007 |  |  |

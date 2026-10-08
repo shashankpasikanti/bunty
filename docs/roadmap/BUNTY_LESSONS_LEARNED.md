@@ -1,0 +1,172 @@
+# BUNTY Lessons Learned
+
+Status: CANONICAL (rendered from `BUNTY_LESSONS_LEARNED.json`; edit the JSON and re-render, keeping both identical)
+Last updated: 2026-10-08
+
+Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → remediation → verification → LESSON_ID → reusable failure pattern.
+
+## Rules
+
+- Lessons are operational and system learning recorded as evidence-linked records. They are not model-weight self-modification.
+- Historical results are never changed. A failed run stays FAIL; the lesson records what was learned from it.
+- A lesson is VERIFIED only when its remediation has verifying evidence; otherwise it stays OPEN.
+- Secrets are never recorded, only the pattern.
+
+## Index
+
+| ID | Lesson | Status | Incident |
+|---|---|---|---|
+| LESSON-001 | Shell argument parsing can silently corrupt work-order input | VERIFIED | BSD-012 Run 1 (WORK-0301332F717D5A109C) |
+| LESSON-002 | A model will write files outside the approved paths unless paths are machine-enforced | VERIFIED | BSD-012 Run 1 |
+| LESSON-003 | Tooling that assumes a normal Git checkout breaks inside isolated worktrees | VERIFIED | BSD-012 Run 1 |
+| LESSON-004 | New-file tasks need minimal, explained example context | VERIFIED | BSD-012 Run 1 remediation set |
+| LESSON-005 | One monolithic test command does not fit a bounded runtime budget | VERIFIED | BSD-012 Run 2 (WORK-F58158C70E4B0B4F87, RUN-SDB27896B0496BD8D8) |
+| LESSON-006 | A required test supplied as a file path can never match a test title | VERIFIED | BSD-012 Run 3 (WORK-717C40F9F4D731653A) |
+| LESSON-007 | Exact-title matching rejects correct work that rewords a title | VERIFIED | BSD-012 Run 4 (WORK-7644331D64D3354A99) |
+| LESSON-008 | Two authorities numbering the same criteria produce false-positive acceptance | VERIFIED | BSD-012 Run 5 (WORK-19817FDC23BEE0A168), found after acceptance |
+| LESSON-009 | A starved host must produce a blocked result, not a pass or a fail | VERIFIED | REM-005 Docker evidence collection |
+| LESSON-010 | Connection strings printed to output expose secrets | VERIFIED | An operator session printed a database connection string including its password (no repository evidence ID; value never recorded). |
+| LESSON-011 | Restrictions passed to a component are useless if its prompt never renders them | OPEN | Found during REM-009 |
+
+## LESSON-001: Shell argument parsing can silently corrupt work-order input
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 1 (WORK-0301332F717D5A109C) |
+| Root-cause evidence | Windows cmd.exe caret handling corrupted the work-order input passed on the command line. |
+| Remediation | REM-001: structured, hash-verified CLI input files. |
+| Verification | 91d52e2 with tests; Run 1 remains FAIL. |
+| Reusable failure pattern | Never pass governed structured input through shell arguments; pass a file and verify its hash. |
+| Status | VERIFIED |
+| Evidence | WORK-0301332F717D5A109C, REV-19196D8F1770CC18BA, 91d52e2 |
+| Risks | None |
+
+## LESSON-002: A model will write files outside the approved paths unless paths are machine-enforced
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 1 |
+| Root-cause evidence | The model wrote unapproved file names (format-duration.*). |
+| Remediation | REM-003: approved paths enforced before any proposal is applied. |
+| Verification | ebb42de with tests. |
+| Reusable failure pattern | Approved scope is enforced by code before apply, never by prompt wording alone. |
+| Status | VERIFIED |
+| Evidence | WORK-0301332F717D5A109C, ebb42de |
+| Risks | RSK-002 |
+
+## LESSON-003: Tooling that assumes a normal Git checkout breaks inside isolated worktrees
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 1 |
+| Root-cause evidence | The repository-index test could not resolve Git HEAD inside the Docker worktree. |
+| Remediation | REM-002: worktree-safe index with fail-closed default. |
+| Verification | a346d81 with tests. |
+| Reusable failure pattern | Test repository tooling in the same isolation it will run in (worktree, container). |
+| Status | VERIFIED |
+| Evidence | WORK-0301332F717D5A109C, a346d81 |
+| Risks | None |
+
+## LESSON-004: New-file tasks need minimal, explained example context
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 1 remediation set |
+| Root-cause evidence | Recorded with REM-001 to REM-004 as part of the Run 1 remediation. |
+| Remediation | REM-004: new-file context selection. |
+| Verification | 36e3568 with tests. |
+| Reusable failure pattern | When a task creates files that do not exist yet, give read-only pattern examples, not the whole module. |
+| Status | VERIFIED |
+| Evidence | 36e3568 |
+| Risks | None |
+
+## LESSON-005: One monolithic test command does not fit a bounded runtime budget
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 2 (WORK-F58158C70E4B0B4F87, RUN-SDB27896B0496BD8D8) |
+| Root-cause evidence | The executor baseline ran the whole suite as one npm test in Docker and hit the 10-minute timeout; INCONCLUSIVE with 0 model calls. |
+| Remediation | REM-005: staged validation with sharded regression and baseline attestation (approved frozen change). |
+| Verification | a507ca1, 93c05cf, 12d6f57; host-tested. Run 2 remains FAIL. |
+| Reusable failure pattern | Shard long suites per file with their own timeouts; never raise a timeout to hide the problem. |
+| Status | VERIFIED |
+| Evidence | WORK-F58158C70E4B0B4F87, RUN-SDB27896B0496BD8D8, 93c05cf |
+| Risks | RSK-007 |
+
+## LESSON-006: A required test supplied as a file path can never match a test title
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 3 (WORK-717C40F9F4D731653A) |
+| Root-cause evidence | TEST_REQUIREMENTS held tests/duration-format.test.ts; NAMED_TESTS failed in both attempts (REV-9B149F17B26F24B509, REV-83011E86F0DA10ECE9). |
+| Remediation | REM-007 identity matching and REM-008 refusal of test requirements without an ID in structured orders. |
+| Verification | 8eb0467, 566d1cd. Run 3 remains FAIL. |
+| Reusable failure pattern | Validate the shape of every requirement when the work order is planned, before any model call. |
+| Status | VERIFIED |
+| Evidence | WORK-717C40F9F4D731653A, REV-9B149F17B26F24B509, REV-83011E86F0DA10ECE9 |
+| Risks | RSK-005 |
+
+## LESSON-007: Exact-title matching rejects correct work that rewords a title
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 4 (WORK-7644331D64D3354A99) |
+| Root-cause evidence | The verifier required the full English title of AC-01; the model kept the ID and reworded the title (REV-3ABCE62684AB3745DD). |
+| Remediation | REM-007: match requirements by stable acceptance ID. |
+| Verification | 8eb0467 with tests. Run 4 remains FAIL. |
+| Reusable failure pattern | Bind evidence to stable identifiers, not to free text. |
+| Status | VERIFIED |
+| Evidence | WORK-7644331D64D3354A99, PATCH-D3CF9568DFB501782D, REV-3ABCE62684AB3745DD, 8eb0467 |
+| Risks | RSK-005 |
+
+## LESSON-008: Two authorities numbering the same criteria produce false-positive acceptance
+
+| Field | Value |
+|---|---|
+| Incident | BSD-012 Run 5 (WORK-19817FDC23BEE0A168), found after acceptance |
+| Root-cause evidence | The frozen executor numbered its own criteria from the goal sentence, so titles carried two IDs ('AC-02 AC-01 ...') and REM-007 read only the leading ID. |
+| Remediation | REM-008: one ID per title and structured acceptance evidence. REM-009: the Work Order is the only authority for acceptance IDs. |
+| Verification | 566d1cd and b109c04 with tests. Run 5 stays ACCEPTED, preserved and unmerged as historical evidence. |
+| Reusable failure pattern | Exactly one component owns each identifier; every other component carries it verbatim and fails closed on mismatch. |
+| Status | VERIFIED |
+| Evidence | WORK-19817FDC23BEE0A168, PATCH-D3DF45F853EB40E4B0, APP-6D4567D7819F1E6107, 566d1cd, b109c04 |
+| Risks | RSK-005 |
+
+## LESSON-009: A starved host must produce a blocked result, not a pass or a fail
+
+| Field | Value |
+|---|---|
+| Incident | REM-005 Docker evidence collection |
+| Root-cause evidence | Preflight measured 874 MB free physical memory against a 2,048 MB minimum. |
+| Remediation | Resource preflight returns ENVIRONMENT_RESOURCE_BLOCKED; product code is never changed to compensate for low RAM. |
+| Verification | REM-005 tests; evidence recorded in current state. |
+| Reusable failure pattern | Separate environment capacity from product correctness in every verdict. |
+| Status | VERIFIED |
+| Evidence | REM-005 |
+| Risks | None |
+
+## LESSON-010: Connection strings printed to output expose secrets
+
+| Field | Value |
+|---|---|
+| Incident | An operator session printed a database connection string including its password (no repository evidence ID; value never recorded). |
+| Root-cause evidence | Operator session record. |
+| Remediation | Standing rule: never print secrets or .env values; security check scans for secret-like tokens. |
+| Verification | npm run security passes on every commit. |
+| Reusable failure pattern | Redact before display; treat any command that echoes environment configuration as secret-bearing. |
+| Status | VERIFIED |
+| Evidence | None recorded |
+| Risks | RSK-004 |
+
+## LESSON-011: Restrictions passed to a component are useless if its prompt never renders them
+
+| Field | Value |
+|---|---|
+| Incident | Found during REM-009 |
+| Root-cause evidence | featurePrompt in the frozen executor has no restrictions parameter, so BUNTY's restriction and repair-feedback lines never reach the model in feature missions. |
+| Remediation | REM-010 (planned). |
+| Verification | Pending. |
+| Reusable failure pattern | For every input a component accepts, a test proves it reaches the place it is meant to influence. |
+| Status | OPEN |
+| Evidence | None recorded |
+| Risks | RSK-008 |

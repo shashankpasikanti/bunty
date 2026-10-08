@@ -94,7 +94,7 @@ Three frozen files changed: `services/engineering-executor/src/types.ts`, `accep
   - `feature-verifier.ts`, `index.ts`, budgets, isolation, path policy, anti-thrashing, the model adapter, the frozen tests and scripts, and the UI were not changed.
   - `tests/executor-v2.test.ts` and `tests/executor-security.test.ts` pass unmodified.
 - **Re-freeze.** `FROZEN_PATHS` is unchanged, so `services/engineering-executor/src/` stays frozen; any further change needs a new explicit approval. See [PHASE_4_SELF_DEVELOPMENT.md](../self-development/PHASE_4_SELF_DEVELOPMENT.md#rem-009-canonical-acceptance-contract).
-- **Commit.** The REM-009 commit on `main`. No tag was added or moved.
+- **Commit.** `b109c04`. No tag was added or moved.
 
 ## KNOWN_LIMITATIONS
 

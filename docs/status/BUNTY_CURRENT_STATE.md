@@ -24,6 +24,18 @@ HISTORICAL PHASE REPORT
 
 Historical reports must never silently override newer runtime, test, source or current-state evidence.
 
+## Roadmap and Registries
+
+This file stays the source of truth for current state and evidence IDs. The roadmap, capability status, backlog, gaps, lessons, decisions and portfolio projects each have one canonical file in [`docs/roadmap/`](../roadmap/BUNTY_MASTER_ROADMAP.md):
+
+- [Master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md)
+- [Capability registry](../roadmap/BUNTY_CAPABILITY_REGISTRY.md)
+- [Backlog](../roadmap/BUNTY_BACKLOG.md)
+- [Gap register](../roadmap/BUNTY_GAP_REGISTER.md)
+- [Lessons learned](../roadmap/BUNTY_LESSONS_LEARNED.md)
+- [Decision log](../roadmap/BUNTY_DECISION_LOG.md)
+- [Project registry](../roadmap/BUNTY_PROJECT_REGISTRY.md)
+
 ## Current Phase
 
 `H1_HARDENED_FOUNDATION_COMPLETE / MISSION_UX_V2_IMPLEMENTED_LOCAL / NOT_PRODUCTION_PROVEN`
@@ -53,7 +65,7 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `MERGED_TO_MAIN = NO`, `REM-009 = PASS`, `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`.** Runs 1 to 4 remain FAIL.
+Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `RUN5_BRANCH_UNMERGED = YES`, `MERGED_TO_MAIN = NO`, `REM-008 = PASS`, `REM-009 = PASS` (`b109c04`), `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`, `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES`.** Runs 1 to 4 remain FAIL.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
 - Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
@@ -89,13 +101,16 @@ Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `servi
   - The exact Run 5 test file is rejected by the corrected verifier, and correctly aligned AC-01/02/03 tests pass. Work orders without any IDs keep the legacy rule.
   - h2c passes 36/36, and host `npm run check` passes 317/317 with security passing. BSD-012 was not rerun, no coding model was called, and the Run 5 branch is not merged.
   - The item it left open (the frozen executor numbering its own criteria from the goal sentence) is resolved by REM-009.
-- REM-009 canonical acceptance contract is PASS. It is an explicitly approved frozen-boundary remediation.
+- REM-009 canonical acceptance contract is PASS at commit `b109c04`. It is an explicitly approved frozen-boundary remediation.
   - The Work Order is now the only authority for acceptance criteria. Structured orders hand their criteria to the executor as a structured contract: exact IDs, exact order, the linked test requirement, and scope criteria kept separate. The goal is descriptive context only and no longer carries a criteria list.
   - The executor uses those criteria verbatim, plus one regression criterion with the non-AC id `REGRESSION`. It never derives criteria from the goal, renumbers, aliases or invents an AC id. The prompt lists the criteria once and tells the model to use the exact IDs.
   - Malformed, duplicate, reordered, aliased, unknown or out-of-bounds contracts fail closed before any workspace or model call, in the executor (`ACCEPTANCE_CONTRACT_INVALID`) and in BUNTY (`ACCEPTANCE_CONTRACT_REFUSED`, order goes to `HUMAN_REVIEW_REQUIRED`).
   - Legacy callers and work orders without IDs keep the previous behaviour; the frozen executor tests pass unmodified.
   - Frozen files changed: `services/engineering-executor/src/types.ts`, `acceptance.ts`, `executor.ts`. The executor is re-frozen (`FROZEN_PATHS` unchanged); see the freeze record.
   - h2c passes 42/42, the focused executor and self-development suites pass 128/128, and host `npm run check` passes 323/323 with security passing. BSD-012 was not rerun, no coding model was called, and Run 5 (`WORK-19817FDC23BEE0A168`, `APP-6D4567D7819F1E6107`, commit `6537ac4` on `bunty/accepted/WORK-19817FDC23BEE0A168`) is preserved unchanged and unmerged as historical evidence of the defect.
+- REM-010 Repair Feedback / Retry Intelligence is PLANNED, priority HIGH. `CERTIFICATION_BLOCKER = NO`, `AUTONOMOUS_REPAIR_MATURITY_BLOCKER = YES`.
+  - Found during REM-009: the executor's new-feature prompt does not receive the restrictions BUNTY passes, so restriction and repair-feedback lines between attempts never reach the model.
+  - Not implemented. Any fix touches the frozen executor and needs its own approval.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
@@ -306,7 +321,8 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 Recommended next action:
 
 1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
-2. A human reviews REM-009 and decides whether to start final self-build certification. It is not started automatically.
+2. A human decides whether to start final self-build certification (`READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES`). It is not started automatically.
 3. A human decides separately whether to merge `bunty/accepted/WORK-19817FDC23BEE0A168`. It is not merged, and merging stays a human action.
+4. After the certification decision, REM-010 repair feedback / retry intelligence, then the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).
 
 Do not run BSD-012 again without a new, explicit human approval. Replaying an existing patch with zero model calls is not supported by the current architecture. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.
