@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { estimateContextTokens } from "../../../packages/context/src/index.js";
+import type { CanonicalAcceptanceContract, CanonicalAcceptanceCriterion } from "../../engineering-executor/src/index.js";
 import { acceptanceMode, classifyCriterion } from "./acceptance-evidence.js";
 import { protectedMatch } from "./protected-boundary.js";
 import { keywordsOf, type RepoFileEntry, type RepositoryIndex } from "./repo-index.js";
+import { requirementIdentity } from "./test-identity.js";
 import { inScope, type WorkOrder } from "./work-order.js";
 
 export interface ContextLimits {
@@ -269,17 +271,42 @@ function acceptanceRestrictions(order: WorkOrder): string[] {
   ];
 }
 
+/** The Work Order is the only authority for acceptance IDs: structured orders hand their criteria to the executor verbatim, in order. */
+export function canonicalAcceptanceFor(order: WorkOrder): CanonicalAcceptanceContract | undefined {
+  if (acceptanceMode(order) === "LEGACY") return undefined;
+  const requirementFor = (id: string) => order.TEST_REQUIREMENTS.find((item) => {
+    const identity = requirementIdentity(item);
+    return identity.kind === "ID" && identity.id === id;
+  });
+  const criteria: CanonicalAcceptanceCriterion[] = [];
+  const scope: string[] = [];
+  for (const item of order.ACCEPTANCE_CRITERIA.map(classifyCriterion)) {
+    if (item.kind === "BEHAVIORAL") {
+      const testRequirement = requirementFor(item.id);
+      criteria.push({ id: item.id, description: item.text.slice(item.id.length).trim(), ...(testRequirement ? { testRequirement: testRequirement.trim() } : {}) });
+    } else if (item.kind === "SCOPE") {
+      scope.push(item.text);
+    } else {
+      criteria.push({ id: "", description: item.text });
+    }
+  }
+  return { criteria, scope };
+}
+
 /** The executor receives the work order as a goal plus restrictions; the context record names the files it should read first. */
-export function executorGoalFor(order: WorkOrder, context: ContextRecord): { readonly goal: string; readonly restrictions: readonly string[] } {
+export function executorGoalFor(order: WorkOrder, context: ContextRecord): { readonly goal: string; readonly restrictions: readonly string[]; readonly acceptance?: CanonicalAcceptanceContract } {
   const editable = context.FILES_SELECTED.filter((item) => item.role === "EDITABLE").map((item) => item.path);
   const readOnly = context.FILES_SELECTED.filter((item) => item.role !== "EDITABLE" && item.role !== "EXAMPLE_PATTERN").map((item) => item.path);
   const examples = context.FILES_SELECTED.filter((item) => item.role === "EXAMPLE_PATTERN").map((item) => item.path);
-  const goal = [
-    order.GOAL,
-    "",
-    "Acceptance criteria:",
-    ...order.ACCEPTANCE_CRITERIA.map((item, position) => `${position + 1}. ${item}`),
-  ].join("\n");
+  const acceptance = canonicalAcceptanceFor(order);
+  const goal = acceptance
+    ? order.GOAL
+    : [
+        order.GOAL,
+        "",
+        "Acceptance criteria:",
+        ...order.ACCEPTANCE_CRITERIA.map((item, position) => `${position + 1}. ${item}`),
+      ].join("\n");
   const restrictions = [
     `Only change files inside: ${order.ALLOWED_SCOPE.join(", ")}`,
     `Create or change exactly these paths and no others (entries ending in / are directories): ${order.ALLOWED_SCOPE.join(", ")}. Any other path, rename or deletion is rejected automatically before it is applied.`,
@@ -293,5 +320,5 @@ export function executorGoalFor(order: WorkOrder, context: ContextRecord): { rea
     "Do not modify, delete or weaken existing tests; add new tests for new behaviour.",
     "Do not touch security, authentication, approval, audit, secrets, configuration or frozen files.",
   ];
-  return { goal, restrictions };
+  return { goal, restrictions, ...(acceptance ? { acceptance } : {}) };
 }

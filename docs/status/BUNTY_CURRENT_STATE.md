@@ -53,7 +53,7 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `MERGED_TO_MAIN = NO`, `SELF_BUILD_READY = HOLD / REM-008`.** Runs 1 to 4 remain FAIL.
+Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `MERGED_TO_MAIN = NO`, `REM-009 = PASS`, `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`.** Runs 1 to 4 remain FAIL.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
 - Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
@@ -88,14 +88,21 @@ Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `servi
   - Missing, duplicate, conflicting, malformed, unknown or misaligned evidence fails closed. The new `ACCEPTANCE_EVIDENCE` verification check and review check enforce this.
   - The exact Run 5 test file is rejected by the corrected verifier, and correctly aligned AC-01/02/03 tests pass. Work orders without any IDs keep the legacy rule.
   - h2c passes 36/36, and host `npm run check` passes 317/317 with security passing. BSD-012 was not rerun, no coding model was called, and the Run 5 branch is not merged.
-  - Still open: the frozen executor still numbers its own criteria starting from the goal sentence, so its IDs differ from BUNTY's. A model that follows the executor's numbering will now be rejected rather than accepted. Aligning the two needs an approved change to the frozen executor or to how criteria are handed off.
+  - The item it left open (the frozen executor numbering its own criteria from the goal sentence) is resolved by REM-009.
+- REM-009 canonical acceptance contract is PASS. It is an explicitly approved frozen-boundary remediation.
+  - The Work Order is now the only authority for acceptance criteria. Structured orders hand their criteria to the executor as a structured contract: exact IDs, exact order, the linked test requirement, and scope criteria kept separate. The goal is descriptive context only and no longer carries a criteria list.
+  - The executor uses those criteria verbatim, plus one regression criterion with the non-AC id `REGRESSION`. It never derives criteria from the goal, renumbers, aliases or invents an AC id. The prompt lists the criteria once and tells the model to use the exact IDs.
+  - Malformed, duplicate, reordered, aliased, unknown or out-of-bounds contracts fail closed before any workspace or model call, in the executor (`ACCEPTANCE_CONTRACT_INVALID`) and in BUNTY (`ACCEPTANCE_CONTRACT_REFUSED`, order goes to `HUMAN_REVIEW_REQUIRED`).
+  - Legacy callers and work orders without IDs keep the previous behaviour; the frozen executor tests pass unmodified.
+  - Frozen files changed: `services/engineering-executor/src/types.ts`, `acceptance.ts`, `executor.ts`. The executor is re-frozen (`FROZEN_PATHS` unchanged); see the freeze record.
+  - h2c passes 42/42, the focused executor and self-development suites pass 128/128, and host `npm run check` passes 323/323 with security passing. BSD-012 was not rerun, no coding model was called, and Run 5 (`WORK-19817FDC23BEE0A168`, `APP-6D4567D7819F1E6107`, commit `6537ac4` on `bunty/accepted/WORK-19817FDC23BEE0A168`) is preserved unchanged and unmerged as historical evidence of the defect.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
 - Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
-- The only frozen-file changes are the REM-005 opt-in hook in `services/engineering-executor/src/` (`types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts`, `feature-verifier.ts`), approved by the human. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
+- The only frozen-file changes are the REM-005 opt-in hook in `services/engineering-executor/src/` (`types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts`, `feature-verifier.ts`) and the REM-009 canonical acceptance contract (`types.ts`, `acceptance.ts`, `executor.ts`), both approved by the human. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
 - Regression results:
-  - `npm run check` passes: 317 tests, 0 failures, after REM-008 (309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
+  - `npm run check` passes: 323 tests, 0 failures, after REM-009 (317 after REM-008, 309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
   - `web:build` passes.
   - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
 
@@ -247,8 +254,8 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Phase 3 capabilities not started.
 - BSD-012 controlled self-build demonstration:
   - Results: Run 1 FAIL (harness, input, path and worktree defects), Run 2 FAIL (Docker baseline timeout before any model call), Run 3 FAIL (required test supplied as a file path), Run 4 FAIL (exact-title matching rejected AC-01), Run 5 ACCEPTED (first governed self-build, not merged to `main`).
-  - REM-001 to REM-005, REM-007 and REM-008 are done. `SELF_BUILD_READY = HOLD / REM-008`; final self-build certification has not been granted.
-  - Open item: the frozen executor numbers its criteria differently from BUNTY. Any further run needs new human approval.
+  - REM-001 to REM-005 and REM-007 to REM-009 are done. `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`; certification has not been started or granted.
+  - Any further run needs new human approval.
 
 ## Known Accepted Limitations
 
@@ -299,7 +306,7 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 Recommended next action:
 
 1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
-2. A human reviews REM-008 and decides how to resolve the open item before final self-build certification: the frozen executor's criterion numbering differs from BUNTY's acceptance IDs. Resolving it needs an approved change to the frozen executor or to how criteria are handed off.
+2. A human reviews REM-009 and decides whether to start final self-build certification. It is not started automatically.
 3. A human decides separately whether to merge `bunty/accepted/WORK-19817FDC23BEE0A168`. It is not merged, and merging stays a human action.
 
 Do not run BSD-012 again without a new, explicit human approval. Replaying an existing patch with zero model calls is not supported by the current architecture. Do not start Phase 3B external-system enablement, connect live external data, or start voice, document/productivity workflows or Jev authority promotion without explicit approval.

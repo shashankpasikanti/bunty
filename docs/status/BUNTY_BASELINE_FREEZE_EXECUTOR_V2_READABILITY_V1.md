@@ -78,6 +78,24 @@ This is not a defect fix. It was explicitly approved by the human (`full_rem005`
 - **Where the full regression went.** BUNTY's self-development verification runs the complete sharded regression against a ledgered Docker baseline attestation before any proposal. See [PHASE_4_SELF_DEVELOPMENT.md](../self-development/PHASE_4_SELF_DEVELOPMENT.md#rem-005-staged-validation).
 - **Commit.** `93c05cf`. No tag was added or moved.
 
+## Approved frozen change: REM-009 canonical acceptance contract (2026-10-08)
+
+This is not a defect fix in BUNTY's verifier. The human explicitly approved a minimal change to the frozen executor's acceptance-criteria input after BSD-012 Run 5. In that run the executor derived its own criteria from the handoff goal: the goal sentence became AC-01, and BUNTY's AC-01..03 became AC-02..04. The rule is now: the Work Order owns the acceptance criteria and their IDs; the executor runs them and never invents, renumbers, reorders or reinterprets them. The goal is descriptive context only.
+
+Three frozen files changed: `services/engineering-executor/src/types.ts`, `acceptance.ts` and `executor.ts`.
+
+- **What changed.**
+  - New optional `ExecutorInput.acceptance` (`CanonicalAcceptanceContract`: ordered `criteria` of `{ id, description, testRequirement? }`, plus `scope` text).
+  - `canonicalAcceptanceIssues` validates it. Any of these refuses the mission with `AcceptanceContractError` (`ACCEPTANCE_CONTRACT_INVALID`) before any workspace, file read or model call: no criteria, more than 6, an id that is not exactly `AC-NN`, a duplicate id, ids out of strictly ascending order, an empty description, an AC id inside a description, scope entry or second position of a test requirement, a test requirement that does not start with its own id, or a contract on a goal not classified as a bounded change.
+  - With a contract, the criteria are the Work Order criteria in Work Order order, as `NAMED_TEST`, plus one regression criterion with the non-AC id `REGRESSION`. The goal is not read for criteria.
+  - The feature prompt lists the canonical criteria once, says the IDs must be used exactly, and shows scope criteria in a separate block that asks for no tests.
+- **What did not change.**
+  - Without `acceptance`, every code path is the previous one: `deriveAcceptanceCriteria`, `criterionId` and the legacy prompt text are byte-identical.
+  - `feature-verifier.ts`, `index.ts`, budgets, isolation, path policy, anti-thrashing, the model adapter, the frozen tests and scripts, and the UI were not changed.
+  - `tests/executor-v2.test.ts` and `tests/executor-security.test.ts` pass unmodified.
+- **Re-freeze.** `FROZEN_PATHS` is unchanged, so `services/engineering-executor/src/` stays frozen; any further change needs a new explicit approval. See [PHASE_4_SELF_DEVELOPMENT.md](../self-development/PHASE_4_SELF_DEVELOPMENT.md#rem-009-canonical-acceptance-contract).
+- **Commit.** The REM-009 commit on `main`. No tag was added or moved.
+
 ## KNOWN_LIMITATIONS
 
 Tracked as backlog only in [BUNTY_DEEPENING_BACKLOG.md](../audit/BUNTY_DEEPENING_BACKLOG.md#bunty-post-executor-v2-backlog):

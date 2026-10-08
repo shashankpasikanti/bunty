@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { LocalProcessTestSandbox, engineeringProjects, mergeShardRecords, runGit, testRunPassed, type SandboxRunResult, type TestSandbox } from "../services/engineering-executor/src/index.js";
+import { AcceptanceContractError, LocalProcessTestSandbox, canonicalAcceptanceCriteria, canonicalAcceptanceIssues, classifyEngineeringMission, deriveAcceptanceCriteria, engineeringProjects, mergeShardRecords, regressionCriterionId, runEngineeringMission, runGit, testRunPassed, type CanonicalAcceptanceContract, type CanonicalAcceptanceCriterion, type SandboxRunResult, type TestSandbox } from "../services/engineering-executor/src/index.js";
+import { canonicalAcceptanceFor, executorGoalFor } from "../services/self-development/src/context-builder.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
 import { verifyLedger } from "../services/self-development/src/audit-ledger.js";
 import { TestManifestError, fileListManifest, parseBuntyTestManifest, runShardedSuite, unregisteredTests } from "../services/self-development/src/test-manifest.js";
@@ -607,6 +608,49 @@ describe("h2c REM-005 staged self-development run", () => {
       await cleanup(shifted);
     }
   });
+
+  it("REM-009: hands the Work Order criteria to the executor verbatim, lists them once, and refuses a reordered contract before any model call", async () => {
+    const behavioural = ['AC-01 formatPercent(0.125) returns "13%"', 'AC-02 formatPercent(0.5) returns "50%"'];
+    const criteria = [...behavioural, "Modify src/format.js", "Create test/format-percent.test.js", "Do not modify existing test files"];
+    const source = ['import assert from "node:assert/strict";', 'import { test } from "node:test";', 'import { formatPercent } from "../src/format.js";', "", `test(${JSON.stringify(behavioural[0])}, () => {`, '  assert.equal(formatPercent(0.125), "13%");', "});", "", `test(${JSON.stringify(behavioural[1])}, () => {`, '  assert.equal(formatPercent(0.5), "50%");', "});", ""].join("\n");
+    const script = () => JSON.parse(scripted()) as { newFiles: { content: string }[] };
+    const model = new ScriptedModelAdapter(Array.from({ length: 3 }, () => JSON.stringify({ ...script(), newFiles: [{ ...script().newFiles[0], content: source }] })));
+    const run = (acceptanceCriteria: string[], adapter: ScriptedModelAdapter) =>
+      runWorkOrder({
+        root: repoRoot,
+        requester,
+        executorDeps: { model: adapter, sandbox: new LocalProcessTestSandbox(), writeEvidenceFile: false, missionHistory: "RECORD_ONLY" as const },
+        verificationSandbox: new LocalProcessTestSandbox(),
+        order: order({ acceptanceCriteria, testRequirements: behavioural }),
+      });
+    const ok = await run(criteria, model);
+    try {
+      assert.equal(ok.order.STATUS, "PROPOSED", `${ok.stopReason} ${JSON.stringify(ok.verification?.checks.filter((check) => check.status === "FAIL"))}`);
+      const prompt = model.requests[0]?.messages.find((message) => message.role === "user")?.content ?? "";
+      const outsideFiles = prompt.replace(/<<<FILE[\s\S]*?<<<END FILE>>>/g, "");
+      assert.deepEqual([...outsideFiles.matchAll(/^- (\S+) \[(\w+)\]/gm)].map((match) => [match[1], match[2]]), [["AC-01", "NAMED_TEST"], ["AC-02", "NAMED_TEST"], ["REGRESSION", "FULL_REGRESSION"]]);
+      for (const id of ["AC-01", "AC-02"]) assert.equal(outsideFiles.split(id).length - 1, 1, `${id} appears exactly once`);
+      assert.equal((outsideFiles.match(/Acceptance criteria/g) ?? []).length, 1, "the criteria list appears once");
+      assert.doesNotMatch(outsideFiles, /AC-03|AC-00/);
+      assert.match(outsideFiles, /canonical IDs from the BUNTY Work Order/);
+      assert.match(outsideFiles, /Scope criteria \(proven by the diff; do not write tests for them\):\n- Modify src\/format\.js\n- Create test\/format-percent\.test\.js\n- Do not modify existing test files/);
+      assert.ok(!/^- \S+ \[NAMED_TEST\] Add a formatPercent helper/m.test(outsideFiles), "the goal is never a criterion");
+      assert.equal(ok.verification?.checks.find((check) => check.name === "ACCEPTANCE_EVIDENCE")?.status, "PASS");
+    } finally {
+      await cleanup(ok);
+    }
+    const idle = new ScriptedModelAdapter([scripted()]);
+    const reordered = await run([behavioural[1]!, behavioural[0]!, ...criteria.slice(2)], idle);
+    try {
+      assert.match(reordered.stopReason, /^ACCEPTANCE_CONTRACT_INVALID: .*strictly ascending/);
+      assert.equal(reordered.order.STATUS, "HUMAN_REVIEW_REQUIRED");
+      assert.equal(reordered.runs.length, 0);
+      assert.equal(idle.requests.length, 0);
+      assert.ok(readLedger(reordered.ledgerPath).some((entry) => entry.event === "ACCEPTANCE_CONTRACT_REFUSED"));
+    } finally {
+      await cleanup(reordered);
+    }
+  });
 });
 
 describe("h2c REM-008 acceptance evidence alignment (BSD-012 Run 5)", () => {
@@ -784,6 +828,128 @@ describe("h2c REM-008 acceptance evidence alignment (BSD-012 Run 5)", () => {
     assert.ok(cases[0]?.assertions[0]?.literals.some((literal) => literal.kind === "string" && literal.value === "1m 05s"));
     assert.ok(cases[0]?.assertions[1]?.literals.some((literal) => literal.kind === "number" && literal.value === 42));
     assert.deepEqual(extractTestCases("tests/run5.test.ts", run5Source).map((item) => item.title), run5Passing.slice(0, 4));
+  });
+});
+
+describe("h2c REM-009 canonical acceptance contract", () => {
+  const run5Criteria = [
+    "AC-01 formatDuration is deterministic for identical input",
+    'AC-02 formatDuration(950) returns "950ms"',
+    'AC-03 formatDuration(65000) returns "1m 05s"',
+    "Create packages/ui/src/duration-format.ts",
+    "Create tests/duration-format.test.ts",
+    "Do not modify existing implementation files",
+  ];
+  const run5Requirements = ["AC-01 deterministic duration formatting", 'AC-02 formatDuration(950) returns "950ms"', 'AC-03 formatDuration(65000) returns "1m 05s"'];
+  const run5Draft: WorkOrderDraft = {
+    goal: "Create a deterministic formatDuration(ms) helper for BUNTY.",
+    requester: "USR-SHASHANK001" as BuntyId<"USR">,
+    projectId: "PRJ-PHASE1000" as BuntyId<"PRJ">,
+    acceptanceCriteria: run5Criteria,
+    allowedScope: ["packages/ui/src/duration-format.ts", "tests/duration-format.test.ts"],
+    prohibitedScope: [".env", "package.json"],
+    maxFiles: 2,
+    maxRepairAttempts: 1,
+    testRequirements: run5Requirements,
+    modelBudget: { maxModelCalls: 1 },
+    createdAt: "2026-10-08T00:22:55.272Z",
+  };
+  const run5Order = createWorkOrder(run5Draft);
+  const noContext = { FILES_SELECTED: [] } as unknown as Parameters<typeof executorGoalFor>[1];
+  const classification = classifyEngineeringMission(run5Order.GOAL);
+  const contract = canonicalAcceptanceFor(run5Order)!;
+  const tenantId = "ORG-SELFDEVTENANT" as BuntyId<"ORG">;
+  const principal: AuthenticatedPrincipal = { userId: "USR-HUMANREQUESTER" as BuntyId<"USR">, sessionId: "SES-HUMANREQUESTER" as BuntyId<"SES">, roles: ["DEVELOPER"], scope: { tenantId, projectIds: ["PRJ-FIXTURECLEAN0"] } };
+  const executorInput = (goal: string, acceptance: CanonicalAcceptanceContract) => {
+    const runId = "RUN-REM009CONTRACT0" as BuntyId<"RUN">;
+    const projectId = "PRJ-FIXTURECLEAN0" as BuntyId<"PRJ">;
+    return { principal, projectId, runId, traceId: "TRACE-REM009CONTRACT0" as BuntyId<"TRACE">, approval: { id: "APP-REM009CONTRACT0" as BuntyId<"APP">, state: "GRANTED" as const, actionClass: "REVERSIBLE_WRITE" as const, scope: projectId, projectId, runId }, goal, restrictions: [], root: repoRoot, acceptance };
+  };
+
+  it("keeps BUNTY AC-01/02/03 as executor AC-01/02/03 with exact descriptions and order, and never makes the goal a criterion", () => {
+    assert.equal(run5Order.WORK_ID, "WORK-19817FDC23BEE0A168");
+    assert.deepEqual(contract, {
+      criteria: [
+        { id: "AC-01", description: "formatDuration is deterministic for identical input", testRequirement: "AC-01 deterministic duration formatting" },
+        { id: "AC-02", description: 'formatDuration(950) returns "950ms"', testRequirement: 'AC-02 formatDuration(950) returns "950ms"' },
+        { id: "AC-03", description: 'formatDuration(65000) returns "1m 05s"', testRequirement: 'AC-03 formatDuration(65000) returns "1m 05s"' },
+      ],
+      scope: run5Criteria.slice(3),
+    });
+    assert.deepEqual(canonicalAcceptanceIssues(contract), []);
+    const derived = canonicalAcceptanceCriteria(contract, classification).criteria;
+    assert.deepEqual(derived.map((item) => [item.id, item.verification, item.description]), [
+      ["AC-01", "NAMED_TEST", "formatDuration is deterministic for identical input"],
+      ["AC-02", "NAMED_TEST", 'formatDuration(950) returns "950ms"'],
+      ["AC-03", "NAMED_TEST", 'formatDuration(65000) returns "1m 05s"'],
+      [regressionCriterionId, "FULL_REGRESSION", "No existing behaviour regresses: the full regression suite passes with no patch-induced failures."],
+    ]);
+    assert.ok(!derived.some((item) => item.id === "AC-04"), "no AC id is invented");
+    assert.ok(!derived.some((item) => /formatDuration\(ms\) helper/.test(item.description)), "the goal sentence is never a criterion");
+    assert.ok(!derived.some((item) => /^Create |^Do not modify/.test(item.description)), "scope criteria never become test requirements");
+    assert.deepEqual(derived.filter((item) => item.verification === "NAMED_TEST").map((item) => item.id), run5Order.TEST_REQUIREMENTS.map((item) => item.split(" ")[0]), "behavioural criteria stay linked to their canonical test requirements");
+  });
+
+  it("makes Run 5's double numbering impossible: the handoff goal carries no criteria list, while the legacy derivation still shows the historical shift", () => {
+    const handoff = executorGoalFor(run5Order, noContext);
+    assert.equal(handoff.goal, run5Order.GOAL, "the goal stays descriptive context only");
+    assert.deepEqual(handoff.acceptance, contract);
+    assert.equal(classification.flow, "BOUNDED_CHANGE");
+    assert.equal(classification.clarification, undefined);
+    const run5Goal = [run5Order.GOAL, "", "Acceptance criteria:", ...run5Criteria.map((item, position) => `${position + 1}. ${item}`)].join("\n");
+    const legacy = deriveAcceptanceCriteria(run5Goal, classifyEngineeringMission(run5Goal)).criteria;
+    assert.equal(legacy[0]?.id, "AC-01");
+    assert.match(legacy[0]?.description ?? "", /formatDuration\(ms\) helper/, "historical defect: the goal sentence became AC-01");
+    assert.notEqual(legacy.find((item) => /AC-01 formatDuration is deterministic/.test(item.description))?.id, "AC-01", "historical defect: BUNTY AC-01 was renumbered");
+  });
+
+  it("refuses malformed, duplicate, reordered, aliased, unknown or out-of-bounds contracts", () => {
+    const base = contract.criteria;
+    const issuesFor = (criteria: readonly CanonicalAcceptanceCriterion[], scope: readonly string[] = contract.scope) => canonicalAcceptanceIssues({ criteria, scope });
+    const refused = (criteria: readonly CanonicalAcceptanceCriterion[], pattern: RegExp, scope?: readonly string[]) => {
+      const issues = issuesFor(criteria, scope);
+      assert.ok(issues.some((issue) => pattern.test(issue)), `${JSON.stringify(criteria)} -> ${issues.join(" | ")}`);
+      assert.throws(() => canonicalAcceptanceCriteria({ criteria, scope: scope ?? contract.scope }, classification), (error: unknown) => error instanceof AcceptanceContractError && error.code === "ACCEPTANCE_CONTRACT_INVALID");
+    };
+    refused([], /No canonical acceptance criterion/);
+    for (const id of ["AC-1", "ac-01", "AC-01:", "AC_01", "AC-0001", " AC-01", ""]) refused([{ ...base[0]!, id }, ...base.slice(1)], /id must match AC-NN exactly/);
+    refused([base[0]!, base[0]!, base[2]!], /duplicate id/);
+    refused([base[1]!, base[0]!, base[2]!], /strictly ascending/);
+    refused([base[0]!, { ...base[1]!, description: "AC-01 formatDuration(950) returns 950ms" }, base[2]!], /description carries an acceptance id/);
+    refused([{ ...base[0]!, description: "  " }, ...base.slice(1)], /description is empty/);
+    refused([{ ...base[0]!, testRequirement: "AC-02 deterministic duration formatting" }, ...base.slice(1)], /test requirement must start with "AC-01 "/);
+    refused([{ ...base[0]!, testRequirement: "AC-01 AC-02 deterministic" }, ...base.slice(1)], /second acceptance id/);
+    refused([{ ...base[0]!, testRequirement: "AC-01" }, ...base.slice(1)], /test requirement must start/);
+    refused(Array.from({ length: 7 }, (_, index) => ({ id: `AC-0${index + 1}`, description: `behaviour number ${index + 1}` })), /exceed the bounded-mission limit/);
+    refused(base, /carries an acceptance id; scope criteria are not test requirements/, ["Create AC-04 tests/x.test.ts"]);
+    assert.deepEqual(issuesFor([base[0]!, base[2]!]), [], "gaps are allowed; only order and uniqueness are enforced");
+  });
+
+  it("fails closed in the executor before any workspace or model call, including on a bug-fix-classified goal", async () => {
+    const cases: [string, CanonicalAcceptanceContract, RegExp][] = [
+      [run5Order.GOAL, { criteria: [contract.criteria[1]!, contract.criteria[0]!], scope: [] }, /strictly ascending/],
+      [run5Order.GOAL, { criteria: [contract.criteria[0]!, contract.criteria[0]!], scope: [] }, /duplicate id/],
+      ["Fix the crash in formatDuration: it throws a TypeError when the input is negative.", contract, /apply only to bounded-change missions/],
+    ];
+    for (const [goal, acceptance, pattern] of cases) {
+      const model = new ScriptedModelAdapter(["{}"]);
+      await assert.rejects(runEngineeringMission(executorInput(goal, acceptance), { model, writeEvidenceFile: false, missionHistory: "RECORD_ONLY" }), (error: unknown) => error instanceof AcceptanceContractError && error.issues.some((issue) => pattern.test(issue)));
+      assert.equal(model.requests.length, 0);
+    }
+    assert.equal(classifyEngineeringMission(cases[2]![0]).flow, "BUG_FIX");
+  });
+
+  it("leaves legacy Work Orders and callers unchanged", () => {
+    const legacyOrder = createWorkOrder({ ...run5Draft, acceptanceCriteria: ["formatDuration is deterministic", "formats 950 as 950ms"], testRequirements: ["deterministic", "950ms"] });
+    assert.equal(acceptanceMode(legacyOrder), "LEGACY");
+    assert.equal(canonicalAcceptanceFor(legacyOrder), undefined);
+    const handoff = executorGoalFor(legacyOrder, noContext);
+    assert.equal(handoff.acceptance, undefined);
+    assert.equal(handoff.goal, [legacyOrder.GOAL, "", "Acceptance criteria:", "1. formatDuration is deterministic", "2. formats 950 as 950ms"].join("\n"));
+    assert.ok(handoff.restrictions.includes("Test names must include: deterministic; 950ms"));
+    const legacy = deriveAcceptanceCriteria(handoff.goal, classifyEngineeringMission(handoff.goal)).criteria;
+    assert.ok(legacy.every((item) => /^AC-\d{2}$/.test(item.id)), "legacy callers keep goal-derived AC-NN ids");
+    assert.equal(legacy.at(-1)?.verification, "FULL_REGRESSION");
   });
 });
 

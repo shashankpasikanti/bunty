@@ -208,7 +208,25 @@
       "tests": { "h2c": "36/36", "npm_run_check": "PASS, 317/317 tests, 0 failures", "security": "PASS" },
       "bsd012_rerun": false,
       "coding_model_calls": 0,
-      "open_item": "frozen executor criterion numbering (derived from the goal sentence) differs from BUNTY acceptance IDs; needs an approved executor or handoff change before final self-build certification"
+      "open_item": "resolved by REM-009 (frozen executor criterion numbering derived from the goal sentence)"
+    },
+    "rem009_canonical_acceptance_contract": {
+      "status": "PASS",
+      "approval": "explicit human approval for a minimal frozen executor acceptance-contract change",
+      "rule": "The Work Order is the single authority for acceptance criteria; the executor never invents, renumbers, reorders, translates or reinterprets canonical AC IDs; the goal is descriptive context only",
+      "executor_input": "optional ExecutorInput.acceptance { criteria: [{ id, description, testRequirement? }], scope: [text] }",
+      "executor_criteria": "Work Order IDs and order verbatim as NAMED_TEST, plus one FULL_REGRESSION criterion with the non-AC id REGRESSION",
+      "prompt": "canonical criteria listed once with an instruction to use the exact IDs; scope criteria in a separate no-test block; goal handed off without a criteria list",
+      "fails_closed_on": ["no criteria", "more than 6 criteria", "id not exactly AC-NN", "duplicate id", "ids not strictly ascending (reordered)", "empty description", "AC id inside a description or scope entry", "test requirement not starting with its own id or carrying a second id", "contract on a goal not classified as a bounded change"],
+      "refusal": { "executor": "AcceptanceContractError ACCEPTANCE_CONTRACT_INVALID before any workspace or model call", "orchestrator": "ACCEPTANCE_CONTRACT_REFUSED ledger entry, order HUMAN_REVIEW_REQUIRED, no executor run" },
+      "legacy_compatibility": "callers without acceptance and work orders without IDs unchanged; executor-v2 and executor-security tests pass unmodified",
+      "frozen_files_changed": ["services/engineering-executor/src/types.ts", "services/engineering-executor/src/acceptance.ts", "services/engineering-executor/src/executor.ts"],
+      "refrozen": true,
+      "tests": { "h2c": "42/42", "focused_executor_self_development": "128/128", "npm_run_check": "PASS, 323/323 tests, 0 failures", "security": "PASS" },
+      "bsd012_rerun": false,
+      "coding_model_calls": 0,
+      "run5_preserved": true,
+      "run5_branch_merged": false
     },
     "first_governed_self_build": "ACHIEVED",
     "merged_to_main": false,
@@ -222,8 +240,8 @@
       "PROTECTED_CHANGE": "DENY"
     },
     "accepted_change_target": "bunty/accepted/<WORK-ID> branch only; HEAD and current branch never move",
-    "frozen_files_changed": "REM-005 approved opt-in hook only (5 executor files)",
-    "self_build_ready": "HOLD / REM-008",
+    "frozen_files_changed": "REM-005 approved opt-in hook (5 executor files) and REM-009 approved canonical acceptance contract (3 executor files)",
+    "self_build_ready": "HOLD / FINAL SELF-BUILD CERTIFICATION",
     "live_external_data_ready": false
   },
   "frozen_baselines": {

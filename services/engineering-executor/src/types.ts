@@ -140,6 +140,19 @@ export interface ExecutorInput {
   readonly goal: string;
   readonly restrictions: readonly string[];
   readonly root: string;
+  /** Work Order acceptance criteria; when present they replace goal-derived criteria verbatim. */
+  readonly acceptance?: CanonicalAcceptanceContract;
+}
+
+export interface CanonicalAcceptanceCriterion {
+  readonly id: string;
+  readonly description: string;
+  readonly testRequirement?: string;
+}
+
+export interface CanonicalAcceptanceContract {
+  readonly criteria: readonly CanonicalAcceptanceCriterion[];
+  readonly scope: readonly string[];
 }
 
 export interface ExecutorEvent {

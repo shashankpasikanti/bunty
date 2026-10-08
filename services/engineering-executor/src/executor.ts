@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
 import type { ModelAdapter, ModelMessage } from "../../../intelligence/models/src/model-adapter.js";
-import { deriveAcceptanceCriteria } from "./acceptance.js";
+import { AcceptanceContractError, canonicalAcceptanceCriteria, canonicalAcceptanceIssues, canonicalTestName, deriveAcceptanceCriteria } from "./acceptance.js";
 import { BudgetExhaustedError, defaultBudgetLimits, MissionBudget, type BudgetLimits } from "./budget.js";
 import { ChangeBudget } from "./change-budget.js";
 import { ErrorRegistry, failureSignature } from "./error-registry.js";
@@ -24,6 +24,7 @@ import {
   executorTaskId,
   runKeyOf,
   type AcceptanceCriterion,
+  type CanonicalAcceptanceContract,
   type ExecutorEvent,
   type ExecutorEvidence,
   type ExecutorInput,
@@ -126,6 +127,11 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
   const runId = input.runId;
   const classification: MissionClassification = classifyEngineeringMission(input.goal);
   const featureFlow = classification.flow === "BOUNDED_CHANGE";
+  if (input.acceptance !== undefined) {
+    const issues = canonicalAcceptanceIssues(input.acceptance);
+    if (!featureFlow) issues.push(`Canonical acceptance criteria apply only to bounded-change missions; the goal was classified as ${classification.type}.`);
+    if (issues.length > 0) throw new AcceptanceContractError(issues);
+  }
   const changeBudget = new ChangeBudget(featureFlow ? { maxFiles: profile.featureScope.maxFiles, maxChangedLines: profile.featureScope.maxChangedLines } : { maxFiles: patchLimits.maxEdits, maxChangedLines: patchLimits.maxChangedLines });
   let sequence = 0;
   let currentStage: ExecutorStageName = "INSPECTING_REPOSITORY";
@@ -413,7 +419,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     const space = workspace as WorkspaceRecord;
     const scope = profile.featureScope;
     const label = missionTypeLabel(classification.type);
-    const derivation = deriveAcceptanceCriteria(input.goal, classification);
+    const derivation = input.acceptance ? canonicalAcceptanceCriteria(input.acceptance, classification) : deriveAcceptanceCriteria(input.goal, classification);
     const clarification = classification.clarification ?? derivation.clarification;
     if (clarification) {
       problemFound = `Needs clarification before any change: ${clarification}`;
@@ -464,7 +470,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     const acceptanceId = addEvidence({ id: executorArtifactId("EVD", runId, "ACCEPT"), type: "ACCEPTANCE", title: "Acceptance criteria", summary: criteria.map((item) => `${item.id} [${item.verification}] ${item.description}`).join(" | "), refs: [] });
     model ??= deps.modelFactory?.();
     if (!model) throw new Error("No approved coding model adapter is configured.");
-    const messages: ModelMessage[] = [{ role: "user", content: featurePrompt(input.goal, classification, criteria, report, selected, profile) }];
+    const messages: ModelMessage[] = [{ role: "user", content: featurePrompt(input.goal, classification, criteria, report, selected, profile, input.acceptance) }];
     let proposal = await proposeFeature(model, budget, messages, deniedModelRequests);
     plan = { summary: proposal.plan.summary, gap: proposal.plan.gap };
     if (!proposal.plan.gapKnown || proposal.plan.gap.trim().length === 0) {
@@ -732,14 +738,21 @@ function analysisPrompt(input: ExecutorInput, report: InspectionReport, reproduc
   ].join("\n\n");
 }
 
-function featurePrompt(goal: string, classification: MissionClassification, criteria: readonly AcceptanceCriterion[], report: InspectionReport, selected: readonly SelectedFile[], profile: ExecutionProfile): string {
+function featurePrompt(goal: string, classification: MissionClassification, criteria: readonly AcceptanceCriterion[], report: InspectionReport, selected: readonly SelectedFile[], profile: ExecutionProfile, canonical?: CanonicalAcceptanceContract): string {
   const scope = profile.featureScope;
   const inScope = report.files.filter((file) => [...scope.sourceDirectories, ...scope.testDirectories].some((dir) => file.startsWith(dir)));
+  const testNames = new Map((canonical?.criteria ?? []).map((item) => [item.id, canonicalTestName(item)]));
+  const criteriaBlock = canonical
+    ? [
+        `Acceptance criteria (canonical IDs from the BUNTY Work Order; use each ID exactly as written; do not add, renumber, rename or reorder criteria). Every NAMED_TEST test title begins with exactly one of these IDs and contains no other AC number:\n${criteria.map((item) => `- ${item.id} [${item.verification}] ${item.description}${testNames.get(item.id) ? ` (required test: ${testNames.get(item.id)})` : ""}`).join("\n")}`,
+        ...(canonical.scope.length > 0 ? [`Scope criteria (proven by the diff; do not write tests for them):\n${canonical.scope.map((item) => `- ${item}`).join("\n")}`] : []),
+      ]
+    : [`Acceptance criteria (implement exactly these; do not add others):\n${criteria.map((item) => `- ${item.id} [${item.verification}] ${item.description}`).join("\n")}`];
   return [
     `Mission type: ${classification.type} (${missionTypeLabel(classification.type)}).`,
     `Request (from the authorized user): ${classification.intent}`,
     `User constraints (must all be respected): ${classification.constraints.join(" | ") || "none stated"}`,
-    `Acceptance criteria (implement exactly these; do not add others):\n${criteria.map((item) => `- ${item.id} [${item.verification}] ${item.description}`).join("\n")}`,
+    ...criteriaBlock,
     `Allowed source locations: ${scope.sourceDirectories.join(", ")}. Allowed test locations: ${scope.testDirectories.join(", ")} (test files must match ${scope.testFilePattern}). Limits: at most ${scope.maxFiles} files, ${scope.maxChangedLines} changed lines, ${scope.maxNewFiles} new files.`,
     `Project conventions: ${profile.featureScope.conventions}`,
     `Files in the allowed locations (truncated):\n${inScope.slice(0, 150).join("\n")}`,

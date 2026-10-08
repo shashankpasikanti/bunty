@@ -9,6 +9,8 @@ import {
   engineeringProjects,
   ensureProjectRepository,
   runEngineeringMission,
+  canonicalAcceptanceIssues,
+  classifyEngineeringMission,
   type BudgetSnapshot,
   type EngineeringProject,
   type ExecutorDeps,
@@ -197,6 +199,15 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
 
   const implementer = implementerPrincipal(order, tenantId);
   const handoff = executorGoalFor(order, context);
+  const contractIssues = handoff.acceptance ? canonicalAcceptanceIssues(handoff.acceptance) : [];
+  const handoffFlow = classifyEngineeringMission(handoff.goal);
+  if (handoff.acceptance && handoffFlow.flow !== "BOUNDED_CHANGE") contractIssues.push(`Canonical acceptance criteria apply only to bounded-change missions; the goal was classified as ${handoffFlow.type}.`);
+  if (contractIssues.length > 0) {
+    const reason = `ACCEPTANCE_CONTRACT_INVALID: ${contractIssues.join(" ")}`;
+    ledger.append("ACCEPTANCE_CONTRACT_REFUSED", { WORK_ID: order.WORK_ID }, { reason, issues: contractIssues });
+    order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+    return finish({ revision: index.revision, context, stopReason: reason });
+  }
   const { model: suppliedModel, modelFactory, validation: _callerValidation, ...otherDeps } = options.executorDeps ?? {};
   const codingModel = suppliedModel ?? modelFactory?.();
   let lastFeedback: string[] = [];
@@ -225,6 +236,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
         goal: handoff.goal,
         restrictions: [...handoff.restrictions, ...lastFeedback],
         root,
+        ...(handoff.acceptance ? { acceptance: handoff.acceptance } : {}),
       },
       { ...otherDeps, ...(sharedSandbox ? { sandbox: sharedSandbox } : {}), ...(validationDeps ? { validation: validationDeps } : {}), ...(guard ? { model: guard } : {}), budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
     );
