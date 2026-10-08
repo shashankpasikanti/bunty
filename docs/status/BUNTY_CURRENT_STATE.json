@@ -237,6 +237,37 @@
       "finding": "The executor's new-feature prompt does not receive input.restrictions, so restriction and repair-feedback lines between attempts never reach the model. Found during REM-009.",
       "implemented": false
     },
+    "final_certification_attempt_1": {
+      "result": "FAIL",
+      "work_id": "WORK-179DFE6DBCC3695971",
+      "patch_id": "PATCH-A8117B83BB85DA37EE",
+      "test_run_id": "TRUN-6438DB77A321C3BBCD",
+      "review_id": "REV-37DA0BF7551282F415",
+      "review": "CHANGES_REQUIRED",
+      "cause": "ACCEPTANCE_TEST_EVIDENCE_SCOPE_CONTAMINATION",
+      "code_defect": false,
+      "model_defect": false,
+      "generated_feature_and_tests": "correct",
+      "checks": { "TYPECHECK": "PASS", "FULL_REGRESSION": "PASS, 327 tests, 0 failures", "SECURITY": "PASS", "NAMED_TESTS": "FAIL", "ACCEPTANCE_EVIDENCE": "FAIL" },
+      "model_calls": 1,
+      "cost_usd": 0.042196,
+      "reinterpreted": false
+    },
+    "rem010a_acceptance_test_evidence_scope": {
+      "status": "PASS",
+      "root_cause": "verifyChangePackage (services/self-development/src/verification.ts) matched named-test requirements against the titles of every test run, including full-regression shards, so regression titles carrying AC IDs contaminated the work order's acceptance-ID namespace",
+      "fix": "structured work orders match requirements only against the NAMED_TESTS run over the patch's own test files; namedTests.acceptanceScope records PATCH_TEST_FILES and the files; no test file in the patch fails closed; legacy orders unchanged; FULL_REGRESSION mandatory and independent",
+      "rem007_preserved": true,
+      "rem008_preserved": true,
+      "rem009_preserved": true,
+      "frozen_files_changed": [],
+      "regression_criterion": "Executor-internal verification metadata (id REGRESSION, verification FULL_REGRESSION); not a BUNTY acceptance ID, no named test, no evidence binding; proof is FULL_REGRESSION = PASS. No change.",
+      "tests": { "h2c": "49/49", "npm_run_check": "PASS, 330/330 tests, 0 failures", "security": "PASS" },
+      "bsd012_rerun": false,
+      "certification_rerun": false,
+      "coding_model_calls": 0
+    },
+    "ready_for_final_self_build_certification_attempt_2": true,
     "first_governed_self_build": "ACHIEVED",
     "run5_branch_unmerged": true,
     "merged_to_main": false,
@@ -1031,6 +1062,6 @@
     "project_registry": "docs/roadmap/BUNTY_PROJECT_REGISTRY.json",
     "rule": "This file stays the source of truth for current state and evidence IDs; each roadmap domain has one canonical file in docs/roadmap."
   },
-  "recommended_next_action": "A human decides whether to start final self-build certification (ready_for_final_self_build_certification = true; not started automatically). Merging bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. After the certification decision, REM-010 repair feedback / retry intelligence. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "A human decides whether to start final self-build certification attempt 2 (ready_for_final_self_build_certification_attempt_2 = true; not started automatically; attempt 1 WORK-179DFE6DBCC3695971 stays FAIL). Merging bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. After the certification decision, REM-010 repair feedback / retry intelligence. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

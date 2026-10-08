@@ -15,7 +15,7 @@ Known differences between what BUNTY needs and what has been proven. Risks thems
 | ID | Gap | Severity | Status | Capabilities | Backlog | Risks | Blocks | Source |
 |---|---|---|---|---|---|---|---|---|
 | GAP-001 | Repair feedback does not reach the executor's new-feature prompt | HIGH | OPEN | CAP-SD-003 | REM-010 | RSK-008 | Mature autonomous repair loops (not final certification) | REM-009 investigation (featurePrompt has no restrictions parameter) |
-| GAP-002 | Final self-build certification not run | HIGH | OPEN | CAP-SD-004 | BSD-012 | RSK-005 | SELF_BUILD_READY | docs/status/BUNTY_CURRENT_STATE.md |
+| GAP-002 | Final self-build certification not yet passed (attempt 1 FAIL, attempt 2 not started) | HIGH | OPEN | CAP-SD-004 | BSD-012 | RSK-005 | SELF_BUILD_READY | docs/status/BUNTY_CURRENT_STATE.md |
 | GAP-003 | Canonical acceptance contract not yet exercised in a governed run | MEDIUM | OPEN | CAP-SD-002 | REM-009 | RSK-005 | PROVEN status for CAP-SD-002 | REM-009 (host tests only) |
 | GAP-004 | REM-005 Docker evidence (Stage 1 and Stage 4 on PRJ-PHASE1000, staged fixture mission) not collected on this host | MEDIUM | OPEN | CAP-SD-006, CAP-SI-007 | REM-005, BNTY-BL-004 |  | Docker-side REM-005 evidence | Current state next action 1; preflight ENVIRONMENT_RESOURCE_BLOCKED (874 MB free vs 2,048 MB) |
 | GAP-005 | No production IdP/MFA; production auth mode fails closed | HIGH | OPEN | CAP-EXT-001 | BDB-002 | RSK-004 | Production deployment and live external data | Phase 3 readiness blocking list |
@@ -34,3 +34,4 @@ Known differences between what BUNTY needs and what has been proven. Risks thems
 | GAP-018 | No automated accessibility audit | LOW | OPEN | CAP-UX-007 | BDB-011 |  | Production UI | BDB-011 |
 | GAP-019 | Cross-machine and older-schema restore not proven | MEDIUM | OPEN | CAP-OPS-004 | BDB-016, BDB-020 |  | Production | Current state backup/recovery section |
 | GAP-020 | Seven portfolio projects not audited; repository, phase and state UNKNOWN | MEDIUM | OPEN | CAP-MP-001 |  |  | Evidence-based portfolio prioritisation | docs/roadmap/BUNTY_PROJECT_REGISTRY.json |
+| GAP-021 | Full-regression test titles contaminated the work order's acceptance-ID namespace | HIGH | CLOSED | CAP-SD-005, CAP-SD-004 | REM-010A | RSK-005 | Final self-build certification (until REM-010A) | Final certification attempt 1 (WORK-179DFE6DBCC3695971, TRUN-6438DB77A321C3BBCD); closed by REM-010A |

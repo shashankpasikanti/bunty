@@ -16,7 +16,7 @@ import {
 } from "../../engineering-executor/src/index.js";
 import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
-import { collectAcceptanceEvidence, describeAcceptanceFailures, worktreeReader, type AcceptanceEvidence } from "./acceptance-evidence.js";
+import { acceptanceMode, collectAcceptanceEvidence, describeAcceptanceFailures, worktreeReader, type AcceptanceEvidence } from "./acceptance-evidence.js";
 import { describeUnmatched, matchTestRequirements, type RequirementMatch, type TestRunNames } from "./test-identity.js";
 import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
@@ -50,12 +50,21 @@ export interface VerificationResult {
   readonly isolation: TestSandbox["isolation"];
   readonly checks: readonly VerificationCheck[];
   readonly testIntegrity: TestIntegrityResult;
-  readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[]; readonly matches?: readonly RequirementMatch[] };
+  readonly namedTests: { readonly required: readonly string[]; readonly satisfied: readonly string[]; readonly missing: readonly string[]; readonly matches?: readonly RequirementMatch[]; readonly acceptanceScope?: AcceptanceTestScope };
   /** Stage 4 evidence: the complete sharded regression of this patch, compared against the baseline attestation. */
   readonly fullRegression?: FullRegressionEvidence;
   /** Structured acceptance evidence: each behavioural AC bound to one test, each scope criterion proven by the diff. */
   readonly acceptance?: AcceptanceEvidence;
   readonly passed: boolean;
+}
+
+/**
+ * Which test titles named-test requirements were matched against. A structured work order is matched only against the
+ * NAMED_TESTS run over the patch's own test files; full-regression titles never enter its acceptance-ID namespace.
+ */
+export interface AcceptanceTestScope {
+  readonly mode: "PATCH_TEST_FILES" | "ALL_TEST_RUNS";
+  readonly files: readonly string[];
 }
 
 export interface FullRegressionEvidence {
@@ -145,6 +154,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   const deadline = started + order.TOOL_BUDGET.maxRuntimeMs;
   const checks: VerificationCheck[] = [];
   const testRuns: TestRunNames[] = [];
+  const acceptanceRuns: TestRunNames[] = [];
 
   const run = async (name: CheckName, command: readonly string[]): Promise<VerificationCheck> => {
     const violation = verificationCommandViolation(project, command);
@@ -154,6 +164,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     const result = await sandbox.run(worktree, command, Math.min(profile.commandTimeoutMs, remaining), profile.env);
     const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
     testRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
+    if (name === "NAMED_TESTS") acceptanceRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
     const passed = result.exitCode === 0 && !result.timedOut && (parsed.fail ?? 0) === 0;
     return {
       name,
@@ -227,13 +238,16 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   const changedTests = changePackage.FILES_CHANGED.filter((file) => file.status !== "D" && profile.featureScope.testFilePattern.test(file.path)).map((file) => runnableTestPath(profile, file.path));
   if (changedTests.length > 0) checks.push(await run("NAMED_TESTS", [...profile.focusedPrefix, ...changedTests]));
   const required = order.TEST_REQUIREMENTS;
-  const matching = matchTestRequirements(required, testRuns);
+  const structured = acceptanceMode(order) === "STRUCTURED";
+  const acceptanceScope: AcceptanceTestScope = structured ? { mode: "PATCH_TEST_FILES", files: changedTests } : { mode: "ALL_TEST_RUNS", files: [] };
+  const matching = matchTestRequirements(required, structured ? acceptanceRuns : testRuns);
   const { satisfied, missing } = matching;
-  if (changedTests.length === 0) checks.push({ name: "NAMED_TESTS", status: missing.length ? "FAIL" : "PASS", detail: missing.length ? `required tests not found as passing: ${describeUnmatched(matching)}` : "all required tests passed" });
+  const scopeNote = structured ? ` (acceptance scope: ${changedTests.length ? changedTests.join(", ") : "no test file in the patch"})` : "";
+  if (changedTests.length === 0) checks.push({ name: "NAMED_TESTS", status: missing.length ? "FAIL" : "PASS", detail: missing.length ? `required tests not found as passing${scopeNote}: ${describeUnmatched(matching)}` : "all required tests passed" });
   else if (missing.length) {
     const index = checks.findIndex((check) => check.name === "NAMED_TESTS");
     const existing = checks[index];
-    if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing: ${describeUnmatched(matching)}` };
+    if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing${scopeNote}: ${describeUnmatched(matching)}` };
   }
 
   const isTest = (path: string) => profile.featureScope.testFilePattern.test(path) || isTestFile(path);
@@ -249,7 +263,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     isolation: sandbox.isolation,
     checks,
     testIntegrity,
-    namedTests: { required, satisfied, missing, matches: matching.matches },
+    namedTests: { required, satisfied, missing, matches: matching.matches, acceptanceScope },
     ...(fullRegression ? { fullRegression } : {}),
     ...(acceptance.mode === "STRUCTURED" ? { acceptance } : {}),
     passed,

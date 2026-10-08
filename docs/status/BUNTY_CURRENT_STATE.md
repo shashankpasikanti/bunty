@@ -65,7 +65,7 @@ The Phase 3 gate is frozen as annotated tag `bunty-phase3-safety-gate-v1` on `4b
 
 ## Phase 4 Controlled Self-Development
 
-Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `RUN5_BRANCH_UNMERGED = YES`, `MERGED_TO_MAIN = NO`, `REM-008 = PASS`, `REM-009 = PASS` (`b109c04`), `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`, `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES`.** Runs 1 to 4 remain FAIL.
+Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `services/self-development/`. **`BSD-012 Run 5 = ACCEPTED`, `FIRST_GOVERNED_SELF_BUILD = ACHIEVED`, `RUN5_BRANCH_UNMERGED = YES`, `MERGED_TO_MAIN = NO`, `REM-008 = PASS`, `REM-009 = PASS` (`b109c04`), `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`, `FINAL CERTIFICATION ATTEMPT 1 = FAIL`, `REM-010A = PASS`, `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES`.** Runs 1 to 4 remain FAIL.
 
 - BSD-012 Run 1 (`WORK-0301332F717D5A109C`, review `REV-19196D8F1770CC18BA` = `REJECT`) is a genuine FAIL. Causes: Windows `cmd.exe` caret corruption of the work-order input, the model writing unapproved file names, and an index test that could not resolve Git `HEAD` inside the Docker worktree. Its evidence, ledger and worktree are preserved.
 - Remediation REM-001 to REM-004 is implemented and tested: structured, hash-verified CLI input; a worktree-safe index with fail-closed default; machine-enforced approved paths before acceptance; and minimal, explained example context for new-file tasks.
@@ -111,13 +111,24 @@ Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `servi
 - REM-010 Repair Feedback / Retry Intelligence is PLANNED, priority HIGH. `CERTIFICATION_BLOCKER = NO`, `AUTONOMOUS_REPAIR_MATURITY_BLOCKER = YES`.
   - Found during REM-009: the executor's new-feature prompt does not receive the restrictions BUNTY passes, so restriction and repair-feedback lines between attempts never reach the model.
   - Not implemented. Any fix touches the frozen executor and needs its own approval.
+- Final self-build certification attempt 1 (`WORK-179DFE6DBCC3695971`) is FAIL. Cause: `ACCEPTANCE_TEST_EVIDENCE_SCOPE_CONTAMINATION`. `CODE_DEFECT = NO`, `MODEL_DEFECT = NO`.
+  - Patch `PATCH-A8117B83BB85DA37EE`, test run `TRUN-6438DB77A321C3BBCD`, review `REV-37DA0BF7551282F415` = `CHANGES_REQUIRED`. 1 model call ($0.042196).
+  - The generated feature and tests are correct: the new test file has exactly `AC-01 formatFileCount(0) returns "0 files"`, `AC-02 formatFileCount(1) returns "1 file"` and `AC-03 formatFileCount(2) returns "2 files"`, each asserting its observable.
+  - `TYPECHECK`, `FULL_REGRESSION` (327 tests, 0 failures) and `SECURITY` passed. `NAMED_TESTS` and `ACCEPTANCE_EVIDENCE` failed because the verifier matched the requirements against every test run, including the full-regression shards, so h2c regression titles such as "keeps BUNTY AC-01/02/03 as executor AC-01/02/03 …" and "reproduces Run 5: the leading-ID rule bound AC-02 …" were treated as candidate acceptance tests.
+  - This result is historical and is not reinterpreted after the remediation.
+- REM-010A acceptance-test evidence scope isolation is PASS.
+  - Root cause: `verifyChangePackage` (`services/self-development/src/verification.ts`) collected the titles of every test command and every full-regression shard into one list and matched named-test requirements against all of it. `test-identity.ts` and `acceptance-evidence.ts` were correct; source evidence was already read only from the patch's test files.
+  - Fix: for structured work orders, requirements are matched only against the `NAMED_TESTS` run over the patch's own test files. The verification result records the scope (`namedTests.acceptanceScope`: `PATCH_TEST_FILES` and the files). A patch with no test file fails closed. Legacy orders, which carry no acceptance IDs, keep the previous rule. `FULL_REGRESSION` stays mandatory and independent.
+  - REM-007, REM-008 and REM-009 rules are unchanged: duplicate, misplaced, malformed, prefix-colliding, missing and mis-asserted acceptance tests still fail inside the acceptance scope. No frozen executor file changed.
+  - The executor's `REGRESSION` criterion is executor-internal verification metadata: `verification: FULL_REGRESSION`, proven by the full regression. It is not a BUNTY acceptance ID, needs no named test and no evidence binding. No change was needed.
+  - h2c passes 49/49 and host `npm run check` passes 330/330 with security passing. BSD-012 and the certification work order were not rerun, and no coding model was called.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
 - Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
 - The only frozen-file changes are the REM-005 opt-in hook in `services/engineering-executor/src/` (`types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts`, `feature-verifier.ts`) and the REM-009 canonical acceptance contract (`types.ts`, `acceptance.ts`, `executor.ts`), both approved by the human. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
 - Regression results:
-  - `npm run check` passes: 323 tests, 0 failures, after REM-009 (317 after REM-008, 309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
+  - `npm run check` passes: 330 tests, 0 failures, after REM-010A (323 after REM-009, 317 after REM-008, 309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
   - `web:build` passes.
   - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
 
@@ -269,7 +280,7 @@ Run/task/tool/evidence IDs, activity streams, structured local observation event
 - Phase 3 capabilities not started.
 - BSD-012 controlled self-build demonstration:
   - Results: Run 1 FAIL (harness, input, path and worktree defects), Run 2 FAIL (Docker baseline timeout before any model call), Run 3 FAIL (required test supplied as a file path), Run 4 FAIL (exact-title matching rejected AC-01), Run 5 ACCEPTED (first governed self-build, not merged to `main`).
-  - REM-001 to REM-005 and REM-007 to REM-009 are done. `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`; certification has not been started or granted.
+  - REM-001 to REM-005, REM-007 to REM-009 and REM-010A are done. Final certification attempt 1 (`WORK-179DFE6DBCC3695971`) is FAIL (acceptance-test evidence scope contamination). `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`; certification has not been granted.
   - Any further run needs new human approval.
 
 ## Known Accepted Limitations
@@ -321,7 +332,7 @@ Evidence artifacts remain generated/runtime evidence and are excluded from the s
 Recommended next action:
 
 1. On a host where `node scripts/self-dev.mjs preflight` reports `OK`, run `self-dev attest` and collect the REM-005 Docker evidence: Stage 1 and Stage 4 on `PRJ-PHASE1000`, and the staged fixture mission.
-2. A human decides whether to start final self-build certification (`READY_FOR_FINAL_SELF_BUILD_CERTIFICATION = YES`). It is not started automatically.
+2. A human decides whether to start final self-build certification attempt 2 (`READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES`). It is not started automatically, and attempt 1 stays FAIL.
 3. A human decides separately whether to merge `bunty/accepted/WORK-19817FDC23BEE0A168`. It is not merged, and merging stays a human action.
 4. After the certification decision, REM-010 repair feedback / retry intelligence, then the sequence in the [master roadmap](../roadmap/BUNTY_MASTER_ROADMAP.md#sequence).
 

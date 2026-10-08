@@ -73,7 +73,9 @@ As of 2026-10-08, from [`BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.
 | RUN5_BRANCH_UNMERGED | YES (bunty/accepted/WORK-19817FDC23BEE0A168) |
 | MERGED_TO_MAIN | NO |
 | SELF_BUILD_READY | HOLD / FINAL SELF-BUILD CERTIFICATION |
-| READY_FOR_FINAL_SELF_BUILD_CERTIFICATION | YES (requires a human decision to start) |
+| FINAL CERTIFICATION ATTEMPT 1 | FAIL: WORK-179DFE6DBCC3695971, acceptance-test evidence scope contamination (code and model correct) |
+| REM-010A Acceptance-test evidence scope isolation | PASS |
+| READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 | YES (requires a human decision to start) |
 | REM-010 Repair Feedback / Retry Intelligence | PLANNED, priority HIGH, certification blocker NO, autonomous repair maturity blocker YES |
 | LIVE_EXTERNAL_DATA_READY | NO |
 | Jev | SHADOW_ONLY, authority NONE |
@@ -100,7 +102,7 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 ## Sequence
 
-1. Human decision on final self-build certification (CAP-SD-004). Not started automatically.
+1. Human decision on final self-build certification attempt 2 (CAP-SD-004). Not started automatically.
 2. REM-010 repair feedback / retry intelligence (CAP-SD-003).
 3. Self-improvement foundations that the Next-Work Engine needs: failure memory (CAP-SI-002), gap engine (CAP-SI-004), priority engine (CAP-SI-005).
 4. Read-only audits of the portfolio projects in the focus order of the [project registry](BUNTY_PROJECT_REGISTRY.md), following the revenue priority policy below.
@@ -178,7 +180,7 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 | Pending approvals | Approval records in current state |
 | Recommended next mission, and why | Priority Engine output with cited evidence |
 
-Today, without the Priority Engine, the answer for PRJ-BUNTY is: last completed work REM-009 (b109c04); no active mission; pending decision is whether to run final self-build certification; next recommended work after that is REM-010.
+Today, without the Priority Engine, the answer for PRJ-BUNTY is: last completed work REM-010A (acceptance-test evidence scope isolation, after certification attempt 1 failed); no active mission; pending decision is whether to run final self-build certification attempt 2; next recommended work after that is REM-010.
 
 ## Cross-project rule
 

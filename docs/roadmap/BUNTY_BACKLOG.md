@@ -23,6 +23,7 @@ One index of every BUNTY work item. Item statuses are the ones recorded by the s
 | ID | Title | Status | Priority | Certification blocker | Autonomous repair maturity blocker | Capabilities | Evidence | Notes |
 |---|---|---|---|---|---|---|---|---|
 | REM-010 | Repair Feedback / Retry Intelligence | PLANNED | HIGH | NO | YES | CAP-SD-003 |  | The executor's new-feature prompt (featurePrompt) does not receive input.restrictions, so BUNTY's restriction and repair-feedback lines between attempts never reach the model. Found during REM-009; does not invalidate REM-009. |
+| REM-010A | Acceptance-test evidence scope / namespace isolation | PASS | DONE | NO (resolved; blocked certification attempt 2 until done) | NO | CAP-SD-005, CAP-SD-004 | WORK-179DFE6DBCC3695971, TRUN-6438DB77A321C3BBCD, REV-37DA0BF7551282F415 | Final certification attempt 1 failed because named-test requirements were matched against every test run, including full-regression shards. Structured orders now match only the NAMED_TESTS run over the patch's own test files. No frozen executor change. |
 | REM-001 | Windows CLI input integrity | PASS | DONE |  |  | CAP-SD-001 | 91d52e2 | BSD-012 Run 1 remediation. |
 | REM-002 | Worktree-safe repository index | PASS | DONE |  |  | CAP-SD-001 | a346d81 | BSD-012 Run 1 remediation. |
 | REM-003 | Hard approved-path enforcement | PASS | DONE |  |  | CAP-SD-007 | ebb42de | BSD-012 Run 1 remediation. |
@@ -47,7 +48,7 @@ One index of every BUNTY work item. Item statuses are the ones recorded by the s
 | BSD-009 | Human approval gate | PASS | DONE | CAP-SD-008 | b4e48c2 |  |
 | BSD-010 | Self-development audit trail | PASS | DONE | CAP-SD-001 | b4e48c2 |  |
 | BSD-011 | Cost / model router | PASS | DONE | CAP-MOD-001 | b4e48c2, 6cfd3b2 | Deterministic-first tier policy and usage record; model tiering runtime is design only (6cfd3b2). |
-| BSD-012 | Controlled self-build demonstration | RUN_5_ACCEPTED / NOT_MERGED | HIGH | CAP-SD-001, CAP-SD-004 | WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, 6537ac4 | Runs 1 to 4 FAIL. Final self-build certification not started. |
+| BSD-012 | Controlled self-build demonstration | RUN_5_ACCEPTED / NOT_MERGED | HIGH | CAP-SD-001, CAP-SD-004 | WORK-19817FDC23BEE0A168, APP-6D4567D7819F1E6107, 6537ac4 | Runs 1 to 4 FAIL. Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) FAIL: acceptance-test evidence scope contamination, fixed by REM-010A. Attempt 2 not started. |
 
 ## Deepening backlog (BDB)
 

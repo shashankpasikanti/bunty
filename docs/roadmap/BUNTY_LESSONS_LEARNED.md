@@ -27,6 +27,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-009 | A starved host must produce a blocked result, not a pass or a fail | VERIFIED | REM-005 Docker evidence collection |
 | LESSON-010 | Connection strings printed to output expose secrets | VERIFIED | An operator session printed a database connection string including its password (no repository evidence ID; value never recorded). |
 | LESSON-011 | Restrictions passed to a component are useless if its prompt never renders them | OPEN | Found during REM-009 |
+| LESSON-012 | Regression evidence must never enter an acceptance identity namespace | VERIFIED | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -170,3 +171,16 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Status | OPEN |
 | Evidence | None recorded |
 | Risks | RSK-008 |
+
+## LESSON-012: Regression evidence must never enter an acceptance identity namespace
+
+| Field | Value |
+|---|---|
+| Incident | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
+| Root-cause evidence | TRUN-6438DB77A321C3BBCD: the focused acceptance run passed 3/3, but named-test matching also searched every full-regression shard, so h2c titles mentioning AC-01 and AC-02 were reported as MULTIPLE_TEST_IDS and MISPLACED_TEST_ID. |
+| Remediation | REM-010A: structured work orders match requirements only against the NAMED_TESTS run over the patch's own test files; the scope is recorded in the verification result. |
+| Verification | h2c REM-010A tests; npm run check 330/330. Attempt 1 remains FAIL. |
+| Reusable failure pattern | Each kind of evidence proves one thing: acceptance tests prove acceptance IDs, the full regression proves regression safety. Never let one evidence set be searched for the other's identifiers. |
+| Status | VERIFIED |
+| Evidence | WORK-179DFE6DBCC3695971, TRUN-6438DB77A321C3BBCD, REV-37DA0BF7551282F415 |
+| Risks | RSK-005 |
