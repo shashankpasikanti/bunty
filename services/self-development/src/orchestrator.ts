@@ -17,14 +17,17 @@ import {
   type ExecutorDeps,
   type StagedValidation,
   type TestSandbox,
+  worktreePathFor,
 } from "../../engineering-executor/src/index.js";
 import { sandboxIdentity, verifyAttestation } from "./baseline-attestation.js";
 import { systemResourceProbe, type ResourcePreflight, type ResourceProbe } from "./resource-preflight.js";
 import { createSelector, securityShardsFor, stage1Files } from "./validation-plan.js";
-import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, repairsUsed, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
+import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, modelCallsUsed, recordAttempt, repairsUsed, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
 import { classifyNoCandidate, classifyPathRejection, classifyReviewedCandidate, repairEvidenceIssues, type AttemptClassification, type AttemptDisposition } from "./repair-gate.js";
 import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "./approval-gate.js";
-import { AuditLedger } from "./audit-ledger.js";
+import { AuditLedger, readLedger } from "./audit-ledger.js";
+import { MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters, type PreservedCandidate } from "./environment-recovery.js";
+import { loadHarnessRemediations, reverifyRemediations, type HarnessRemediation } from "./phase5/harness-remediations.js";
 import { buildChangePackage, type ChangePackage } from "./change-package.js";
 import { reviewChange, type ChangeReview } from "./change-review.js";
 import { buildContextRecord, executorGoalFor, type ContextRecord } from "./context-builder.js";
@@ -49,6 +52,11 @@ export interface RunWorkOrderOptions {
   readonly stagedValidation?: boolean;
   /** Resource check before the run and before the full regression; BUNTY defaults to measuring this machine. */
   readonly resourceProbe?: ResourceProbe;
+  /**
+   * ENVIRONMENT_RECOVERY (DEC-036): verify the preserved candidate of a work order whose verification was interrupted,
+   * at its original base revision, with no new patch and no coding-model call unless the result proves a repairable defect.
+   */
+  readonly reverify?: boolean;
 }
 
 export interface WorkOrderProposal {
@@ -150,6 +158,40 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     return finish({ stopReason: "requester not authorized" });
   }
 
+  let preserved: PreservedCandidate | undefined;
+  const counters = workOrderCounters(options.reverify ? readLedger(ledger.path) : []);
+  if (options.reverify) {
+    let remediations: readonly HarnessRemediation[];
+    try {
+      remediations = reverifyRemediations(loadHarnessRemediations(root));
+    } catch (error) {
+      ledger.append("REVERIFY_REFUSED", { WORK_ID: order.WORK_ID }, { reason: `remediation registry unreadable: ${(error as Error).message}`, modelCalls: 0 });
+      return finish({ stopReason: `REVERIFY_REFUSED: remediation registry unreadable` });
+    }
+    const found = preservedCandidateFor({ workId: order.WORK_ID, status: order.STATUS, entries: readLedger(ledger.path), remediations, commandTimeoutMs: project.profile.commandTimeoutMs });
+    if ("reason" in found) {
+      ledger.append("REVERIFY_REFUSED", { WORK_ID: order.WORK_ID }, { reason: found.reason, modelCalls: 0 });
+      return finish({ stopReason: `REVERIFY_REFUSED: ${found.reason}` });
+    }
+    const limit =
+      counters.ENVIRONMENT_RECOVERY_COUNT >= MAX_ENVIRONMENT_RECOVERIES
+        ? { code: "ENVIRONMENT_RECOVERY_EXHAUSTED", reason: `ENVIRONMENT_RECOVERY_EXHAUSTED: ${counters.ENVIRONMENT_RECOVERY_COUNT} of ${MAX_ENVIRONMENT_RECOVERIES} environment recoveries used` }
+        : counters.VERIFICATION_RUN_COUNT >= order.TOOL_BUDGET.maxVerificationRuns
+          ? { code: "VERIFICATION_RUN_LIMIT", reason: `VERIFICATION_RUN_LIMIT: ${counters.VERIFICATION_RUN_COUNT} of ${order.TOOL_BUDGET.maxVerificationRuns} verification runs used` }
+          : undefined;
+    if (limit) {
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: found.changePackage.PATCH_ID }, { reason: limit.reason, disposition: "HUMAN_DECISION", code: limit.code, counters, modelCalls: 0 });
+      return finish({ stopReason: limit.reason, disposition: "HUMAN_DECISION" });
+    }
+    if (!existsSync(worktreePathFor(root, found.runId))) {
+      const reason = `the worktree of ${found.changePackage.PATCH_ID} no longer exists; the candidate cannot be re-verified in place.`;
+      ledger.append("REVERIFY_REFUSED", { WORK_ID: order.WORK_ID }, { reason, modelCalls: 0 });
+      return finish({ stopReason: `REVERIFY_REFUSED: ${reason}` });
+    }
+    preserved = found;
+    attempts = createAttemptLedger(order, { repairs: counters.REPAIR_COUNT, modelCalls: counters.MODEL_CALLS });
+  }
+
   const staged = project.id === "PRJ-PHASE1000" || options.stagedValidation === true;
   const probe = options.resourceProbe ?? (project.id === "PRJ-PHASE1000" ? systemResourceProbe(root, project.profile.sandbox.memory) : undefined);
   const resourcesBlocked = async (stage: string): Promise<ResourcePreflight | undefined> => {
@@ -165,7 +207,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   if (blockedBeforeRun) return finish({ stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRun.issues.join("; ")}`, environmentBlocked: true });
 
   const baseline = await ensureProjectRepository(project);
-  const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
+  const index = await buildRepositoryIndex(project.repository, preserved?.changePackage.BASE_REVISION ?? baseline.headCommit);
   writeRepositoryIndex(root, index);
   const closure = protectedDependencyClosure(index);
   let grant: ScopeGrant | undefined;
@@ -187,6 +229,10 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   if (sliceIssues.length > 0) {
     ledger.append("WORK_REFUSED", { WORK_ID: order.WORK_ID }, { reason: "SLICE_DEPENDENCY_UNMET", issues: sliceIssues });
     return finish({ revision: index.revision, stopReason: `SLICE_DEPENDENCY_UNMET: ${sliceIssues.join(" ")}` });
+  }
+  if (preserved) {
+    ledger.append("ENVIRONMENT_RECOVERY_STARTED", { WORK_ID: order.WORK_ID, PATCH_ID: preserved.changePackage.PATCH_ID, ...(preserved.priorIncidentId ? { INCIDENT_ID: preserved.priorIncidentId as BuntyId<"INC"> } : {}) }, { code: preserved.code, PATCH_ID: preserved.changePackage.PATCH_ID, baseRevision: preserved.changePackage.BASE_REVISION, priorTestRunId: preserved.priorTestRunId ?? null, remediationId: preserved.remediationId ?? null, interruption: preserved.interruption ?? null, counters, modelCalls: 0 });
+    order = transitionWorkOrder(order, "READY");
   }
   if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure, grant);
   if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);
@@ -235,10 +281,87 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     return finish({ revision: index.revision, context, stopReason: reason });
   }
   const { model: suppliedModel, modelFactory, validation: _callerValidation, ...otherDeps } = options.executorDeps ?? {};
-  const codingModel = suppliedModel ?? modelFactory?.();
+  let codingModel = suppliedModel;
+  let modelBuilt = suppliedModel !== undefined;
+  const modelForAttempt = () => {
+    if (!modelBuilt) {
+      codingModel = modelFactory?.();
+      modelBuilt = true;
+    }
+    return codingModel;
+  };
   let lastFeedback: string[] = [];
   let repairCandidate: CandidateRepair | undefined;
   let latest: { boundary?: BoundaryResult; changePackage?: ChangePackage; patch?: string; verification?: VerificationResult; review?: ChangeReview; worktree?: string } = {};
+  let verificationRuns = counters.VERIFICATION_RUN_COUNT;
+
+  type Reviewed = { readonly stop: WorkOrderRun } | { readonly stop?: undefined; readonly verification: VerificationResult; readonly review: ChangeReview };
+  const verifyAndReview = async (worktree: string, changePackage: ChangePackage, patch: string, boundary: BoundaryResult, spent: { readonly modelCalls: number; readonly executorRetries: number }): Promise<Reviewed> => {
+    const blockedBeforeRegression = await resourcesBlocked("STAGE_4");
+    if (blockedBeforeRegression) {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `${ENVIRONMENT_RESOURCE_BLOCKED} before the full regression; the patch is neither passed nor failed`, ...(preserved ? { disposition: "ENVIRONMENT_RECOVERY", code: preserved.code } : {}) });
+      return { stop: finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true, disposition: "ENVIRONMENT_RECOVERY" }) };
+    }
+    if (verificationRuns >= order.TOOL_BUDGET.maxVerificationRuns) {
+      const reason = `VERIFICATION_RUN_LIMIT: ${verificationRuns} of ${order.TOOL_BUDGET.maxVerificationRuns} verification runs used`;
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason, disposition: "HUMAN_DECISION", code: "VERIFICATION_RUN_LIMIT" });
+      return { stop: finish({ boundary, changePackage, revision: index.revision, context, stopReason: reason, disposition: "HUMAN_DECISION" }) };
+    }
+    verificationRuns += 1;
+    const verificationSandbox = options.verificationSandbox ?? sharedSandbox;
+    const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(verificationSandbox ? { sandbox: verificationSandbox } : {}), ...(stagedVerification ? { staged: stagedVerification } : {}) });
+    ledger.append("VERIFIED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID }, verification);
+    const review = reviewChange({ order, project, changePackage, patch, boundary, verification, index });
+    ledger.append("REVIEWED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID, REVIEW_ID: review.REVIEW_ID }, review);
+    latest = { boundary, changePackage, patch, verification, review, worktree };
+    if (review.verdict !== "PASS") return { verification, review };
+    order = transitionWorkOrder(order, "PROPOSED");
+    const proposal: WorkOrderProposal = { order, projectRepository: project.repository, worktree, implementer, tenantId, changePackage, review, verification, patchPath: changePackage.patchPath ?? "" };
+    const path = proposalPath(root, order.WORK_ID);
+    mkdirSync(join(root, "artifacts", "self-dev", order.WORK_ID), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`, "utf8");
+    ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path });
+    attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: spent.modelCalls, executorRetries: spent.executorRetries });
+    return { stop: finish({ ...latest, revision: index.revision, context, proposalPath: path, stopReason: "PROPOSED: awaiting a human decision" }) };
+  };
+  const failuresOf = (verification: VerificationResult, review: ChangeReview) => [
+    ...verification.checks.flatMap((check) => (check.failingTests ?? []).map((name) => ({ name, file: check.name }))),
+    ...review.checks.filter((check) => !check.passed).map((check) => ({ name: `${check.id}: ${check.detail}` })),
+  ];
+  const reviewFeedback = (attemptNumber: number, review: ChangeReview) => `Previous attempt ${attemptNumber} was not accepted by BUNTY's review: ${review.checks.filter((check) => !check.passed).map((check) => `${check.id} (${check.detail.slice(0, 200)})`).join("; ")}`;
+
+  if (preserved) {
+    const worktree = worktreePathFor(root, preserved.runId);
+    const changes = await collectWorktreeChanges(worktree, index.revision);
+    const boundary = checkChangeBoundary(changes.entries, changes.addedLines, closure, grant);
+    ledger.append("BOUNDARY_CHECKED", { WORK_ID: order.WORK_ID }, boundary);
+    const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure, grant);
+    ledger.append("APPROVED_PATHS_CHECKED", { WORK_ID: order.WORK_ID }, approvedPaths);
+    const packaged = await buildChangePackage({ worktree, baseRevision: index.revision, branch: preserved.changePackage.BRANCH, workId: order.WORK_ID });
+    const refusal =
+      boundary.decision === "DENY" ? "PROTECTED_BOUNDARY"
+      : approvedPaths.decision === "DENY" ? "UNAPPROVED_PATH"
+      : packaged.status !== "PACKAGED" ? packaged.status
+      : packaged.changePackage.patchSha256 !== preserved.changePackage.patchSha256 ? "CANDIDATE_CHANGED"
+      : undefined;
+    if (refusal || packaged.status !== "PACKAGED") {
+      const reason = `${refusal ?? "CANDIDATE_CHANGED"}: the preserved candidate ${preserved.changePackage.PATCH_ID} is not the patch that was interrupted; it is not re-verified`;
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: preserved.changePackage.PATCH_ID }, { reason, disposition: "POLICY_BLOCK", code: refusal ?? "CANDIDATE_CHANGED", modelCalls: 0 });
+      return finish({ boundary, revision: index.revision, context, stopReason: reason, disposition: "POLICY_BLOCK" });
+    }
+    const changePackage: ChangePackage = { ...packaged.changePackage, ...(preserved.changePackage.patchPath ? { patchPath: preserved.changePackage.patchPath } : {}) };
+    ledger.append("CANDIDATE_PRESERVED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { PATCH_ID: changePackage.PATCH_ID, patchSha256: changePackage.patchSha256, baseRevision: index.revision, branch: changePackage.BRANCH, runId: preserved.runId, newPatch: false, modelCalls: 0 });
+    const outcome = await verifyAndReview(worktree, changePackage, packaged.patch, boundary, { modelCalls: 0, executorRetries: 0 });
+    if (outcome.stop) return outcome.stop;
+    const { verification, review } = outcome;
+    const gate = classifyReviewedCandidate({ verification, review });
+    if (gate.evidence) repairCandidate = { files: candidateFiles(worktree, changePackage), evidence: [gate.evidence.REPAIR_REASON, ...gate.evidence.EVIDENCE] };
+    lastFeedback = [reviewFeedback(attempts.attempts.length + 1, review)];
+    attempts = recordAttempt(attempts, { executorOutcome: review.verdict === "REJECT" ? "REQUIRES_REVIEW" : "PARTIAL", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(packaged.patch), failureSignatures: signaturesOf(failuresOf(verification, review)), rootCause: review.checks.find((check) => !check.passed)?.detail ?? "review did not pass", boundaryDenied: false, modelCalls: 0, executorRetries: 0, ...classified(gate) });
+  }
 
   for (;;) {
     const previous = attempts.attempts.at(-1);
@@ -260,11 +383,12 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     }
     const seed = stableEvidenceHash(`${order.WORK_ID}:${attemptNumber}:${options.now?.() ?? new Date().toISOString()}`);
     const runId = createBuntyId("RUN", `SD${seed}`);
-    const usedCalls = attempts.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
+    const usedCalls = modelCallsUsed(attempts);
     const limits = executorBudgetFor(order, used + (previous ? 1 : 0));
     const repairOf = repairCandidate;
     repairCandidate = undefined;
-    const guard = codingModel ? new PathEnforcingModelAdapter(codingModel, order, closure, grant) : undefined;
+    const model = modelForAttempt();
+    const guard = model ? new PathEnforcingModelAdapter(model, order, closure, grant) : undefined;
     const result = await runEngineeringMission(
       {
         principal: implementer,
@@ -327,34 +451,11 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const { changePackage, patch } = packaged;
     ledger.append("PATCH_CREATED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, changePackage);
 
-    const blockedBeforeRegression = await resourcesBlocked("STAGE_4");
-    if (blockedBeforeRegression) {
-      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
-      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `${ENVIRONMENT_RESOURCE_BLOCKED} before the full regression; the patch is neither passed nor failed` });
-      return finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true, disposition: "ENVIRONMENT_RECOVERY" });
-    }
-    const verificationSandbox = options.verificationSandbox ?? sharedSandbox;
-    const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(verificationSandbox ? { sandbox: verificationSandbox } : {}), ...(stagedVerification ? { staged: stagedVerification } : {}) });
-    ledger.append("VERIFIED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID }, verification);
-    const review = reviewChange({ order, project, changePackage, patch, boundary, verification, index });
-    ledger.append("REVIEWED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID, REVIEW_ID: review.REVIEW_ID }, review);
-    latest = { boundary, changePackage, patch, verification, review, worktree };
-
-    if (review.verdict === "PASS") {
-      order = transitionWorkOrder(order, "PROPOSED");
-      const proposal: WorkOrderProposal = { order, projectRepository: project.repository, worktree, implementer, tenantId, changePackage, review, verification, patchPath: changePackage.patchPath ?? "" };
-      const path = proposalPath(root, order.WORK_ID);
-      mkdirSync(join(root, "artifacts", "self-dev", order.WORK_ID), { recursive: true });
-      writeFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`, "utf8");
-      ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path });
-      attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries });
-      return finish({ ...latest, revision: index.revision, context, proposalPath: path, stopReason: "PROPOSED: awaiting a human decision" });
-    }
-    const failures = [
-      ...verification.checks.flatMap((check) => (check.failingTests ?? []).map((name) => ({ name, file: check.name }))),
-      ...review.checks.filter((check) => !check.passed).map((check) => ({ name: `${check.id}: ${check.detail}` })),
-    ];
-    lastFeedback = [`Previous attempt ${attemptNumber} was not accepted by BUNTY's review: ${review.checks.filter((check) => !check.passed).map((check) => `${check.id} (${check.detail.slice(0, 200)})`).join("; ")}`];
+    const outcome = await verifyAndReview(worktree, changePackage, patch, boundary, { modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries });
+    if (outcome.stop) return outcome.stop;
+    const { verification, review } = outcome;
+    const failures = failuresOf(verification, review);
+    lastFeedback = [reviewFeedback(attemptNumber, review)];
     const reviewOutcome = review.verdict === "REJECT" ? "REQUIRES_REVIEW" : result.outcome === "VERIFIED" ? "PARTIAL" : result.outcome;
     const gate = classifyReviewedCandidate({ result, verification, review });
     if (gate.evidence) repairCandidate = { files: candidateFiles(worktree, changePackage), evidence: [gate.evidence.REPAIR_REASON, ...gate.evidence.EVIDENCE] };

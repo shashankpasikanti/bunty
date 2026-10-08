@@ -182,6 +182,9 @@ function fakeOps(root: string, closure: ReadonlyMap<string, string>, options: Fa
       ]);
       return { status: "PROPOSED", stopReason: "Proposed for human review.", modelCalls: 2, environmentBlocked: false };
     },
+    reverify: async () => {
+      throw new Error("re-verification is not reached in these tests");
+    },
     probeParent: async () => {
       calls.push("probe");
       return options.probe ?? { revision: HEAD, isIntegrated: (commit) => integrated.has(commit), attestation: { valid: true, fullRegression: true, security: true, detail: "ATTEST-P5E" }, deliverable: { passing: AC_IDS.map((id) => `${id} lifecycle behaviour`), failing: [], detail: "10/10 passing" } };
@@ -306,7 +309,8 @@ describe("P5 autonomous run controller (DEC-034)", () => {
     assert.equal(recoveryFor("MISSION_TOO_LARGE"), "SLICE");
     assert.equal(recoveryFor("ENVIRONMENT_RESOURCE_BLOCKED"), "CHECKPOINT_AND_EXIT");
     for (const unsafe of ["PATCH_SCOPE_VIOLATION", "TEST_FAILED", "SECURITY_EVENT", "PROTECTED_PATH", "UNEXPECTED_ERROR"]) assert.equal(recoveryFor(unsafe), "HUMAN", unsafe);
-    assert.ok(Object.values(SAFE_RECOVERY_POLICY).every((rule) => ["ATTEST", "SLICE", "SYNC", "WAIT", "CHECKPOINT_AND_EXIT"].includes(rule.action)));
+    assert.ok(Object.values(SAFE_RECOVERY_POLICY).every((rule) => ["ATTEST", "SLICE", "SYNC", "WAIT", "CHECKPOINT_AND_EXIT", "REVERIFY"].includes(rule.action)));
+    assert.deepEqual(Object.entries(SAFE_RECOVERY_POLICY).filter(([, rule]) => rule.action === "REVERIFY").map(([code]) => code).sort(), ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"]);
   });
 
   it("5. a failing attestation stops safely for a human, with nothing planned or run", async () => {

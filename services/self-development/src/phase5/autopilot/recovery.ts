@@ -10,7 +10,7 @@ import type { AutopilotIncidentRef, AutopilotStage, RetryState } from "./checkpo
  * project's incident registry, and allows automatic recovery only for an explicit allow-list. Anti-thrashing: the same
  * failure signature with no new evidence is never retried, and every recovery spends a bounded budget.
  */
-export type RecoveryAction = "ATTEST" | "SLICE" | "SYNC" | "WAIT" | "CHECKPOINT_AND_EXIT" | "HUMAN";
+export type RecoveryAction = "ATTEST" | "SLICE" | "SYNC" | "WAIT" | "CHECKPOINT_AND_EXIT" | "REVERIFY" | "HUMAN";
 
 export interface RecoveryRule {
   readonly action: Exclude<RecoveryAction, "HUMAN">;
@@ -27,6 +27,9 @@ export const SAFE_RECOVERY_POLICY: Readonly<Record<string, RecoveryRule>> = {
   WAITING_FOR_INTEGRATION: { action: "WAIT", explanation: "An accepted slice is not merged into the main branch yet; merging stays a human action." },
   STALE_PROJECT_STATE: { action: "SYNC", explanation: "Mission state lags the engine's own evidence; it is synchronised from the work-order ledgers." },
   STALE_PENDING_APPROVAL: { action: "SYNC", explanation: "The recorded pending gate no longer matches the evidence; it is synchronised from the work-order ledgers." },
+  HOST_SUSPENDED: { action: "REVERIFY", explanation: "The host was suspended while the candidate was being verified; the same preserved patch is verified again with no model call (DEC-036)." },
+  VERIFICATION_INTERRUPTED: { action: "REVERIFY", explanation: "Verification was interrupted before it produced a result; the same preserved patch is verified again with no model call (DEC-036)." },
+  VERIFICATION_NOT_RUN: { action: "REVERIFY", explanation: "A required check never started; the same preserved patch is verified again with no model call (DEC-036)." },
 };
 
 export function recoveryFor(code: string): RecoveryAction {
@@ -50,6 +53,12 @@ export const AUTOPILOT_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: Fa
   PREFLIGHT_HUMAN_DECISION: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
   PREFLIGHT_POLICY_BLOCKED: { CLASS: "POLICY_DENIAL", LAYER: "POLICY" },
   RUN_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "ORCHESTRATOR" },
+  HOST_SUSPENDED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  VERIFICATION_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "SANDBOX" },
+  VERIFICATION_NOT_RUN: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
+  ENVIRONMENT_RECOVERY_EXHAUSTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  ENVIRONMENT_RECOVERY_REFUSED: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  VERIFICATION_RUN_LIMIT: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
   CHECKPOINT_TAMPERED: { CLASS: "SECURITY_EVENT", LAYER: "STORAGE" },
   CHECKPOINT_MISMATCH: { CLASS: "CONTRACT_DEFECT", LAYER: "STORAGE" },
   CHECKPOINT_NOT_PORTABLE: { CLASS: "CONFIGURATION", LAYER: "STORAGE" },

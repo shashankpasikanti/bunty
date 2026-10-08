@@ -8,8 +8,11 @@ import type { AttemptDisposition } from "../../repair-gate.js";
 import type { WorkOrder, WorkOrderStatus } from "../../work-order.js";
 import {
   continueMission,
+  environmentRecoveryEligibility,
   findMissionWorkOrders,
   linkMissionWork,
+  pendingEnvironmentRecovery,
+  recordEnvironmentRecovery,
   refuse,
   retryBlockedSlice,
   sliceRetryEligibility,
@@ -71,6 +74,8 @@ export interface AutopilotOps {
   attest(): Promise<AttestResult>;
   plan(input: SelfDevInput): Promise<PlanResult>;
   run(workId: string): Promise<RunResult>;
+  /** DEC-036: verifies the preserved candidate of an environment-interrupted work order again; no new patch, no model call. */
+  reverify(workId: string): Promise<RunResult>;
   probeParent(mission: Mission): Promise<ParentVerificationProbe>;
 }
 
@@ -139,6 +144,8 @@ class AutopilotRun {
   modelCalls = 0;
   /** Set by a SLICE_RETRY: the replacement work order is planned and linked, then the run stops before executing it. */
   private stopBeforeRun = false;
+  /** Set once this run re-verified a preserved candidate; a second interruption in the same run stops instead of looping. */
+  private environmentRecovered = false;
   private lastIncident: AutopilotIncidentRef | undefined;
 
   constructor(
@@ -251,6 +258,10 @@ class AutopilotRun {
         return this.stop("HUMAN_GATE", "MISSION_APPROVAL", say.approvalGate(mission.MISSION_ID), say.approvalGate(mission.MISSION_ID));
       case "BLOCKED":
       case "CHECKPOINTED":
+        if (mission.STATUS === "BLOCKED") {
+          const recovered = this.recoverEnvironment(mission);
+          if (recovered) return recovered;
+        }
         if (mission.STATUS === "BLOCKED" && mission.SLICE_PLAN) {
           const retried = this.retryHarnessBlockedSlice(mission);
           if (retried) return retried;
@@ -292,6 +303,62 @@ class AutopilotRun {
     return "CONTINUE";
   }
 
+  /**
+   * DEC-036: a mission blocked because the environment interrupted verification (not because the change failed) resumes
+   * with the same work order and preserved patch, under the autopilot's human identity, as a recorded ENVIRONMENT_RECOVERY.
+   * Bounded per work order; a repeat inside one run stops with the work saved.
+   */
+  private recoverEnvironment(mission: Mission): StepResult | undefined {
+    const eligible = environmentRecoveryEligibility(this.root, mission);
+    if ("reason" in eligible) {
+      if (eligible.exhausted) {
+        this.say(say.environmentRepeated());
+        return this.fail({ stage: "RECOVERY", code: "ENVIRONMENT_RECOVERY_EXHAUSTED", detail: eligible.reason, evidenceKey: sha([mission.MISSION_ID, "ENVIRONMENT_RECOVERY_EXHAUSTED", eligible.reason]), gate: "HUMAN_DECISION" });
+      }
+      this.evidence.push(`ENVIRONMENT_RECOVERY: not eligible: ${eligible.reason}`);
+      return undefined;
+    }
+    if (this.environmentRecovered) {
+      this.evidence.push(`ENVIRONMENT_RECOVERY: ${eligible.workId} was interrupted again in this run (${eligible.code})`);
+      return this.stop("ENVIRONMENT_BLOCKED", null, AUTOPILOT_RUN_COMMAND, say.environmentRepeated());
+    }
+    this.stage("RECOVERY", {}, "ENVIRONMENT_RECOVERY");
+    this.actions.push("ENVIRONMENT_RECOVERY");
+    const recorded = recordEnvironmentRecovery(this.mctx, mission.MISSION_ID, this.actor);
+    if (recorded.kind === "REFUSED") return this.refused(recorded, "RECOVERY");
+    this.stage("RECOVERY", { ...this.syncFromState("state" in recorded ? recorded.state : undefined), CURRENT_SLICE: eligible.sliceId ?? this.checkpoint.CURRENT_SLICE, CURRENT_WORK_ID: eligible.workId }, "ENVIRONMENT_RECOVERY_RECORDED");
+    this.evidence.push(`ENVIRONMENT_RECOVERY: ${eligible.workId} ${eligible.patchId} (${eligible.code}${eligible.remediationId ? `, ${eligible.remediationId}` : ""}; recovery ${eligible.recoveriesUsed + 1})`, `PRESERVED_PATCH: ${eligible.patchId}`);
+    return "CONTINUE";
+  }
+
+  /** Re-verifies the preserved candidate after a resource preflight. The engine refuses anything but the same patch. */
+  private async reverify(workId: string, patchId: string, code: string): Promise<StepResult> {
+    if (this.environmentRecovered) return this.stop("ENVIRONMENT_BLOCKED", null, AUTOPILOT_RUN_COMMAND, say.environmentRepeated());
+    this.stage("PREFLIGHT");
+    const resources = await this.ops.resources("AUTOPILOT");
+    if (resources.status !== "OK") {
+      this.evidence.push(`ENVIRONMENT_RESOURCE_BLOCKED: ${resources.issues.join(" ")}`);
+      return this.stop("ENVIRONMENT_BLOCKED", null, "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint.", say.environmentBlocked());
+    }
+    this.say(say.reverifyingAfter(code));
+    this.environmentRecovered = true;
+    this.stage("RUN", { CURRENT_WORK_ID: workId }, "REVERIFY_STARTED");
+    this.actions.push("REVERIFY");
+    const run = await this.ops.reverify(workId);
+    this.modelCalls += run.modelCalls;
+    this.stage("RUN", {}, "REVERIFY_FINISHED");
+    this.evidence.push(`REVERIFY: ${workId} ${patchId} -> ${run.status} (${run.modelCalls} model calls)`);
+    if (run.stopReason.startsWith("REVERIFY_REFUSED")) return this.fail({ stage: "RUN", code: "ENVIRONMENT_RECOVERY_REFUSED", detail: run.stopReason, evidenceKey: sha([workId, patchId, run.stopReason]), gate: "HUMAN_DECISION", workId });
+    if (run.environmentBlocked) return this.stop("ENVIRONMENT_BLOCKED", null, "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint.", say.environmentBlocked());
+    this.say(say.runFinished(run.status, run.modelCalls));
+    if (run.disposition) {
+      this.evidence.push(`DISPOSITION: ${run.disposition}`);
+      this.say(say.disposition(run.disposition));
+    }
+    const synced = await this.syncNow();
+    return "outcome" in synced ? synced : "CONTINUE";
+  }
+
   private async unslicedVerifying(mission: Mission, state: MissionState): Promise<StepResult> {
     if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
     return this.syncThenContinue(mission.STATUS);
@@ -331,7 +398,7 @@ class AutopilotRun {
     const active = activeWorkIds(mission);
     const latest = active.at(-1);
     const latestState = latest ? workStateOf(this.root)(latest) : undefined;
-    if (latest && latestState && LIVE_WORK.includes(latestState.status)) return this.handleWork(mission, latest, null);
+    if (latest && latestState && (LIVE_WORK.includes(latestState.status) || pendingEnvironmentRecovery(this.root, mission)?.WORK_ID === latest)) return this.handleWork(mission, latest, null);
     const prepared = await this.prepare(mission);
     if ("outcome" in prepared) return prepared;
     if (prepared.compiled.status === "SLICED") {
@@ -516,6 +583,11 @@ class AutopilotRun {
         const synced = await this.syncNow();
         if ("outcome" in synced) return synced;
         return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
+      }
+      case "HUMAN_REVIEW_REQUIRED": {
+        const pending = pendingEnvironmentRecovery(this.root, mission);
+        if (pending?.WORK_ID === workId) return this.reverify(workId, pending.PATCH_ID, pending.CODE);
+        return this.syncThenContinue(mission.STATUS);
       }
       default:
         return this.syncThenContinue(mission.STATUS);

@@ -8,10 +8,11 @@ import { scopeViolation } from "../protected-boundary.js";
 import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorization.js";
 import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
+import { environmentHaltCode, preservedCandidateFor, workOrderCounters } from "../environment-recovery.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
-import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, type HarnessRemediation } from "./harness-remediations.js";
-import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, retrySliceAfterHarnessDefect, transitionMission, validateMission, type ExecutionPath, type HarnessRetriedWork, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
+import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, reverifyRemediations, type HarnessRemediation } from "./harness-remediations.js";
+import { MAX_MISSION_ENVIRONMENT_RECOVERIES, MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, resumeAfterEnvironmentInterruption, retrySliceAfterHarnessDefect, transitionMission, validateMission, type EnvironmentRecovery, type ExecutionPath, type HarnessRetriedWork, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 
@@ -550,7 +551,7 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
     order,
     runIds,
     commit: commitId ? { COMMIT_ID: commitId, BRANCH: approvedData?.acceptedBranch ?? null } : null,
-    haltCode: harnessHaltCode(entries) ?? halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
+    haltCode: environmentHaltCode(entries) ?? harnessHaltCode(entries) ?? halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
     verified: entries.some((entry) => entry.event === "VERIFIED"),
     approver: typeof approvedData?.approverUserId === "string" ? approvedData.approverUserId : null,
   };
@@ -676,12 +677,18 @@ export function syncMission(context: ControllerContext, gate: SliceGate = {}): C
   const incidents: BuntyId<"INC">[] = [...mission.INCIDENT_IDS];
   const started = statuses.some((status) => !["DRAFT", "READY"].includes(status));
   if (started && updated.STATUS === "APPROVED") updated = stepTo(updated, ["RUNNING"], "Self-development run in progress.");
-  const stopped = evidence.find((item) => item.order.STATUS === "REJECTED" || item.order.STATUS === "HUMAN_REVIEW_REQUIRED");
-  if (stopped && ["RUNNING", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
+  const recovering = pendingEnvironmentRecovery(context.root, mission);
+  const stopped = evidence.find((item) => (item.order.STATUS === "REJECTED" || item.order.STATUS === "HUMAN_REVIEW_REQUIRED") && item.order.WORK_ID !== recovering?.WORK_ID);
+  if (recovering && !stopped) {
+    const action = `Re-verify the preserved candidate ${recovering.PATCH_ID} of ${recovering.WORK_ID} (no model call): node scripts/bunty.mjs autopilot --as USR-<HUMAN> --project PRJ-BUNTY`;
+    updated = { ...updated, NEXT_ACTION: action };
+    pending = { GATE: "WORK_ORDER_RUN", REF: recovering.WORK_ID, ACTION: action };
+  } else if (stopped && ["RUNNING", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
     const code = stopped.order.STATUS === "REJECTED" ? "WORK_REJECTED" : stopped.haltCode ?? "UNKNOWN";
+    const recoveries = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === stopped.order.WORK_ID).length;
     const record = buildFailureRecord({
       projectId: mission.PROJECT_ID,
-      sourceKey: `MISSION:${mission.MISSION_ID}:${stopped.order.WORK_ID}:${stopped.order.STATUS}`,
+      sourceKey: `MISSION:${mission.MISSION_ID}:${stopped.order.WORK_ID}:${stopped.order.STATUS}${recoveries > 0 ? `:AFTER_ENVIRONMENT_RECOVERY_${recoveries}` : ""}`,
       code,
       summary: `${stopped.order.WORK_ID} stopped at ${stopped.order.STATUS} (${code}).`,
       evidence: [`artifacts/self-dev/${stopped.order.WORK_ID}/ledger.jsonl`],
@@ -950,6 +957,124 @@ export function retryBlockedSlice(context: ControllerContext, missionId: string 
     { ...state, CURRENT_MISSION: resumed, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: mission.MISSION_ID, ACTION: nextAction }, BLOCKERS: [] },
     { WORK_ID: eligible.workId },
     { decision: "DEC-035", humanDecision: "SLICE_RETRY", decidedBy: actor.actor, remediation: eligible.remediation.REMEDIATION_ID, superseded: retried, approvalKept: mission.APPROVED_BY, scopeHash: mission.SCOPE_HASH, modelCalls: 0 },
+  );
+  return { kind: "RESUMED", mission: resumed, state: next };
+}
+
+/**
+ * A recorded environment recovery whose re-verification has not run yet: the work order's ledger holds fewer recoveries
+ * that reached verification. A recovery stopped by the resource preflight before verifying stays pending.
+ */
+export function pendingEnvironmentRecovery(root: string, mission: Pick<Mission, "ENVIRONMENT_RECOVERIES">): EnvironmentRecovery | undefined {
+  const recoveries = mission.ENVIRONMENT_RECOVERIES ?? [];
+  const latest = recoveries.at(-1);
+  if (!latest) return undefined;
+  const recorded = recoveries.filter((item) => item.WORK_ID === latest.WORK_ID).length;
+  return workOrderCounters(readLedger(ledgerPath(root, latest.WORK_ID))).ENVIRONMENT_RECOVERY_COUNT < recorded ? latest : undefined;
+}
+
+export interface EnvironmentRecoveryFacts {
+  readonly workId: BuntyId<"WORK">;
+  readonly sliceId: BuntyId<"SLC"> | null;
+  readonly patchId: string;
+  readonly code: string;
+  readonly remediationId: string | null;
+  readonly priorIncidentId: BuntyId<"INC"> | null;
+  readonly recoveriesUsed: number;
+  readonly anySliceAccepted: boolean;
+}
+
+/**
+ * Why the blocked mission's work order cannot be re-verified, or the facts an ENVIRONMENT_RECOVERY records (DEC-036).
+ * `exhausted` marks a work order that already used every environment recovery: a human decides from there.
+ */
+export function environmentRecoveryEligibility(root: string, mission: Mission): EnvironmentRecoveryFacts | { readonly reason: string; readonly exhausted?: true } {
+  if (mission.STATUS !== "BLOCKED") return { reason: `Mission ${mission.MISSION_ID} is ${mission.STATUS}, not BLOCKED.` };
+  const stateOf = workStateOf(root);
+  const slice = mission.SLICE_PLAN?.SLICES.find((item) => item.WORK_ID !== undefined && stateOf(item.WORK_ID)?.status !== "ACCEPTED");
+  const workId = mission.SLICE_PLAN ? slice?.WORK_ID : activeWorkIds(mission).at(-1);
+  if (!workId) return { reason: "No linked work order stopped the mission." };
+  const evidence = readWorkOrderEvidence(root, workId);
+  if ("error" in evidence) return { reason: evidence.error };
+  const project = engineeringProjects(root).find((item) => item.id === evidence.order.PROJECT_ID);
+  if (!project) return { reason: `${evidence.order.PROJECT_ID} is not a registered engineering project.` };
+  let remediations: readonly HarnessRemediation[];
+  try {
+    remediations = reverifyRemediations(loadHarnessRemediations(root));
+  } catch (error) {
+    return { reason: (error as Error).message };
+  }
+  const entries = readLedger(ledgerPath(root, workId));
+  const candidate = preservedCandidateFor({ workId, status: evidence.order.STATUS, entries, remediations, commandTimeoutMs: project.profile.commandTimeoutMs });
+  if ("reason" in candidate) return candidate;
+  const used = Math.max((mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === workId).length, workOrderCounters(entries).ENVIRONMENT_RECOVERY_COUNT);
+  if (used >= MAX_MISSION_ENVIRONMENT_RECOVERIES) return { reason: `${workId} already used ${used} of ${MAX_MISSION_ENVIRONMENT_RECOVERIES} environment recoveries; a human decides.`, exhausted: true };
+  const priorIncidentId = (candidate.priorIncidentId as BuntyId<"INC"> | undefined) ?? mission.INCIDENT_IDS.at(-1) ?? null;
+  return {
+    workId,
+    sliceId: slice?.SLICE_ID ?? null,
+    patchId: candidate.changePackage.PATCH_ID,
+    code: candidate.code,
+    remediationId: candidate.remediationId ?? null,
+    priorIncidentId,
+    recoveriesUsed: used,
+    anySliceAccepted: mission.SLICE_PLAN?.SLICES.some((item) => item.WORK_ID !== undefined && stateOf(item.WORK_ID)?.status === "ACCEPTED") ?? false,
+  };
+}
+
+/**
+ * DEC-036 ENVIRONMENT_RECOVERY. A human (the autopilot's `--as USR`) resumes a mission whose work order was stopped by the
+ * environment, not by the change. A new PROVEN incident links to the historical one; the historical incident, the work
+ * order, its ledger and its patch are untouched. Nothing is run here: the next step re-verifies the same patch.
+ */
+export function recordEnvironmentRecovery(context: ControllerContext, missionId: string | undefined, actor: HumanActor): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const denied = humanCheck(context, actor, mission.MISSION_ID);
+  if (denied) return denied;
+  const eligible = environmentRecoveryEligibility(context.root, mission);
+  if ("reason" in eligible) return refuse(context, "MISSION_STATE_MISMATCH", `ENVIRONMENT_RECOVERY refused: ${eligible.reason}`, { missionId: mission.MISSION_ID });
+  const registry = new IncidentRegistry(context.root, mission.PROJECT_ID, context.now);
+  const prior = eligible.priorIncidentId ? registry.failures().filter((item) => item.INCIDENT_ID === eligible.priorIncidentId).map((item) => item.ERROR_ID) : [];
+  const record = buildFailureRecord({
+    projectId: mission.PROJECT_ID,
+    sourceKey: `MISSION:${mission.MISSION_ID}:${eligible.workId}:ENVIRONMENT_RECOVERY:${eligible.recoveriesUsed + 1}`,
+    code: eligible.code,
+    summary: `${eligible.workId} verification of ${eligible.patchId} did not execute (${eligible.code}); the environment interrupted it, the change did not fail. The same patch is re-verified with no model call${eligible.priorIncidentId ? `; ${eligible.priorIncidentId} stays historical evidence` : ""}.`,
+    evidence: [`artifacts/self-dev/${eligible.workId}/ledger.jsonl`, ...(eligible.remediationId ? [HARNESS_REMEDIATIONS_PATH] : [])],
+    missionId: mission.MISSION_ID,
+    workId: eligible.workId,
+    rootCauseStatus: "PROVEN",
+    relatedFailures: prior,
+    ...(eligible.remediationId ? { remediationId: eligible.remediationId } : {}),
+    nextAction: `Re-verify ${eligible.patchId} of ${eligible.workId} (ENVIRONMENT_RECOVERY by ${actor.actor}); no model call unless the verified result proves a repairable defect.`,
+  });
+  registry.record(incidentEntry(record, record.SUMMARY));
+  const recovery: EnvironmentRecovery = {
+    WORK_ID: eligible.workId,
+    PATCH_ID: eligible.patchId,
+    CODE: eligible.code,
+    INCIDENT_ID: record.INCIDENT_ID,
+    ...(eligible.priorIncidentId ? { PRIOR_INCIDENT_ID: eligible.priorIncidentId } : {}),
+    ...(eligible.remediationId ? { REMEDIATION_ID: eligible.remediationId } : {}),
+    RECOVERED_BY: actor.actor as BuntyId<"USR">,
+    DECISION: "DEC-036",
+  };
+  const nextAction = `Re-verify the preserved candidate ${eligible.patchId} of ${eligible.workId} (no model call): node scripts/bunty.mjs autopilot --as USR-<HUMAN> --project PRJ-BUNTY`;
+  let resumed: Mission;
+  try {
+    resumed = resumeAfterEnvironmentInterruption(mission, recovery, { actor: actor.actor, anySliceAccepted: eligible.anySliceAccepted, nextAction });
+  } catch (error) {
+    return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID });
+  }
+  const issues = validateMission(resumed);
+  if (issues.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `ENVIRONMENT_RECOVERY refused by the mission contract: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  const next = store.commit(
+    "ENVIRONMENT_RECOVERY_RECORDED",
+    { ...state, CURRENT_MISSION: resumed, PENDING_APPROVAL: { GATE: "WORK_ORDER_RUN", REF: eligible.workId, ACTION: nextAction }, BLOCKERS: [] },
+    { WORK_ID: eligible.workId },
+    { decision: "DEC-036", humanDecision: "ENVIRONMENT_RECOVERY", decidedBy: actor.actor, recovery, approvalKept: mission.APPROVED_BY, scopeHash: mission.SCOPE_HASH, modelCalls: 0 },
   );
   return { kind: "RESUMED", mission: resumed, state: next };
 }

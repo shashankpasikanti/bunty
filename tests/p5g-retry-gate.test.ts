@@ -274,14 +274,17 @@ describe("DEC-035 retry accounting and limits", () => {
     assert.equal(featureMaxTokens(10), 8000);
     assert.equal(featureMaxTokens(150), 12000);
     assert.equal(featureMaxTokens(10_000), 16000);
-    assert.equal(EXECUTOR_RETRY_GATE_VERSION, 2);
+    assert.equal(EXECUTOR_RETRY_GATE_VERSION, 3);
   });
 
   it("the remediation registry and the p5g tests are protected paths", () => {
     assert.ok(protectedMatch("docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json"));
     assert.ok(protectedMatch("tests/p5g-retry-gate.test.ts"));
     const registry = loadHarnessRemediations(repoRoot);
-    assert.deepEqual(registry.map((item) => [item.REMEDIATION_ID, item.CODE, item.WORK_IDS]), [["REM-HARNESS-001", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE", ["WORK-7B438BEC206BE7AF0F"]]]);
+    assert.deepEqual(registry.map((item) => [item.REMEDIATION_ID, item.CODE, item.WORK_IDS]), [
+      ["REM-HARNESS-001", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE", ["WORK-7B438BEC206BE7AF0F"]],
+      ["REM-HARNESS-002", "HOST_SUSPENDED", ["WORK-43ED9B7229270BE4AA"]],
+    ]);
   });
 });
 
@@ -460,6 +463,9 @@ function fakeOps(root: string, closure: ReadonlyMap<string, string>, runLedger: 
       calls.push("run");
       writeOrder(root, readOrder(root, workId), "HUMAN_REVIEW_REQUIRED", runLedger(workId));
       return { status: "HUMAN_REVIEW_REQUIRED", stopReason: "executor reported BUDGET_EXHAUSTED on attempt 2", modelCalls: 5, environmentBlocked: false };
+    },
+    reverify: async () => {
+      throw new Error("re-verification is not reached in these tests");
     },
     probeParent: async () => {
       throw new Error("parent verification is not reached in these tests");

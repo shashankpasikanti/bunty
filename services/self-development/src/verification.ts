@@ -18,15 +18,25 @@ import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
 import { acceptanceMode, collectAcceptanceEvidence, describeAcceptanceFailures, worktreeReader, type AcceptanceEvidence } from "./acceptance-evidence.js";
 import { describeUnmatched, matchTestRequirements, type RequirementMatch, type TestRunNames } from "./test-identity.js";
+import { detectSuspension, startHeartbeat, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
 import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
 
 export type CheckName = "TYPECHECK" | "TEST" | "FULL_REGRESSION" | "SECURITY" | "WEB_BUILD" | "LINT" | "NAMED_TESTS" | "ACCEPTANCE_EVIDENCE";
-export type CheckStatus = "PASS" | "FAIL" | "SKIPPED_NOT_APPLICABLE" | "NOT_CONFIGURED";
+/**
+ * FAIL means the command executed and produced failing evidence. NOT_RUN means it never started; INTERRUPTED means the host
+ * or environment stopped it (DEC-036). Neither of the last two is a pass, and neither is a test failure.
+ */
+export type CheckStatus = "PASS" | "FAIL" | "NOT_RUN" | "INTERRUPTED" | "SKIPPED_NOT_APPLICABLE" | "NOT_CONFIGURED";
+export type NotRunReason = "RUNTIME_BUDGET_EXHAUSTED" | "PREVIOUS_STAGE_INTERRUPTED" | "HOST_SUSPENDED";
+
+export const UNEXECUTED_STATUSES: readonly CheckStatus[] = ["NOT_RUN", "INTERRUPTED"];
 
 export interface VerificationCheck {
   readonly name: CheckName;
   readonly status: CheckStatus;
+  readonly notRunReason?: NotRunReason;
+  readonly interruption?: InterruptionEvidence;
   readonly command?: string;
   readonly exitCode?: number | null;
   readonly timedOut?: boolean;
@@ -55,6 +65,8 @@ export interface VerificationResult {
   readonly fullRegression?: FullRegressionEvidence;
   /** Structured acceptance evidence: each behavioural AC bound to one test, each scope criterion proven by the diff. */
   readonly acceptance?: AcceptanceEvidence;
+  /** The first host or environment interruption observed during this verification (DEC-036). */
+  readonly interruption?: InterruptionEvidence;
   readonly passed: boolean;
 }
 
@@ -139,12 +151,23 @@ export interface VerifyOptions {
   readonly sandbox?: TestSandbox;
   readonly now?: () => number;
   readonly staged?: StagedVerification;
+  /** Process heartbeat for host-suspend detection; defaults to a real timer unless a test clock is injected. */
+  readonly heartbeat?: Heartbeat;
 }
 
 /**
  * BUNTY re-runs verification itself in the change worktree; the executor's own test claims are not used as proof.
  */
 export async function verifyChangePackage(options: VerifyOptions): Promise<VerificationResult> {
+  const heartbeat = options.heartbeat ?? (options.now ? { maxGapSince: () => 0, stop: () => undefined } : startHeartbeat());
+  try {
+    return await verifyWithHeartbeat(options, heartbeat);
+  } finally {
+    heartbeat.stop();
+  }
+}
+
+async function verifyWithHeartbeat(options: VerifyOptions, heartbeat: Heartbeat): Promise<VerificationResult> {
   const { worktree, project, order, changePackage } = options;
   const now = options.now ?? Date.now;
   const started = now();
@@ -155,13 +178,27 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   const checks: VerificationCheck[] = [];
   const testRuns: TestRunNames[] = [];
   const acceptanceRuns: TestRunNames[] = [];
+  let interruption: InterruptionEvidence | undefined;
+
+  const notRunReason = (): NotRunReason => (interruption?.CODE === "HOST_SUSPENDED" ? "HOST_SUSPENDED" : interruption ? "PREVIOUS_STAGE_INTERRUPTED" : "RUNTIME_BUDGET_EXHAUSTED");
+  const notRun = (name: CheckName, command?: string): VerificationCheck => {
+    const reason = notRunReason();
+    return { name, status: "NOT_RUN", ...(command ? { command } : {}), notRunReason: reason, detail: `not run: ${reason}` };
+  };
 
   const run = async (name: CheckName, command: readonly string[]): Promise<VerificationCheck> => {
     const violation = verificationCommandViolation(project, command);
     if (violation) return { name, status: "FAIL", command: command.join(" "), detail: `refused: ${violation}` };
     const remaining = deadline - now();
-    if (remaining <= 0) return { name, status: "FAIL", command: command.join(" "), detail: "TOOL_BUDGET runtime exhausted before this check" };
-    const result = await sandbox.run(worktree, command, Math.min(profile.commandTimeoutMs, remaining), profile.env);
+    if (remaining <= 0) return notRun(name, command.join(" "));
+    const timeoutMs = Math.min(profile.commandTimeoutMs, remaining);
+    const windowStart = now();
+    const result = await sandbox.run(worktree, command, timeoutMs, profile.env);
+    const suspended = detectSuspension({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) });
+    if (suspended) {
+      interruption ??= suspended;
+      return { name, status: "INTERRUPTED", command: command.join(" "), exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, interruption: suspended, detail: suspended.detail };
+    }
     const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
     testRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
     if (name === "NAMED_TESTS") acceptanceRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
@@ -193,7 +230,9 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     const registered = new Set(manifest.shards.map((shard) => shard.source));
     const newTests = changePackage.FILES_CHANGED.filter((file) => file.status !== "D" && profile.featureScope.testFilePattern.test(file.path) && !registered.has(file.path)).map((file) => file.path).sort();
     const sources = [...manifest.shards.map((shard) => shard.source), ...newTests];
-    const result = issues.length > 0 ? undefined : await runShardedSuite({ project, sandbox, worktree, sources, deadline, now });
+    if (issues.length === 0 && deadline - now() <= 0) return notRun("FULL_REGRESSION", `${sources.length} shard(s)`);
+    const result = issues.length > 0 ? undefined : await runShardedSuite({ project, sandbox, worktree, sources, deadline, now, heartbeat });
+    if (result?.interruption) interruption ??= result.interruption;
     if (result) {
       if (result.refused) issues.push(result.refused);
       for (const step of result.prepare) if (step.exitCode !== 0 || step.timedOut) issues.push(`${step.command} failed (exit ${step.exitCode}${step.timedOut ? ", timed out" : ""})`);
@@ -212,9 +251,24 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     const shards = (result?.shards ?? []).map(({ passingTests: _passing, ...shard }) => shard);
     const totals = result?.totals ?? { tests: 0, pass: 0, fail: 0 };
     fullRegression = { PATCH_ID: changePackage.PATCH_ID, attestationId: attestation.attestationId, attestationBodySha256: attestation.bodySha256, revision: attestation.revision, manifestSha256: manifest.sha256, newTests, shards, totals, attestedTests: attestation.totals.tests, issues, passed: issues.length === 0 };
+    const ran = (result?.shards ?? []).filter((shard) => !shard.notRun);
+    const realFailures = ran.some((shard) => !shard.timedOut && shard.exitCode !== null && (shard.exitCode !== 0 || (shard.fail ?? 0) > 0));
+    const incomplete = (result?.shards ?? []).some((shard) => shard.notRun) || result?.notRun !== undefined;
+    let status: CheckStatus = issues.length === 0 ? "PASS" : "FAIL";
+    let notRunReasonValue: NotRunReason | undefined;
+    if (result?.interruption && !realFailures) status = "INTERRUPTED";
+    else if (result?.notRun && ran.length === 0) {
+      status = "NOT_RUN";
+      notRunReasonValue = notRunReason();
+    } else if (issues.length > 0 && incomplete && !realFailures && result?.prepare.every((step) => step.exitCode === 0 && !step.timedOut)) {
+      status = "NOT_RUN";
+      notRunReasonValue = notRunReason();
+    }
     return {
       name: "FULL_REGRESSION",
-      status: issues.length === 0 ? "PASS" : "FAIL",
+      status,
+      ...(notRunReasonValue ? { notRunReason: notRunReasonValue } : {}),
+      ...(status === "INTERRUPTED" && result?.interruption ? { interruption: result.interruption } : {}),
       command: `${profile.prepare.map((step) => step.join(" ")).join(" && ") || "(no prepare)"} then ${sources.length} shard(s): ${[...profile.focusedPrefix, "<test file>"].join(" ")}`,
       exitCode: issues.length === 0 ? 0 : 1,
       timedOut: shards.some((shard) => shard.timedOut),
@@ -247,8 +301,10 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   else if (missing.length) {
     const index = checks.findIndex((check) => check.name === "NAMED_TESTS");
     const existing = checks[index];
-    if (existing) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing${scopeNote}: ${describeUnmatched(matching)}` };
+    if (existing && !UNEXECUTED_STATUSES.includes(existing.status)) checks[index] = { ...existing, status: "FAIL", detail: `required tests not found as passing${scopeNote}: ${describeUnmatched(matching)}` };
   }
+  const namedCheck = checks.find((check) => check.name === "NAMED_TESTS");
+  const namedUnexecuted = namedCheck !== undefined && UNEXECUTED_STATUSES.includes(namedCheck.status);
 
   const isTest = (path: string) => profile.featureScope.testFilePattern.test(path) || isTestFile(path);
   const baseFiles = new Map<string, string>();
@@ -259,10 +315,13 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     }
   }
   const acceptance = collectAcceptanceEvidence({ order, changePackage, matching, isTest, readFile: worktreeReader(worktree), readBaseFile: (path) => baseFiles.get(path) });
-  if (acceptance.mode === "STRUCTURED") checks.push({ name: "ACCEPTANCE_EVIDENCE", status: acceptance.passed ? "PASS" : "FAIL", detail: acceptance.passed ? `${acceptance.behavioral.length} behavioural criteria bound to tests, ${acceptance.scope.length} scope criteria proven by the diff` : describeAcceptanceFailures(acceptance) });
+  if (acceptance.mode === "STRUCTURED") {
+    if (namedUnexecuted && !acceptance.passed) checks.push({ name: "ACCEPTANCE_EVIDENCE", status: "NOT_RUN", notRunReason: namedCheck!.notRunReason ?? notRunReason(), detail: `not run: the named tests did not execute (${namedCheck!.status})` });
+    else checks.push({ name: "ACCEPTANCE_EVIDENCE", status: acceptance.passed ? "PASS" : "FAIL", detail: acceptance.passed ? `${acceptance.behavioral.length} behavioural criteria bound to tests, ${acceptance.scope.length} scope criteria proven by the diff` : describeAcceptanceFailures(acceptance) });
+  }
 
   const testIntegrity = await checkPackageTestIntegrity(worktree, changePackage, project);
-  const passed = checks.every((check) => check.status !== "FAIL") && testIntegrity.passed && missing.length === 0 && acceptance.passed;
+  const passed = checks.every((check) => check.status !== "FAIL" && !UNEXECUTED_STATUSES.includes(check.status)) && testIntegrity.passed && missing.length === 0 && acceptance.passed;
   return {
     TEST_RUN_ID: createBuntyId("TRUN", stableEvidenceHash(JSON.stringify([order.WORK_ID, changePackage.patchSha256, started]))),
     WORK_ID: order.WORK_ID,
@@ -273,6 +332,7 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
     namedTests: { required, satisfied, missing, matches: matching.matches, acceptanceScope },
     ...(fullRegression ? { fullRegression } : {}),
     ...(acceptance.mode === "STRUCTURED" ? { acceptance } : {}),
+    ...(interruption ? { interruption } : {}),
     passed,
   };
 }

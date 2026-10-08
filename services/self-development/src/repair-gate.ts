@@ -36,7 +36,28 @@ export interface AttemptClassification {
 }
 
 /** Bumped when the retry gate changes; harness remediations name the version that fixes them. */
-export const EXECUTOR_RETRY_GATE_VERSION = 2;
+export const EXECUTOR_RETRY_GATE_VERSION = 3;
+
+/** Stop codes for an attempt whose verification did not actually execute (DEC-036); never repair evidence. */
+export const ENVIRONMENT_INTERRUPTION_CODES = ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"] as const;
+
+const GATE_CHECKS = ["TYPECHECK", "TEST", "FULL_REGRESSION", "SECURITY", "NAMED_TESTS", "ACCEPTANCE_EVIDENCE"];
+
+/**
+ * ENVIRONMENT_INTERRUPTION is not an IMPLEMENTATION_DEFECT. Before any test or security result is read, establish that
+ * verification actually executed: a host suspend, an interrupted command or a gate check that never ran stops at
+ * ENVIRONMENT_RECOVERY, which re-verifies the same candidate without a model call.
+ */
+export function classifyVerificationExecution(verification: VerificationResult): AttemptClassification | undefined {
+  if (verification.interruption?.CODE === "HOST_SUSPENDED") return stop("ENVIRONMENT_RECOVERY", "HOST_SUSPENDED", `${verification.interruption.detail}; the candidate is neither passed nor blamed.`);
+  const interrupted = verification.checks.filter((check) => check.status === "INTERRUPTED");
+  if (interrupted.length > 0 || verification.interruption) return stop("ENVIRONMENT_RECOVERY", "VERIFICATION_INTERRUPTED", `Verification was interrupted (${interrupted.map((check) => check.name).join(", ") || verification.interruption?.detail}); the candidate is neither passed nor blamed.`);
+  const notRun = verification.checks.filter((check) => check.status === "NOT_RUN" && GATE_CHECKS.includes(check.name));
+  if (notRun.length > 0) return stop("ENVIRONMENT_RECOVERY", "VERIFICATION_NOT_RUN", `Required checks never executed: ${notRun.map((check) => `${check.name} (${check.notRunReason ?? "not run"})`).join(", ")}; the candidate is neither passed nor blamed.`);
+  return undefined;
+}
+
+const executed = (check: { readonly status: string; readonly exitCode?: number | null } | undefined) => check !== undefined && check.status === "FAIL" && typeof check.exitCode === "number";
 
 /** Review checks that name a concrete defect in the candidate that the coding model can change. */
 export const REPAIRABLE_REVIEW_CHECKS: readonly ReviewCheck["id"][] = ["DUPLICATE_ARCHITECTURE", "CRITERIA_COVERAGE", "ACCEPTANCE_EVIDENCE", "COMPLEXITY", "MAX_FILES", "SUSPICIOUS_TEST_EDITS"];
@@ -78,16 +99,23 @@ export function classifyPathRejection(violations: readonly { readonly path: stri
  * A packaged candidate was verified and reviewed but not accepted. Only evidence produced by BUNTY's own verification
  * and review counts; the executor's informational criteria (for example REGRESSION NOT_MET after a targeted run) never do.
  */
-export function classifyReviewedCandidate(input: { readonly result: ExecutorResult; readonly verification: VerificationResult; readonly review: ChangeReview }): AttemptClassification {
+export function classifyReviewedCandidate(input: { readonly result?: ExecutorResult; readonly verification: VerificationResult; readonly review: ChangeReview }): AttemptClassification {
   const { result, verification, review } = input;
   const failing = review.checks.filter((check) => !check.passed);
   const rejecting = failing.filter((check) => check.onFail === "REJECT");
   if (review.verdict === "REJECT" || rejecting.length > 0) return stop("POLICY_BLOCK", `REVIEW_REJECT_${(rejecting[0]?.id ?? "VERDICT")}`, rejecting.map((check) => `${check.id}: ${check.detail}`).join("; ") || "review verdict REJECT");
-  if (EXECUTOR_STOPS.includes(result.outcome)) return stop("HUMAN_DECISION", `EXECUTOR_${result.outcome}`, `The executor itself stopped at ${result.outcome}; a human reviews the preserved candidate.`);
+  const environment = classifyVerificationExecution(verification);
+  if (environment) return environment;
+  if (result && EXECUTOR_STOPS.includes(result.outcome)) return stop("HUMAN_DECISION", `EXECUTOR_${result.outcome}`, `The executor itself stopped at ${result.outcome}; a human reviews the preserved candidate.`);
 
   const check = (name: string) => verification.checks.find((item) => item.name === name);
+  const regressionCheck = check("FULL_REGRESSION");
+  const regressionBroken = regressionCheck?.status === "FAIL" && (regressionCheck.timedOut === true || regressionCheck.exitCode === null || (verification.fullRegression?.shards ?? []).some((shard) => shard.timedOut || shard.exitCode === null) || (regressionCheck.failingTests ?? []).length === 0);
+  if (regressionBroken) return stop("HARNESS_RECOVERY", "REGRESSION_HARNESS_FAILURE", `The full regression did not produce trustworthy results (${regressionCheck.detail}); the candidate is neither passed nor blamed.`);
   const security = check("SECURITY");
-  if (security?.status === "FAIL") return stop("POLICY_BLOCK", "SECURITY_CHECK_FAILED", security.detail);
+  if (executed(security)) return stop("POLICY_BLOCK", "SECURITY_CHECK_FAILED", security!.detail);
+  if (security?.status === "FAIL" && security.detail.startsWith("refused:")) return stop("POLICY_BLOCK", "SECURITY_COMMAND_REFUSED", security.detail);
+  if (security?.status === "FAIL") return stop("HARNESS_RECOVERY", "SECURITY_CHECK_NOT_EXECUTED", `The security gate reported FAIL without executing (${security.detail}); this is not a security finding.`);
 
   const regression = check("FULL_REGRESSION");
   if (regression?.status === "FAIL") {
@@ -155,5 +183,6 @@ export function repairEvidenceIssues(evidence: RepairEvidence | undefined): stri
   if (!evidence.WHY_MODEL_CAN_HELP.trim()) issues.push("WHY_MODEL_CAN_HELP is empty");
   if (evidence.EVIDENCE.length === 0) issues.push("EVIDENCE is empty");
   if (evidence.FAILED_ACS.length === 0 && evidence.FAILED_TESTS.length === 0 && evidence.EVIDENCE.every((item) => !item.trim())) issues.push("no failed AC, failed test or concrete finding");
+  if (evidence.EVIDENCE.some((item) => /\bnot run: |host suspended|runtime exhausted before this check/i.test(item))) issues.push("evidence comes from a check that never executed; an environment interruption is not an implementation defect");
   return issues;
 }

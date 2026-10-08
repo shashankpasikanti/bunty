@@ -78,6 +78,24 @@ export interface HarnessRetriedWork {
 
 export type SupersededWork = ContractSupersededWork | HarnessRetriedWork;
 
+/** Environment recoveries allowed per work order before a human must decide (DEC-036). */
+export const MAX_MISSION_ENVIRONMENT_RECOVERIES = 2;
+
+/**
+ * DEC-036: the work order's verification was interrupted by the host or environment, not failed by the change. The same
+ * work order and preserved patch are verified again; the incident that blocked the mission stays historical evidence.
+ */
+export interface EnvironmentRecovery {
+  readonly WORK_ID: BuntyId<"WORK">;
+  readonly PATCH_ID: string;
+  readonly CODE: string;
+  readonly INCIDENT_ID: BuntyId<"INC">;
+  readonly PRIOR_INCIDENT_ID?: BuntyId<"INC">;
+  readonly REMEDIATION_ID?: string;
+  readonly RECOVERED_BY: BuntyId<"USR">;
+  readonly DECISION: "DEC-036";
+}
+
 export interface ParentVerification {
   readonly STATUS: "PASS" | "FAIL";
   readonly REVISION: string;
@@ -137,6 +155,8 @@ export interface Mission {
   readonly SCOPE_GRANT?: MissionScopeGrant;
   /** DEC-033: present only when the approved mission exceeds certified work-order bounds and was sliced. */
   readonly SLICE_PLAN?: SlicePlan;
+  /** DEC-036: recorded environment recoveries; the recovered work order stays linked and keeps its patch. */
+  readonly ENVIRONMENT_RECOVERIES?: readonly EnvironmentRecovery[];
   readonly CLOSED_BY?: BuntyId<"USR">;
   readonly NEXT_ACTION: string;
   readonly CREATED_AT: string;
@@ -247,7 +267,23 @@ export function validateMission(mission: Mission): readonly string[] {
     if (grant.APPROVED_BY !== mission.APPROVED_BY || grant.SCOPE_HASH !== mission.SCOPE_HASH || scopeHash(grant.PATHS) !== mission.SCOPE_HASH || grant.CAPABILITY_ID !== mission.CAPABILITY_ID) issues.push("SCOPE_GRANT does not match the approved mission.");
   }
   if (mission.STATUS === "COMPLETE" && !idOf(mission.CLOSED_BY, "USR")) issues.push("COMPLETE requires CLOSED_BY to name a human USR identity.");
+  issues.push(...environmentRecoveryIssues(mission));
   if (typeof mission.NEXT_ACTION !== "string" || mission.NEXT_ACTION.trim() === "") issues.push("NEXT_ACTION is required.");
+  return issues;
+}
+
+function environmentRecoveryIssues(mission: Mission): string[] {
+  const issues: string[] = [];
+  const recoveries = mission.ENVIRONMENT_RECOVERIES ?? [];
+  for (const item of recoveries) {
+    if (item.DECISION !== "DEC-036" || !(mission.WORK_IDS ?? []).includes(item.WORK_ID)) issues.push(`Environment recovery of ${item.WORK_ID} must be a DEC-036 recovery of a linked work order.`);
+    if (!/^PATCH-[A-Z0-9]{10,}$/.test(item.PATCH_ID ?? "") || !/^[A-Z][A-Z_]+$/.test(item.CODE ?? "")) issues.push(`Environment recovery of ${item.WORK_ID} must name the preserved PATCH_ID and the interruption code.`);
+    if (!idOf(item.INCIDENT_ID, "INC") || !idOf(item.RECOVERED_BY, "USR") || (item.PRIOR_INCIDENT_ID !== undefined && !idOf(item.PRIOR_INCIDENT_ID, "INC"))) issues.push(`Environment recovery of ${item.WORK_ID} needs its incident and the human who decided it.`);
+    if (item.REMEDIATION_ID !== undefined && !/^REM-HARNESS-\d{3}$/.test(item.REMEDIATION_ID)) issues.push(`Environment recovery of ${item.WORK_ID} names a malformed remediation.`);
+  }
+  for (const workId of new Set(recoveries.map((item) => item.WORK_ID))) {
+    if (recoveries.filter((item) => item.WORK_ID === workId).length > MAX_MISSION_ENVIRONMENT_RECOVERIES) issues.push(`${workId} exceeds ${MAX_MISSION_ENVIRONMENT_RECOVERIES} environment recoveries; a human decides.`);
+  }
   return issues;
 }
 
@@ -409,6 +445,27 @@ export function retrySliceAfterHarnessDefect(mission: Mission, retried: HarnessR
     STATUS: context.anySliceAccepted ? "PARTIALLY_VERIFIED" : "APPROVED",
     INCIDENT_IDS: mission.INCIDENT_IDS.includes(retried.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, retried.INCIDENT_ID],
     SLICE_PLAN: { ...plan, SLICES: slices, SUPERSEDED_WORK: [...plan.SUPERSEDED_WORK, retried] },
+    NEXT_ACTION: context.nextAction,
+  };
+}
+
+/**
+ * DEC-036 ENVIRONMENT_RECOVERY: a second exit from BLOCKED that keeps the approval. The blocked work order was interrupted
+ * by the environment; it stays linked with its preserved patch and the mission resumes at RUNNING (PARTIALLY_VERIFIED when an
+ * earlier slice is ACCEPTED). Approval, SCOPE_HASH, SCOPE_GRANT, acceptance criteria and the slice plan are unchanged.
+ */
+export function resumeAfterEnvironmentInterruption(mission: Mission, recovery: EnvironmentRecovery, context: { readonly actor: string | undefined; readonly anySliceAccepted: boolean; readonly nextAction: string }): Mission {
+  if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can resume after an environment interruption (mission is ${mission.STATUS}).`);
+  if (!idOf(context.actor, "USR") || recovery.RECOVERED_BY !== context.actor) throw new Error("An environment recovery requires the deciding human USR identity.");
+  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it must be re-planned.`);
+  if (!activeWorkIds(mission).includes(recovery.WORK_ID)) throw new Error(`${recovery.WORK_ID} is not an active work order of ${mission.MISSION_ID}.`);
+  const previous = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === recovery.WORK_ID).length;
+  if (previous >= MAX_MISSION_ENVIRONMENT_RECOVERIES) throw new Error(`${recovery.WORK_ID} already used ${previous} environment recoveries; a human decides.`);
+  return {
+    ...mission,
+    STATUS: mission.SLICE_PLAN !== undefined && context.anySliceAccepted ? "PARTIALLY_VERIFIED" : "RUNNING",
+    INCIDENT_IDS: mission.INCIDENT_IDS.includes(recovery.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, recovery.INCIDENT_ID],
+    ENVIRONMENT_RECOVERIES: [...(mission.ENVIRONMENT_RECOVERIES ?? []), recovery],
     NEXT_ACTION: context.nextAction,
   };
 }

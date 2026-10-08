@@ -108,7 +108,9 @@ export function reviewChange(input: ReviewInput): ChangeReview {
   else if (verification.PATCH_ID !== changePackage.PATCH_ID) check("VERIFICATION", false, "REJECT", `verification ${verification.TEST_RUN_ID} was for ${verification.PATCH_ID}, not ${changePackage.PATCH_ID}`);
   else {
     const failed = verification.checks.filter((item) => item.status === "FAIL").map((item) => item.name);
-    check("VERIFICATION", failed.length === 0, "CHANGES_REQUIRED", failed.length ? `failed checks: ${failed.join(", ")}` : `${verification.TEST_RUN_ID}: ${verification.checks.map((item) => `${item.name}=${item.status}`).join(", ")}`);
+    const unexecuted = verification.checks.filter((item) => item.status === "NOT_RUN" || item.status === "INTERRUPTED").map((item) => `${item.name} ${item.status}${item.notRunReason ? ` (${item.notRunReason})` : ""}`);
+    const problems = [...(failed.length ? [`failed checks: ${failed.join(", ")}`] : []), ...(unexecuted.length ? [`not executed: ${unexecuted.join(", ")}`] : [])];
+    check("VERIFICATION", problems.length === 0, "CHANGES_REQUIRED", problems.length ? problems.join("; ") : `${verification.TEST_RUN_ID}: ${verification.checks.map((item) => `${item.name}=${item.status}`).join(", ")}`);
   }
   const regressionCheck = verification?.checks.find((item) => item.name === "FULL_REGRESSION");
   if (project.id === "PRJ-PHASE1000" || regressionCheck) {

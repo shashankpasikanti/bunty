@@ -31,6 +31,8 @@ export const humanSlice = (label: string): string => label.replace(/^SLICE-0*(\d
 export const DECIDE_COMMAND = "node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT";
 export const AUTOPILOT_COMMAND = "node scripts/bunty.mjs autopilot --as USR-<YOU>";
 
+const REVERIFY_AFTER_SUSPEND = "The previous verification was interrupted because the host was suspended. The candidate patch is preserved. I am verifying the same patch again; no model call is needed.";
+
 export const operatorMessages = {
   resumedFrom: (stage: string) => `Picking up where I left off (I was at ${stage.toLowerCase().replaceAll("_", " ")}).`,
   continuing: (capability: string, backlog: string) => `Continuing ${capability} (${backlog}).`,
@@ -62,6 +64,9 @@ export const operatorMessages = {
   blockedMission: (detail: string) => `The mission is blocked and waits for a human decision. ${detail}`,
   sliceRetried: (modelCalls: number) => `The blocked slice stopped on a known test-harness defect that is now fixed, not on the code. Its old work order (${modelCalls} model call${modelCalls === 1 ? "" : "s"}) stays on record as a failure; I am planning a fresh work order for the same slice with the same approval and scope.`,
   replacementPlanned: (label: string, workId: string) => `${humanSlice(label)} has a fresh work order (${workId}). I stopped before running it; run the autopilot again to start it.`,
+  reverifying: () => REVERIFY_AFTER_SUSPEND,
+  reverifyingAfter: (code: string) => (code === "HOST_SUSPENDED" ? REVERIFY_AFTER_SUSPEND : "The previous verification did not run to completion. The candidate patch is preserved. I am verifying the same patch again; no model call is needed."),
+  environmentRepeated: () => "Your machine is repeatedly interrupting verification. Work is saved.",
   disposition: (disposition: string) => DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`,
 };
 
@@ -69,7 +74,7 @@ const DISPOSITION_WORDS: Readonly<Record<string, string>> = {
   IMPLEMENTATION_REPAIR_REQUIRED: "The change failed a concrete check; a repair needs that evidence and the repair budget.",
   VERIFICATION_CONTINUE: "Verification found nothing a model repair could fix.",
   HARNESS_RECOVERY: "The run stopped on a test-harness problem, not on the code. No model repair was attempted.",
-  ENVIRONMENT_RECOVERY: "The run stopped because this machine lacked resources. No model repair was attempted.",
+  ENVIRONMENT_RECOVERY: "The run stopped because this machine lacked resources or interrupted verification. No model repair was attempted.",
   POLICY_BLOCK: "The run stopped at a policy boundary. No model repair was attempted.",
   HUMAN_DECISION: "The run needs a human decision before anything else is tried.",
 };

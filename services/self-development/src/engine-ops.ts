@@ -97,7 +97,7 @@ export interface RanWorkOrder extends RunResult {
   readonly order: WorkOrder;
 }
 
-export async function runPlannedWorkOrder(options: { root: string; requester: AuthenticatedPrincipal; workId: string; log?: Log }): Promise<RanWorkOrder> {
+export async function runPlannedWorkOrder(options: { root: string; requester: AuthenticatedPrincipal; workId: string; log?: Log; reverify?: boolean }): Promise<RanWorkOrder> {
   const { root, requester, workId } = options;
   const log = options.log ?? silent;
   const file = join(workDir(root, workId), "work-order.json");
@@ -105,7 +105,7 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
   const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
   const project = engineeringProject(root, order.PROJECT_ID);
   const sandbox = await detectTestSandbox(root, project);
-  log(`Running ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); stops at PROPOSED or HUMAN_REVIEW_REQUIRED.`);
+  log(options.reverify ? `Re-verifying the preserved candidate of ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); no new patch, stops at PROPOSED or HUMAN_REVIEW_REQUIRED.` : `Running ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); stops at PROPOSED or HUMAN_REVIEW_REQUIRED.`);
   const env = loadModelEnv(root);
   const result = await runWorkOrder({
     root,
@@ -118,6 +118,7 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
       onEvent: (event) => log(`  ${event.stage} ${event.state} — ${event.detail.slice(0, 140)}`),
     },
     verificationSandbox: sandbox,
+    ...(options.reverify ? { reverify: true } : {}),
   });
   writeFileSync(file, `${JSON.stringify(result.order, null, 2)}\n`);
   log(`STATUS: ${result.order.STATUS} — ${result.stopReason}`);
@@ -203,6 +204,7 @@ export function createEngineOps(options: { root: string; actor: string; log?: Lo
     attest: () => attestRuntimeProject({ root, project: project(), operator: actor, log }),
     plan: (input) => planWorkOrderFromInput({ root, requester, input, log }),
     run: (workId) => runPlannedWorkOrder({ root, requester, workId, log }),
+    reverify: (workId) => runPlannedWorkOrder({ root, requester, workId, log, reverify: true }),
     async probeParent(mission) {
       const runtime = engineeringProject(root, mission.RUNTIME_PROJECT_ID);
       return probeParentVerification({ root, project: runtime, sandbox: await detectTestSandbox(root, runtime), mission });

@@ -9,25 +9,28 @@
     "P5-015 mission to work order compiler (DEC-032)",
     "Bounded mission slicer (DEC-033)",
     "P5-016 autonomous run controller (DEC-034)",
-    "P5-017 executor retry-gate repair (DEC-035)"
+    "P5-017 executor retry-gate repair (DEC-035)",
+    "P5-018 host suspend and environment recovery (DEC-036)"
   ],
   "PENDING_WORK": [
-    "CAP-MSN-002 SLICE-01 (AC-01..AC-05): the next autopilot run records a SLICE_RETRY under REM-HARNESS-001 and plans a new work order for the slice; it stops before running it"
+    "CAP-MSN-002 SLICE-01 (AC-01..AC-05): the next autopilot run records the environment recovery under REM-HARNESS-002 and re-verifies the preserved PATCH-5BD56EC577745C64E4 of WORK-43ED9B7229270BE4AA with 0 model calls"
   ],
   "BLOCKERS": [
-    "Mission blocked: INC-8D8B192A67F151ABF2 (harness defect MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE, remediated by DEC-035)"
+    "Mission blocked: INC-50159637E9F6ACEFD7 (host suspended during verification of WORK-43ED9B7229270BE4AA, remediated by DEC-036)"
   ],
   "KNOWN_ERRORS": [
     "WORK-DAB291F572E0BAF399: HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED (10 > 6), 0 model calls; historical, never retried",
-    "WORK-7B438BEC206BE7AF0F: BLOCKED / HUMAN_REVIEW_REQUIRED after BUDGET_EXHAUSTED, 5 model calls, $0.6227; historical, never re-run, never counted as PASS"
+    "WORK-7B438BEC206BE7AF0F: BLOCKED / HUMAN_REVIEW_REQUIRED after BUDGET_EXHAUSTED, 5 model calls, $0.6227; historical, never re-run, never counted as PASS",
+    "WORK-43ED9B7229270BE4AA: HUMAN_REVIEW_REQUIRED after a host suspend during verification (recorded POLICY_BLOCK / TEST_DEFECT, INC-50159637E9F6ACEFD7); 1 model call, $0.13076; PATCH-5BD56EC577745C64E4 preserved"
   ],
   "KNOWN_BAD_APPROACHES": [
     "Running a mission with more than 6 behavioural criteria as one work order (DEC-033)",
-    "Re-implementing a reviewed candidate from scratch after a review finding, or re-asking a truncated model reply (DEC-035)"
+    "Re-implementing a reviewed candidate from scratch after a review finding, or re-asking a truncated model reply (DEC-035)",
+    "Recording a check that never ran as FAIL, or re-planning or calling the model after an environment interruption (DEC-036)"
   ],
   "LAST_APPROVED_COMMIT": "9966e991cb9706d689342ed3e2b26272faddf78c",
   "DEPLOYMENT_STATE": "LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN",
   "VERIFICATION_LEVEL": "UNKNOWN",
   "NEXT_RECOMMENDED_ACTION": "node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY",
-  "UPDATED_AT": "2026-10-08T12:00:00.000Z"
+  "UPDATED_AT": "2026-10-08T14:00:00.000Z"
 }

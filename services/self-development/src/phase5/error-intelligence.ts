@@ -70,6 +70,10 @@ export interface FailureRecord {
   readonly RECOVERY_ACTION: string;
   readonly NEXT_ACTION: string;
   readonly LESSON_ID?: string;
+  /** The precise failure inside CLASS for an environment interruption, for example HOST_SUSPENDED (DEC-036). */
+  readonly FAILURE_CODE?: string;
+  /** Remediation this record links to; earlier incidents are linked, never rewritten. */
+  readonly REMEDIATION_ID?: string;
 }
 
 const BUNTY_ERROR_CLASS_MAP: Readonly<Record<BuntyErrorClass, FailureClass>> = {
@@ -128,12 +132,25 @@ export const CONTROLLER_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: F
   EMPTY_PATCH: { CLASS: "HARNESS_DEFECT", LAYER: "EXECUTOR" },
   REGRESSION_HARNESS_FAILURE: { CLASS: "HARNESS_DEFECT", LAYER: "VERIFIER" },
   TYPECHECK_HARNESS_FAILURE: { CLASS: "HARNESS_DEFECT", LAYER: "VERIFIER" },
+  SECURITY_CHECK_NOT_EXECUTED: { CLASS: "HARNESS_DEFECT", LAYER: "VERIFIER" },
+  HOST_SUSPENDED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  VERIFICATION_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "SANDBOX" },
+  VERIFICATION_NOT_RUN: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
+  ENVIRONMENT_RECOVERY_EXHAUSTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
+  VERIFICATION_RUN_LIMIT: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
   CONTEXT_INSUFFICIENT: { CLASS: "CONTEXT_DEFECT", LAYER: "CONTEXT" },
   TEST_FAILED: { CLASS: "TEST_DEFECT", LAYER: "TEST_SUITE" },
 };
 
 export function classifyControllerFailure(code: string): { readonly CLASS: FailureClass; readonly LAYER: FailureLayer } {
   return CONTROLLER_FAILURE_MAP[code] ?? { CLASS: "UNKNOWN", LAYER: "ORCHESTRATOR" };
+}
+
+/** Verification never executed or was stopped by the host (DEC-036): re-verify the same candidate, never call a model. */
+export const ENVIRONMENT_INTERRUPTION_FAILURES: readonly string[] = ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"];
+
+export function isEnvironmentInterruption(code: string | null | undefined): boolean {
+  return typeof code === "string" && ENVIRONMENT_INTERRUPTION_FAILURES.includes(code);
 }
 
 export interface RetryContext {
@@ -193,12 +210,15 @@ export interface FailureInput {
   readonly rootCauseStatus?: RootCauseStatus;
   readonly retryContext?: RetryContext;
   readonly nextAction?: string;
+  readonly relatedFailures?: readonly BuntyId<"ERR">[];
+  readonly remediationId?: string;
 }
 
 /** Builds a classified failure record with deterministic ERROR_ID and INCIDENT_ID. */
 export function buildFailureRecord(input: FailureInput): FailureRecord {
   const classification = input.classification ?? classifyControllerFailure(input.code);
-  const retry = retrySafety(classification.CLASS, input.retryContext);
+  const interruption = isEnvironmentInterruption(input.code) && classification.CLASS === "ENVIRONMENT" && !input.retryContext?.repeatedSignatures && !input.retryContext?.budgetExhausted;
+  const retry = interruption ? { RETRY_SAFE: true, ROLLBACK_REQUIRED: false, HUMAN_REQUIRED: false, reason: "verification did not execute; re-verify the same preserved candidate with no model call" } : retrySafety(classification.CLASS, input.retryContext);
   const nextAction = input.nextAction ?? (retry.HUMAN_REQUIRED ? `Human review required: ${retry.reason}.` : retry.RETRY_SAFE ? "Retry within the remaining budget." : `Resolve before retrying: ${retry.reason}.`);
   return {
     ERROR_ID: errorIdFor(input.projectId, input.sourceKey, input.code),
@@ -212,12 +232,14 @@ export function buildFailureRecord(input: FailureInput): FailureRecord {
     ROOT_CAUSE_STATUS: input.rootCauseStatus ?? (classification.CLASS === "UNKNOWN" ? "UNKNOWN" : "SUSPECTED"),
     SUMMARY: input.summary.slice(0, 400),
     EVIDENCE: [...(input.evidence ?? [])],
-    RELATED_FAILURES: [],
+    RELATED_FAILURES: [...(input.relatedFailures ?? [])],
     RETRY_SAFE: retry.RETRY_SAFE,
     ROLLBACK_REQUIRED: retry.ROLLBACK_REQUIRED,
     HUMAN_REQUIRED: retry.HUMAN_REQUIRED,
     RECOVERY_ACTION: retry.reason,
     NEXT_ACTION: nextAction,
+    ...(classification.CLASS === "ENVIRONMENT" && CONTROLLER_FAILURE_MAP[input.code] ? { FAILURE_CODE: input.code } : {}),
+    ...(input.remediationId ? { REMEDIATION_ID: input.remediationId } : {}),
   };
 }
 

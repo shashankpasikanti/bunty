@@ -1289,9 +1289,32 @@
       "tests": { "files": ["tests/p5g-retry-gate.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5G", "GATE-HARNESS-REMEDIATIONS"] },
       "model_calls": 0
     },
+    "host_suspend_environment_recovery": {
+      "backlog_item": "P5-018",
+      "capabilities": ["CAP-ERR-005", "CAP-OPS-AUTO-001"],
+      "status": "IMPLEMENTED",
+      "decision": "DEC-036",
+      "rule": "ENVIRONMENT INTERRUPTION ≠ IMPLEMENTATION DEFECT",
+      "check_states": ["PASS", "FAIL", "NOT_RUN", "INTERRUPTED"],
+      "interruption_codes": ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED", "VERIFICATION_NOT_RUN"],
+      "suspend_detection": "a command that did not complete overshot its timeout by more than max(60 s, 25% of the timeout), or the heartbeat stalled for more than 60 s",
+      "counters": { "repair": "REPAIR_COUNT (unchanged limit)", "verification_runs": "VERIFICATION_RUN_COUNT, max TOOL_BUDGET.maxVerificationRuns = 3", "environment_recoveries": "ENVIRONMENT_RECOVERY_COUNT, max 2 per work order" },
+      "modules": ["services/self-development/src/host-suspend.ts", "services/self-development/src/environment-recovery.ts", "services/self-development/src/verification.ts", "services/self-development/src/test-manifest.ts", "services/self-development/src/repair-gate.ts", "services/self-development/src/orchestrator.ts", "services/self-development/src/phase5/error-intelligence.ts", "services/self-development/src/phase5/continue-controller.ts", "services/self-development/src/phase5/autopilot/autopilot.ts", "services/self-development/src/phase5/harness-remediations.ts"],
+      "root_cause": "WORK-43ED9B7229270BE4AA: the host slept from 09:53:04Z to 11:45:20Z two minutes into the full-regression build for PATCH-5BD56EC577745C64E4; the build was reported timed out after 6,775,349 ms, 0 of 33 test files ran, SECURITY and NAMED_TESTS never started but were recorded FAIL, the gate halted POLICY_BLOCK / SECURITY_CHECK_FAILED and INC-50159637E9F6ACEFD7 was recorded TEST_DEFECT.",
+      "recovery_model_calls": 0,
+      "regression_still_mandatory": true,
+      "limits_raised": false,
+      "harness_remediations": "docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json (REM-HARNESS-002, REVERIFY_PRESERVED_CANDIDATE for WORK-43ED9B7229270BE4AA / PATCH-5BD56EC577745C64E4, protected by GATE-HARNESS-REMEDIATIONS)",
+      "current_work_preserved": "WORK-43ED9B7229270BE4AA: HUMAN_REVIEW_REQUIRED, PATCH-5BD56EC577745C64E4 preserved (1 model call, $0.13076); INC-50159637E9F6ACEFD7 stays historical",
+      "duplicate_architecture_repaired": false,
+      "cap_msn_002_changed": false,
+      "cap_msn_002_executed": false,
+      "tests": { "files": ["tests/p5h-environment-recovery.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5H", "GATE-HARNESS-REMEDIATIONS"] },
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is BLOCKED by WORK-7B438BEC206BE7AF0F, a harness defect remediated by DEC-035 (REM-HARNESS-001). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: it records the SLICE_RETRY, keeps the approval, scope and slice plan, plans a new work order for SLICE-01 (AC-01..AC-05) and stops before running it; the following autopilot run executes it and stops at the human work-order decision. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is BLOCKED by INC-50159637E9F6ACEFD7: WORK-43ED9B7229270BE4AA was interrupted by a host suspend, remediated by DEC-036 (REM-HARNESS-002). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: it records the environment recovery with a new ENVIRONMENT incident linked to INC-50159637E9F6ACEFD7, resumes the same work order and re-verifies the preserved PATCH-5BD56EC577745C64E4 with 0 model calls; review findings (DUPLICATE_ARCHITECTURE) then go to the normal repair gate, and it stops at the human work-order decision. Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

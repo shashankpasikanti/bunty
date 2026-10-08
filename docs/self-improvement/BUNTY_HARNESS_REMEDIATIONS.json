@@ -1,6 +1,6 @@
 {
   "SCHEMA": "BUNTY_HARNESS_REMEDIATIONS_V1",
-  "DESCRIPTION": "Harness defects remediated by a later commit (DEC-035). A blocked slice work order listed here may be replaced once by a new work order for the same slice after a human SLICE_RETRY decision. Protected path: BUNTY cannot add entries for itself.",
+  "DESCRIPTION": "Harness defects remediated by a later commit. ACTION SLICE_RETRY (DEC-035, the default): a blocked slice work order listed here may be replaced once by a new work order for the same slice after a human SLICE_RETRY decision. ACTION REVERIFY_PRESERVED_CANDIDATE (DEC-036): the listed work order's preserved patch may be verified again with no model call, only when its ledger also proves the environment interruption. Protected path: BUNTY cannot add entries for itself.",
   "REMEDIATIONS": [
     {
       "REMEDIATION_ID": "REM-HARNESS-001",
@@ -9,6 +9,17 @@
       "WORK_IDS": ["WORK-7B438BEC206BE7AF0F"],
       "REQUIRES_HARNESS_VERSION": 2,
       "SUMMARY": "Attempt 2 of WORK-7B438BEC206BE7AF0F re-implemented the slice from scratch after a DUPLICATE_ARCHITECTURE review finding; every reply hit the 8000-token output cap, each truncated reply was re-asked blindly and charged to the repair budget, and the run ended BUDGET_EXHAUSTED with an empty patch. Executor retry-gate version 2 detects truncation (MODEL_OUTPUT_TRUNCATED), sizes the output cap to the change limit, counts format retries apart from repairs, refuses a model call without repair evidence, and repairs a reviewed candidate incrementally."
+    },
+    {
+      "REMEDIATION_ID": "REM-HARNESS-002",
+      "DECISION": "DEC-036",
+      "CODE": "HOST_SUSPENDED",
+      "ACTION": "REVERIFY_PRESERVED_CANDIDATE",
+      "WORK_IDS": ["WORK-43ED9B7229270BE4AA"],
+      "PATCH_ID": "PATCH-5BD56EC577745C64E4",
+      "PRIOR_INCIDENT_ID": "INC-50159637E9F6ACEFD7",
+      "REQUIRES_HARNESS_VERSION": 3,
+      "SUMMARY": "The host suspended (Windows sleep) while TRUN-4DBC99DCA95D3F4DC2 verified PATCH-5BD56EC577745C64E4 of WORK-43ED9B7229270BE4AA. The frozen full-regression shard was recorded as a timed-out failure, SECURITY and NAMED_TESTS never started but were recorded as FAIL (runtime exhausted), and the gate classified that as POLICY_BLOCK / SECURITY_CHECK_FAILED. Executor retry-gate version 3 records unexecuted checks as NOT_RUN or INTERRUPTED, detects host suspend from timer overshoot and heartbeat gaps, classifies it as ENVIRONMENT_RECOVERY, and re-verifies the same preserved candidate with no model call."
     }
   ]
 }

@@ -7,6 +7,7 @@ import {
   type SandboxRunResult,
   type TestSandbox,
 } from "../../engineering-executor/src/index.js";
+import { detectSuspension, NO_HEARTBEAT, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -101,6 +102,9 @@ export interface ShardResult {
   readonly passingTests: readonly string[];
   readonly outputSha256: string;
   readonly startedAt: string;
+  readonly timeoutMs?: number;
+  /** The shard never started (DEC-036): no exit code, no duration, no test result. */
+  readonly notRun?: true;
 }
 
 export interface CommandResult {
@@ -111,6 +115,7 @@ export interface CommandResult {
   readonly durationMs: number;
   readonly outputSha256: string;
   readonly excerpt: string;
+  readonly timeoutMs?: number;
 }
 
 export interface ShardedRunResult {
@@ -119,6 +124,10 @@ export interface ShardedRunResult {
   readonly totals: { readonly tests: number; readonly pass: number; readonly fail: number };
   readonly passed: boolean;
   readonly refused?: string;
+  /** A prepare step or shard was stopped by a host or environment interruption, not by the code under test. */
+  readonly interruption?: InterruptionEvidence;
+  /** The suite never started: the runtime budget was gone before the first command. */
+  readonly notRun?: "RUNTIME_BUDGET_EXHAUSTED";
 }
 
 export const shardPassed = (shard: ShardResult): boolean => shard.exitCode === 0 && !shard.timedOut && (shard.fail ?? 0) === 0 && (shard.tests ?? 0) > 0;
@@ -137,6 +146,8 @@ export interface ShardedRunOptions {
   readonly deadline?: number;
   readonly now?: () => number;
   readonly clock?: () => string;
+  /** Process heartbeat used to recognise a host suspend (DEC-036). */
+  readonly heartbeat?: Heartbeat;
 }
 
 /** Prepares once, then runs each test file as its own sandboxed command with its own timeout. Every command passes the profile allow-list. */
@@ -153,21 +164,30 @@ export async function runShardedSuite(options: ShardedRunOptions): Promise<Shard
   }
   if (sources.length === 0) return { prepare: [], shards: [], totals: { tests: 0, pass: 0, fail: 0 }, passed: false, refused: "no test shard selected" };
   const timeout = () => (options.deadline === undefined ? profile.commandTimeoutMs : Math.min(profile.commandTimeoutMs, options.deadline - now()));
+  const heartbeat = options.heartbeat ?? NO_HEARTBEAT;
+  const empty = { tests: 0, pass: 0, fail: 0 };
+  let interruption: InterruptionEvidence | undefined;
   const prepare: CommandResult[] = [];
   for (const command of profile.prepare) {
-    if (timeout() <= 0) return { prepare, shards: [], totals: { tests: 0, pass: 0, fail: 0 }, passed: false, refused: "runtime budget exhausted before preparing" };
-    const result = commandResult("PREPARE", command, await sandbox.run(worktree, command, timeout(), profile.env));
+    const timeoutMs = timeout();
+    if (timeoutMs <= 0) return { prepare, shards: [], totals: empty, passed: false, refused: "runtime budget exhausted before preparing", ...(prepare.length === 0 ? { notRun: "RUNTIME_BUDGET_EXHAUSTED" as const } : {}) };
+    const windowStart = now();
+    const result = { ...commandResult("PREPARE", command, await sandbox.run(worktree, command, timeoutMs, profile.env)), timeoutMs };
     prepare.push(result);
-    if (result.exitCode !== 0 || result.timedOut) return { prepare, shards: [], totals: { tests: 0, pass: 0, fail: 0 }, passed: false };
+    interruption ??= detectSuspension({ command: result.command, timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) }) ?? undefined;
+    if (result.exitCode !== 0 || result.timedOut) return { prepare, shards: [], totals: empty, passed: false, ...(interruption ? { interruption } : {}) };
   }
   const shards: ShardResult[] = [];
   for (const { source, command } of commands) {
     const startedAt = clock();
-    if (timeout() <= 0) {
-      shards.push({ source, command: command.join(" "), exitCode: null, timedOut: true, durationMs: 0, failingTests: ["runtime budget exhausted before this shard"], passingTests: [], outputSha256: sha256(""), startedAt });
+    const timeoutMs = timeout();
+    if (timeoutMs <= 0) {
+      shards.push({ source, command: command.join(" "), exitCode: null, timedOut: true, durationMs: 0, failingTests: ["runtime budget exhausted before this shard"], passingTests: [], outputSha256: sha256(""), startedAt, notRun: true });
       continue;
     }
-    const result = await sandbox.run(worktree, command, timeout(), profile.env);
+    const windowStart = now();
+    const result = await sandbox.run(worktree, command, timeoutMs, profile.env);
+    interruption ??= detectSuspension({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) }) ?? undefined;
     const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
     shards.push({
       source,
@@ -182,8 +202,9 @@ export async function runShardedSuite(options: ShardedRunOptions): Promise<Shard
       passingTests: parsed.passingTests,
       outputSha256: sha256(`${result.stdout}\n${result.stderr}`),
       startedAt,
+      timeoutMs,
     });
   }
   const totals = shards.reduce((sum, shard) => ({ tests: sum.tests + (shard.tests ?? 0), pass: sum.pass + (shard.pass ?? 0), fail: sum.fail + (shard.fail ?? 0) }), { tests: 0, pass: 0, fail: 0 });
-  return { prepare, shards, totals, passed: shards.every(shardPassed) };
+  return { prepare, shards, totals, passed: shards.every(shardPassed), ...(interruption ? { interruption } : {}) };
 }

@@ -2,6 +2,8 @@ import { failureSignature, similarity, type BudgetLimits, type ExecutorOutcome, 
 import type { AttemptDisposition, RepairEvidence } from "./repair-gate.js";
 import type { WorkOrder } from "./work-order.js";
 
+export { MAX_ENVIRONMENT_RECOVERIES, workOrderCounters, type WorkOrderCounters } from "./environment-recovery.js";
+
 /** Two patches whose changed lines are at least this similar are treated as the same attempt. */
 export const MATERIAL_DIFFERENCE_THRESHOLD = 0.85;
 
@@ -37,14 +39,22 @@ export interface AttemptLedger {
   readonly maxRepairAttempts: number;
   readonly maxModelCalls: number;
   readonly attempts: readonly AttemptRecord[];
+  /** Repairs and model calls spent by earlier runs of the same work order, carried into a re-verification (DEC-036). */
+  readonly carriedRepairs?: number;
+  readonly carriedModelCalls?: number;
 }
 
 export type AttemptDecision =
   | { readonly decision: "CONTINUE"; readonly reason: string }
   | { readonly decision: "STOP"; readonly status: "HUMAN_REVIEW_REQUIRED" | "PROPOSE"; readonly reason: string };
 
-export function createAttemptLedger(order: WorkOrder): AttemptLedger {
-  return { workId: order.WORK_ID, maxRepairAttempts: order.MAX_REPAIR_ATTEMPTS, maxModelCalls: order.MODEL_BUDGET.maxModelCalls, attempts: [] };
+export function createAttemptLedger(order: WorkOrder, carried: { readonly repairs?: number; readonly modelCalls?: number } = {}): AttemptLedger {
+  return { workId: order.WORK_ID, maxRepairAttempts: order.MAX_REPAIR_ATTEMPTS, maxModelCalls: order.MODEL_BUDGET.maxModelCalls, attempts: [], ...(carried.repairs ? { carriedRepairs: carried.repairs } : {}), ...(carried.modelCalls ? { carriedModelCalls: carried.modelCalls } : {}) };
+}
+
+/** Model calls spent on this work order, including earlier runs carried into a re-verification. */
+export function modelCallsUsed(ledger: AttemptLedger): number {
+  return (ledger.carriedModelCalls ?? 0) + ledger.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
 }
 
 /**
@@ -57,7 +67,7 @@ export function executorBudgetFor(order: WorkOrder, repairsUsed = 0): BudgetLimi
 
 /** Actual repair attempts: each re-run after an attempt, plus the executor's in-run repair retries. Stage transitions never count. */
 export function repairsUsed(ledger: AttemptLedger): number {
-  return Math.max(0, ledger.attempts.length - 1) + ledger.attempts.reduce((sum, item) => sum + (item.executorRetries ?? 0), 0);
+  return (ledger.carriedRepairs ?? 0) + Math.max(0, ledger.attempts.length - 1) + ledger.attempts.reduce((sum, item) => sum + (item.executorRetries ?? 0), 0);
 }
 
 export function changedLinesOf(patch: string): string {
@@ -87,7 +97,7 @@ export function assessNextAttempt(ledger: AttemptLedger): AttemptDecision {
   if (latest.boundaryDenied) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `attempt ${latest.attempt} crossed the protected boundary; no further modification` };
   if (latest.failureSignatures.length === 0 && latest.patchSha256 && latest.executorOutcome === "VERIFIED") return { decision: "STOP", status: "PROPOSE", reason: `attempt ${latest.attempt} has no failures; propose it for review` };
   if (latest.executorOutcome && STOP_OUTCOMES.includes(latest.executorOutcome)) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `executor reported ${latest.executorOutcome} on attempt ${latest.attempt}` };
-  const modelCalls = ledger.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
+  const modelCalls = modelCallsUsed(ledger);
   if (modelCalls >= ledger.maxModelCalls) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `model budget exhausted (${modelCalls}/${ledger.maxModelCalls} calls)` };
   const repairs = repairsUsed(ledger);
   if (repairs >= ledger.maxRepairAttempts) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `MAX_REPAIR_ATTEMPTS (${ledger.maxRepairAttempts}) reached` };

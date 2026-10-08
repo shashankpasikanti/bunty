@@ -32,6 +32,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-014 | Check the protected boundary and feature scope before choosing a code location | VERIFIED | Phase 5 runtime planning proposed packages/memory/src as a self-developable home; it is protected by P3-MEMORY, and governance imports would make any new module protected too |
 | LESSON-015 | A dependency closure that skips already-protected files cannot protect a carved-out folder | VERIFIED | P5-011 design: capability files under the SELF-DEV prefix are protected by rule, so protectedDependencyClosure() skipped them; once a scope grant lifted SELF-DEV, capability code imported by governance would have become writable |
 | LESSON-016 | A retry gate must spend model calls only on concrete repair evidence | VERIFIED | WORK-7B438BEC206BE7AF0F ended BLOCKED / BUDGET_EXHAUSTED (5 model calls, $0.6227) after a candidate that passed the full regression was re-implemented from scratch and truncated replies were charged as repairs |
+| LESSON-017 | An environment interruption is not an implementation defect | VERIFIED | WORK-43ED9B7229270BE4AA halted POLICY_BLOCK and INC-50159637E9F6ACEFD7 was recorded TEST_DEFECT, although the host slept during verification and no test ran |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -239,4 +240,17 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Reusable failure pattern | Treating every non-accepted attempt as a reason to call the model again, and counting harness failures (truncation, parse errors) as repairs, burns the repair budget without ever fixing the candidate. |
 | Status | VERIFIED |
 | Evidence | tests/p5g-retry-gate.test.ts, DEC-035 |
+| Risks | none recorded |
+
+## LESSON-017: An environment interruption is not an implementation defect
+
+| Field | Value |
+|---|---|
+| Incident | WORK-43ED9B7229270BE4AA (CAP-MSN-002 SLICE-01) halted POLICY_BLOCK / SECURITY_CHECK_FAILED and INC-50159637E9F6ACEFD7 was recorded TEST_DEFECT, although no test ran: the host slept during verification of PATCH-5BD56EC577745C64E4 |
+| Root-cause evidence | The Windows System log shows the host asleep from 09:53:04Z to 11:45:20Z, two minutes after the full-regression build started in the sandbox. The sleep counted against the runtime budget: the build was reported timed out after 6,775,349 ms, the full regression ran 0 of 33 test files, and SECURITY and NAMED_TESTS never started but were recorded FAIL. The retry gate checked SECURITY before the broken regression, so the not-run SECURITY check became POLICY_BLOCK; error intelligence mapped the halt to TEST_DEFECT. |
+| Remediation | DEC-036: NOT_RUN and INTERRUPTED check states; HOST_SUSPENDED detection from timer overshoot and heartbeat gaps; interruptions classified ENVIRONMENT_RECOVERY before SECURITY and mapped to ENVIRONMENT; the preserved candidate is re-verified with 0 model calls under separate repair, verification-run and environment-recovery counts; REM-HARNESS-002 links the old incident to the recovery without rewriting it. |
+| Verification | tests/p5h-environment-recovery.test.ts: a suspend during the build gives HOST_SUSPENDED with NOT_RUN later checks; a NOT_RUN SECURITY check is not POLICY_BLOCK; real security and test failures keep their classes; the re-verification makes 0 model calls, charges no repair and reaches review; limits are enforced; the autopilot resumes the same work order and patch across a restart. |
+| Reusable failure pattern | Recording a check that never ran as FAIL turns a sleeping laptop into a policy block or a test defect, and invites either a wasted model repair or a needless re-plan. Unknown is NOT_RUN, and an interruption is answered by verifying the same candidate again. |
+| Status | VERIFIED |
+| Evidence | tests/p5h-environment-recovery.test.ts, DEC-036, WORK-43ED9B7229270BE4AA, INC-50159637E9F6ACEFD7 |
 | Risks | none recorded |
