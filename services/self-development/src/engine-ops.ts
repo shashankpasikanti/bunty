@@ -126,7 +126,8 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
   if (result.review) log(`REVIEW_ID: ${result.review.REVIEW_ID} — ${result.review.verdict}`);
   log(`Model usage: ${result.usage.modelCalls} call(s), ${result.usage.inputTokens} input / ${result.usage.outputTokens} output tokens, $${result.usage.costUsd} (${result.usage.status})`);
   log(`Ledger: ${result.ledgerPath}`);
-  return { order: result.order, status: result.order.STATUS, stopReason: result.stopReason, modelCalls: result.usage.modelCalls, environmentBlocked: result.environmentBlocked === true };
+  if (result.disposition) log(`DISPOSITION: ${result.disposition}`);
+  return { order: result.order, status: result.order.STATUS, stopReason: result.stopReason, modelCalls: result.usage.modelCalls, environmentBlocked: result.environmentBlocked === true, ...(result.disposition ? { disposition: result.disposition } : {}) };
 }
 
 export async function attestRuntimeProject(options: { root: string; project: EngineeringProject; operator: string; revision?: string; log?: Log }): Promise<AttestResult & { readonly path?: string }> {

@@ -10,7 +10,8 @@ import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
-import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, transitionMission, validateMission, type ExecutionPath, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
+import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, type HarnessRemediation } from "./harness-remediations.js";
+import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, retrySliceAfterHarnessDefect, transitionMission, validateMission, type ExecutionPath, type HarnessRetriedWork, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 
@@ -515,6 +516,22 @@ interface WorkOrderEvidence {
 
 const HALT_EVENTS = ["ENVIRONMENT_RESOURCE_BLOCKED", "WORK_REFUSED", "WORK_REJECTED", "ACCEPTANCE_CONTRACT_REFUSED", "PATH_REJECTED", "PATCH_REFUSED", "VALIDATION_REFUSED"];
 
+/**
+ * A stop caused by the harness rather than the change (DEC-035): the gate's own HARNESS_RECOVERY classification, or the
+ * pre-DEC-035 shape of an executor that exhausted its budget and left an EMPTY patch with nothing redacted. A refused
+ * patch with secret content or redactions is never reclassified; it stays a security event.
+ */
+export function harnessHaltCode(entries: readonly { readonly event: string; readonly data: unknown }[]): string | null {
+  const halted = entries.filter((entry) => entry.event === "HALTED").at(-1)?.data as { disposition?: string; code?: string } | undefined;
+  if (halted?.disposition === "HARNESS_RECOVERY" && typeof halted.code === "string") return halted.code;
+  const refusedIndex = entries.map((entry) => entry.event).lastIndexOf("PATCH_REFUSED");
+  if (refusedIndex === -1) return null;
+  const refused = entries[refusedIndex]!.data as { status?: string; redactions?: readonly string[] };
+  if (refused.status !== "EMPTY" || (refused.redactions ?? []).length > 0) return null;
+  const run = entries.slice(0, refusedIndex).filter((entry) => entry.event === "EXECUTOR_RUN").at(-1)?.data as { executorOutcome?: string } | undefined;
+  return run?.executorOutcome === "BUDGET_EXHAUSTED" || run?.executorOutcome === "INCONCLUSIVE" ? "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE" : null;
+}
+
 /** Reads a self-dev work order and its verified ledger. Read-only: the engine's artifacts are never modified. */
 export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEvidence | { readonly error: string } {
   if (!isBuntyId(workId) || !workId.startsWith("WORK-")) return { error: "WORK_ID is malformed." };
@@ -533,7 +550,7 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
     order,
     runIds,
     commit: commitId ? { COMMIT_ID: commitId, BRANCH: approvedData?.acceptedBranch ?? null } : null,
-    haltCode: halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
+    haltCode: harnessHaltCode(entries) ?? halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
     verified: entries.some((entry) => entry.event === "VERIFIED"),
     approver: typeof approvedData?.approverUserId === "string" ? approvedData.approverUserId : null,
   };
@@ -845,6 +862,96 @@ export function cancelMission(context: ControllerContext, missionId: string | un
     CLOSED_MISSIONS: [...state.CLOSED_MISSIONS, cancelled.MISSION_ID],
   }, { MISSION_ID: cancelled.MISSION_ID }, { mission: cancelled, reason });
   return { kind: "RESUMED", mission: cancelled, state: next };
+}
+
+/** Why the blocked mission's slice cannot be retried, or the facts the SLICE_RETRY decision records. */
+export function sliceRetryEligibility(root: string, mission: Mission): { readonly workId: BuntyId<"WORK">; readonly sliceId: BuntyId<"SLC">; readonly haltCode: string; readonly remediation: HarnessRemediation; readonly modelCalls: number; readonly costUsd: number; readonly anySliceAccepted: boolean } | { readonly reason: string } {
+  if (mission.STATUS !== "BLOCKED") return { reason: `Mission ${mission.MISSION_ID} is ${mission.STATUS}, not BLOCKED.` };
+  const plan = mission.SLICE_PLAN;
+  if (!plan) return { reason: `Mission ${mission.MISSION_ID} is not sliced; a human re-plans it (BLOCKED -> PLANNED) or cancels it.` };
+  const stateOf = workStateOf(root);
+  const slice = plan.SLICES.find((item) => item.WORK_ID !== undefined && stateOf(item.WORK_ID)?.status !== "ACCEPTED");
+  if (!slice?.WORK_ID) return { reason: "No linked slice work order stopped the mission." };
+  const evidence = readWorkOrderEvidence(root, slice.WORK_ID);
+  if ("error" in evidence) return { reason: evidence.error };
+  if (evidence.order.STATUS !== "HUMAN_REVIEW_REQUIRED") return { reason: `${slice.WORK_ID} is ${evidence.order.STATUS}, not a stopped work order.` };
+  const entries = readLedger(ledgerPath(root, slice.WORK_ID));
+  if (entries.some((entry) => entry.event === "PATCH_REFUSED" && (((entry.data as { status?: string }).status === "REJECTED_SECRET_CONTENT") || ((entry.data as { redactions?: readonly string[] }).redactions ?? []).length > 0))) return { reason: `${slice.WORK_ID} refused secret content; that is a security event, never a harness retry.` };
+  let remediations: readonly HarnessRemediation[];
+  try {
+    remediations = loadHarnessRemediations(root);
+  } catch (error) {
+    return { reason: (error as Error).message };
+  }
+  const remediation = remediationFor(remediations, slice.WORK_ID, evidence.haltCode);
+  if (typeof remediation === "string") return { reason: remediation };
+  if (plan.SUPERSEDED_WORK.some((item) => item.DECISION === "DEC-035" && item.SLICE_ID === slice.SLICE_ID && item.REMEDIATION_ID === remediation.REMEDIATION_ID)) return { reason: `${slice.SLICE_ID} was already retried once for ${remediation.REMEDIATION_ID}.` };
+  const usage = entries.filter((entry) => entry.event === "USAGE_RECORDED").map((entry) => entry.data as { modelCalls?: number; costUsd?: number });
+  return {
+    workId: slice.WORK_ID,
+    sliceId: slice.SLICE_ID,
+    haltCode: evidence.haltCode!,
+    remediation,
+    modelCalls: usage.reduce((sum, item) => sum + (item.modelCalls ?? 0), 0),
+    costUsd: usage.reduce((sum, item) => sum + (item.costUsd ?? 0), 0),
+    anySliceAccepted: plan.SLICES.some((item) => item.WORK_ID !== undefined && stateOf(item.WORK_ID)?.status === "ACCEPTED"),
+  };
+}
+
+/**
+ * DEC-035 SLICE_RETRY. A human (the autopilot's `--as USR`) replaces a slice work order that a registered, remediated
+ * harness defect stopped. The old work order, its ledger and its incident stay untouched as history; approval, scope,
+ * acceptance criteria and the slice plan are kept. Nothing is planned or run here.
+ */
+export function retryBlockedSlice(context: ControllerContext, missionId: string | undefined, actor: HumanActor): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const denied = humanCheck(context, actor, mission.MISSION_ID);
+  if (denied) return denied;
+  const eligible = sliceRetryEligibility(context.root, mission);
+  if ("reason" in eligible) return refuse(context, "MISSION_STATE_MISMATCH", `SLICE_RETRY refused: ${eligible.reason}`, { missionId: mission.MISSION_ID });
+  const record = buildFailureRecord({
+    projectId: mission.PROJECT_ID,
+    sourceKey: `MISSION:${mission.MISSION_ID}:${eligible.workId}:SLICE_RETRY:${eligible.remediation.REMEDIATION_ID}`,
+    code: eligible.haltCode,
+    summary: `${eligible.workId} stopped at HUMAN_REVIEW_REQUIRED on a harness defect (${eligible.haltCode}) after ${eligible.modelCalls} model calls ($${eligible.costUsd.toFixed(4)}); remediated by ${eligible.remediation.REMEDIATION_ID} (${eligible.remediation.DECISION}).`,
+    evidence: [`artifacts/self-dev/${eligible.workId}/ledger.jsonl`, HARNESS_REMEDIATIONS_PATH],
+    missionId: mission.MISSION_ID,
+    workId: eligible.workId,
+    rootCauseStatus: "PROVEN",
+    nextAction: `Historical: ${eligible.workId} is replaced by a new work order for ${eligible.sliceId} (SLICE_RETRY by ${actor.actor}). It is never re-run and never counted as ACCEPTED.`,
+  });
+  new IncidentRegistry(context.root, mission.PROJECT_ID, context.now).record(incidentEntry(record, record.SUMMARY));
+  const retried: HarnessRetriedWork = {
+    WORK_ID: eligible.workId,
+    STATUS: "HUMAN_REVIEW_REQUIRED",
+    HALT: eligible.haltCode,
+    REASON: eligible.remediation.SUMMARY,
+    MODEL_CALLS: eligible.modelCalls,
+    COST_USD: Number(eligible.costUsd.toFixed(6)),
+    SLICE_ID: eligible.sliceId,
+    INCIDENT_ID: record.INCIDENT_ID,
+    REMEDIATION_ID: eligible.remediation.REMEDIATION_ID,
+    RETRIED_BY: actor.actor as BuntyId<"USR">,
+    DECISION: "DEC-035",
+  };
+  const nextAction = `Plan a new work order for ${eligible.sliceId}: node scripts/bunty.mjs autopilot --as USR-<HUMAN>`;
+  let resumed: Mission;
+  try {
+    resumed = retrySliceAfterHarnessDefect(mission, retried, { actor: actor.actor, anySliceAccepted: eligible.anySliceAccepted, nextAction });
+  } catch (error) {
+    return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID });
+  }
+  const issues = validateMission(resumed);
+  if (issues.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `SLICE_RETRY refused by the mission contract: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  const next = store.commit(
+    "SLICE_RETRY_RECORDED",
+    { ...state, CURRENT_MISSION: resumed, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: mission.MISSION_ID, ACTION: nextAction }, BLOCKERS: [] },
+    { WORK_ID: eligible.workId },
+    { decision: "DEC-035", humanDecision: "SLICE_RETRY", decidedBy: actor.actor, remediation: eligible.remediation.REMEDIATION_ID, superseded: retried, approvalKept: mission.APPROVED_BY, scopeHash: mission.SCOPE_HASH, modelCalls: 0 },
+  );
+  return { kind: "RESUMED", mission: resumed, state: next };
 }
 
 export function missionStatus(context: ControllerContext): ControllerOutcome {

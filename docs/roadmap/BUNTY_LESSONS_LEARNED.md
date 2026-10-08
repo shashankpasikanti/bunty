@@ -31,6 +31,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-013 | A NO_FALSE_DONE closure audit before certification | VERIFIED | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) |
 | LESSON-014 | Check the protected boundary and feature scope before choosing a code location | VERIFIED | Phase 5 runtime planning proposed packages/memory/src as a self-developable home; it is protected by P3-MEMORY, and governance imports would make any new module protected too |
 | LESSON-015 | A dependency closure that skips already-protected files cannot protect a carved-out folder | VERIFIED | P5-011 design: capability files under the SELF-DEV prefix are protected by rule, so protectedDependencyClosure() skipped them; once a scope grant lifted SELF-DEV, capability code imported by governance would have become writable |
+| LESSON-016 | A retry gate must spend model calls only on concrete repair evidence | VERIFIED | WORK-7B438BEC206BE7AF0F ended BLOCKED / BUDGET_EXHAUSTED (5 model calls, $0.6227) after a candidate that passed the full regression was re-implemented from scratch and truncated replies were charged as repairs |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -226,3 +227,16 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Status | VERIFIED |
 | Evidence | tests/p5b-scope-authorization.test.ts, DEC-031 |
 | Risks | RSK-005 |
+
+## LESSON-016: A retry gate must spend model calls only on concrete repair evidence
+
+| Field | Value |
+|---|---|
+| Incident | WORK-7B438BEC206BE7AF0F (CAP-MSN-002 SLICE-01) ended BLOCKED / BUDGET_EXHAUSTED with 5 model calls and $0.6227 after its first candidate had passed the full regression, security and acceptance evidence |
+| Root-cause evidence | Ledger seq 11-17: review CHANGES_REQUIRED for DUPLICATE_ARCHITECTURE only; the orchestrator re-ran the executor from the base revision with text feedback; all 3 replies of attempt 2 used exactly 8000 output tokens (the cap); proposeFeature charged each unparseable truncated reply to budget.beforeRetry(), the same counter as MAX_REPAIR_ATTEMPTS; the run ended BUDGET_EXHAUSTED with 0 repairs and an EMPTY patch, which error intelligence mapped to SECURITY_EVENT. The executor's REGRESSION NOT_MET was informational (targeted run) and did not trigger the retry. |
+| Remediation | DEC-035: NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE with recorded REPAIR_AUTHORIZED / REPAIR_REFUSED; truncation detected (MODEL_OUTPUT_TRUNCATED) and never re-asked; output cap sized to the change limit; format retries apart from repairs; repairs counted across the work order; incremental, edits-only repair of a reviewed candidate; EMPTY patch after model exhaustion classified HARNESS_DEFECT; one SLICE_RETRY per protected harness remediation. |
+| Verification | tests/p5g-retry-gate.test.ts: exact pattern reaches PROPOSED with one model call; AC and regression failures authorize a repair with evidence; harness, environment and truncation stops make no further model call; SLICE_RETRY plans a new work order without running it and leaves the old ledger unchanged. |
+| Reusable failure pattern | Treating every non-accepted attempt as a reason to call the model again, and counting harness failures (truncation, parse errors) as repairs, burns the repair budget without ever fixing the candidate. |
+| Status | VERIFIED |
+| Evidence | tests/p5g-retry-gate.test.ts, DEC-035 |
+| Risks | none recorded |

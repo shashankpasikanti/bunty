@@ -26,6 +26,8 @@ export interface ModelCompletion {
   readonly latencyMs: number;
   readonly provider: string;
   readonly model: string;
+  /** Provider finish reason when reported; "length" means the reply was cut off at maxTokens. */
+  readonly finishReason?: string;
 }
 
 export interface ModelAdapter {
@@ -95,14 +97,16 @@ export class OpenRouterAdapter implements ModelAdapter {
         throw new Error(`Model provider returned HTTP ${response.status}: ${redactProviderText(body)}`);
       }
       const payload = (await response.json()) as {
-        choices?: { message?: { content?: string } }[];
+        choices?: { message?: { content?: string }; finish_reason?: string }[];
         usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
         model?: string;
       };
       const text = payload.choices?.[0]?.message?.content;
       if (typeof text !== "string") throw new Error("Model provider returned no completion text.");
+      const finishReason = payload.choices?.[0]?.finish_reason;
       return {
         text,
+        ...(typeof finishReason === "string" ? { finishReason } : {}),
         usage: {
           ...(typeof payload.usage?.prompt_tokens === "number" ? { inputTokens: payload.usage.prompt_tokens } : {}),
           ...(typeof payload.usage?.completion_tokens === "number" ? { outputTokens: payload.usage.completion_tokens } : {}),
@@ -118,7 +122,13 @@ export class OpenRouterAdapter implements ModelAdapter {
   }
 }
 
-export type ScriptedResponse = string | ((request: ModelCompletionRequest, call: number) => string);
+export interface ScriptedReply {
+  readonly text: string;
+  readonly finishReason?: string;
+  readonly outputTokens?: number;
+}
+
+export type ScriptedResponse = string | ScriptedReply | ((request: ModelCompletionRequest, call: number) => string | ScriptedReply);
 
 export class ScriptedModelAdapter implements ModelAdapter {
   readonly provider = "scripted";
@@ -134,8 +144,9 @@ export class ScriptedModelAdapter implements ModelAdapter {
     const call = this.calls;
     this.calls += 1;
     if (response === undefined) throw new Error("Scripted model has no responses.");
-    const text = typeof response === "function" ? response(request, call) : response;
-    return { text, usage: { inputTokens: 100, outputTokens: 50 }, costUsd: 0, latencyMs: 1, provider: this.provider, model: this.model };
+    const produced = typeof response === "function" ? response(request, call) : response;
+    const reply: ScriptedReply = typeof produced === "string" ? { text: produced } : produced;
+    return { text: reply.text, usage: { inputTokens: 100, outputTokens: reply.outputTokens ?? 50 }, costUsd: 0, latencyMs: 1, provider: this.provider, model: this.model, ...(reply.finishReason ? { finishReason: reply.finishReason } : {}) };
   }
 }
 

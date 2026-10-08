@@ -142,6 +142,23 @@ export interface ExecutorInput {
   readonly root: string;
   /** Work Order acceptance criteria; when present they replace goal-derived criteria verbatim. */
   readonly acceptance?: CanonicalAcceptanceContract;
+  /**
+   * Incremental repair of an earlier candidate (bounded-change flow only): the candidate files are restored on top of the
+   * base revision after the baseline is captured, and the model is asked only for edits that address the evidence.
+   */
+  readonly repairOf?: CandidateRepair;
+}
+
+export interface CandidateRepair {
+  readonly files: readonly { readonly path: string; readonly content: string }[];
+  readonly evidence: readonly string[];
+}
+
+/** Why a run stopped without a candidate when the cause is not the change itself. */
+export interface ExecutorStop {
+  readonly class: "HARNESS" | "ENVIRONMENT" | "POLICY";
+  readonly code: string;
+  readonly detail: string;
 }
 
 export interface CanonicalAcceptanceCriterion {
@@ -255,7 +272,10 @@ export interface BudgetSnapshot {
   readonly outputTokens?: number;
   readonly costUsd?: number;
   readonly elapsedMs: number;
+  /** Repair retries only: a re-ask after a real failure (policy rejection, failing focused tests, induced regression). */
   readonly retries: number;
+  /** Re-asks for a complete but unusable model reply; never repairs. */
+  readonly formatRetries?: number;
   readonly limits: { readonly maxModelCalls: number; readonly maxRetries: number; readonly maxRuntimeMs: number };
   readonly exhausted?: string;
 }
@@ -305,6 +325,7 @@ export interface ExecutorResult {
   readonly startedAt: string;
   readonly completedAt: string;
   readonly error?: string;
+  readonly stop?: ExecutorStop;
 }
 
 const stageCodes: Readonly<Record<ExecutorStageName, string>> = {

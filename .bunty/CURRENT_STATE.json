@@ -3,26 +3,31 @@
   "PROJECT_ID": "PRJ-BUNTY",
   "CURRENT_PHASE": "Phase 5 self-improvement",
   "CURRENT_MISSION": "MSN-BB45E23FF307AD665F",
-  "CURRENT_SLICE": "UNKNOWN",
+  "CURRENT_SLICE": "SLC-BE86ED82BE4A4F4F53",
   "LAST_COMPLETED_MISSION": "UNKNOWN",
   "COMPLETED_WORK": [
     "P5-015 mission to work order compiler (DEC-032)",
     "Bounded mission slicer (DEC-033)",
-    "P5-016 autonomous run controller (DEC-034)"
+    "P5-016 autonomous run controller (DEC-034)",
+    "P5-017 executor retry-gate repair (DEC-035)"
   ],
   "PENDING_WORK": [
-    "CAP-MSN-002 via P5-008: SLICE-01 AC-01..AC-05, then SLICE-02 AC-06..AC-10, then parent verification (not started)"
+    "CAP-MSN-002 SLICE-01 (AC-01..AC-05): the next autopilot run records a SLICE_RETRY under REM-HARNESS-001 and plans a new work order for the slice; it stops before running it"
   ],
-  "BLOCKERS": [],
+  "BLOCKERS": [
+    "Mission blocked: INC-8D8B192A67F151ABF2 (harness defect MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE, remediated by DEC-035)"
+  ],
   "KNOWN_ERRORS": [
-    "WORK-DAB291F572E0BAF399: HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED (10 > 6), 0 model calls; historical, never retried"
+    "WORK-DAB291F572E0BAF399: HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED (10 > 6), 0 model calls; historical, never retried",
+    "WORK-7B438BEC206BE7AF0F: BLOCKED / HUMAN_REVIEW_REQUIRED after BUDGET_EXHAUSTED, 5 model calls, $0.6227; historical, never re-run, never counted as PASS"
   ],
   "KNOWN_BAD_APPROACHES": [
-    "Running a mission with more than 6 behavioural criteria as one work order (DEC-033)"
+    "Running a mission with more than 6 behavioural criteria as one work order (DEC-033)",
+    "Re-implementing a reviewed candidate from scratch after a review finding, or re-asking a truncated model reply (DEC-035)"
   ],
   "LAST_APPROVED_COMMIT": "9966e991cb9706d689342ed3e2b26272faddf78c",
   "DEPLOYMENT_STATE": "LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN",
   "VERIFICATION_LEVEL": "UNKNOWN",
-  "NEXT_RECOMMENDED_ACTION": "When a human chooses to start CAP-MSN-002: node scripts/bunty.mjs autopilot --as USR-<HUMAN>",
-  "UPDATED_AT": "2026-10-08T00:00:00.000Z"
+  "NEXT_RECOMMENDED_ACTION": "node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY",
+  "UPDATED_AT": "2026-10-08T12:00:00.000Z"
 }

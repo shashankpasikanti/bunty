@@ -60,4 +60,16 @@ export const operatorMessages = {
   humanDecision: (detail: string) => `A human decision is needed: ${detail}`,
   failure: (failureClass: string, detail: string) => `Build stopped on a ${classWord(failureClass)} failure: ${detail} Evidence is saved. Human review is required.`,
   blockedMission: (detail: string) => `The mission is blocked and waits for a human decision. ${detail}`,
+  sliceRetried: (modelCalls: number) => `The blocked slice stopped on a known test-harness defect that is now fixed, not on the code. Its old work order (${modelCalls} model call${modelCalls === 1 ? "" : "s"}) stays on record as a failure; I am planning a fresh work order for the same slice with the same approval and scope.`,
+  replacementPlanned: (label: string, workId: string) => `${humanSlice(label)} has a fresh work order (${workId}). I stopped before running it; run the autopilot again to start it.`,
+  disposition: (disposition: string) => DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`,
+};
+
+const DISPOSITION_WORDS: Readonly<Record<string, string>> = {
+  IMPLEMENTATION_REPAIR_REQUIRED: "The change failed a concrete check; a repair needs that evidence and the repair budget.",
+  VERIFICATION_CONTINUE: "Verification found nothing a model repair could fix.",
+  HARNESS_RECOVERY: "The run stopped on a test-harness problem, not on the code. No model repair was attempted.",
+  ENVIRONMENT_RECOVERY: "The run stopped because this machine lacked resources. No model repair was attempted.",
+  POLICY_BLOCK: "The run stopped at a policy boundary. No model repair was attempted.",
+  HUMAN_DECISION: "The run needs a human decision before anything else is tried.",
 };

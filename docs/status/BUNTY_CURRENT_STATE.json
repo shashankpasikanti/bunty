@@ -1270,9 +1270,28 @@
       "tests": { "files": ["tests/p5e-autopilot.test.ts", "tests/p5f-project-runtime.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5E", "GATE-SECURITY-TESTS-P5F", "GATE-PROJECT-STATE"] },
       "model_calls": 0
     },
+    "executor_retry_gate_repair": {
+      "backlog_item": "P5-017",
+      "capabilities": ["CAP-ERR-005", "CAP-OPS-AUTO-001"],
+      "status": "IMPLEMENTED",
+      "decision": "DEC-035",
+      "rule": "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE",
+      "dispositions": ["IMPLEMENTATION_REPAIR_REQUIRED", "VERIFICATION_CONTINUE", "HARNESS_RECOVERY", "ENVIRONMENT_RECOVERY", "POLICY_BLOCK", "HUMAN_DECISION"],
+      "repair_evidence_fields": ["REPAIR_REASON", "FAILURE_CLASS", "FAILED_ACS", "FAILED_TESTS", "EVIDENCE", "WHY_MODEL_CAN_HELP"],
+      "modules": ["services/self-development/src/repair-gate.ts", "services/self-development/src/anti-thrashing.ts", "services/self-development/src/orchestrator.ts", "services/engineering-executor/src/budget.ts", "services/engineering-executor/src/executor.ts", "intelligence/models/src/model-adapter.ts", "services/self-development/src/phase5/harness-remediations.ts"],
+      "root_cause": "WORK-7B438BEC206BE7AF0F attempt 1 passed the full regression (413 tests, 0 fail), security and acceptance evidence; review found DUPLICATE_ARCHITECTURE only. Attempt 2 re-implemented from scratch; all 3 replies hit the 8000-token output cap and each truncated reply was charged to the repair budget, ending BUDGET_EXHAUSTED with an EMPTY patch misclassified SECURITY_EVENT. REGRESSION NOT_MET was informational executor metadata.",
+      "regression_still_mandatory": true,
+      "limits_raised": false,
+      "harness_remediations": "docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json (REM-HARNESS-001, protected by GATE-HARNESS-REMEDIATIONS)",
+      "blocked_work_preserved": "WORK-7B438BEC206BE7AF0F: BLOCKED / HUMAN_REVIEW_REQUIRED, BUDGET_EXHAUSTED, 5 model calls, $0.6227; historical, never re-run, never PASS",
+      "cap_msn_002_changed": false,
+      "cap_msn_002_executed": false,
+      "tests": { "files": ["tests/p5g-retry-gate.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5G", "GATE-HARNESS-REMEDIATIONS"] },
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is APPROVED. Its single 10-criterion draft is superseded by the slicer (DEC-033); WORK-DAB291F572E0BAF399 stays historical HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED with 0 model calls. When a human chooses to start it, run node scripts/bunty.mjs autopilot --as USR-<HUMAN> (DEC-034): it slices the mission, refreshes the baseline attestation if needed, plans, links and runs SLICE-01 through the certified engine and stops at the human work-order decision; merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is BLOCKED by WORK-7B438BEC206BE7AF0F, a harness defect remediated by DEC-035 (REM-HARNESS-001). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: it records the SLICE_RETRY, keeps the approval, scope and slice plan, plans a new work order for SLICE-01 (AC-01..AC-05) and stops before running it; the following autopilot run executes it and stops at the human work-order decision. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

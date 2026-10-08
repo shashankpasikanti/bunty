@@ -12,6 +12,7 @@ import {
   canonicalAcceptanceIssues,
   classifyEngineeringMission,
   type BudgetSnapshot,
+  type CandidateRepair,
   type EngineeringProject,
   type ExecutorDeps,
   type StagedValidation,
@@ -20,7 +21,8 @@ import {
 import { sandboxIdentity, verifyAttestation } from "./baseline-attestation.js";
 import { systemResourceProbe, type ResourcePreflight, type ResourceProbe } from "./resource-preflight.js";
 import { createSelector, securityShardsFor, stage1Files } from "./validation-plan.js";
-import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
+import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, repairsUsed, signaturesOf, type AttemptLedger } from "./anti-thrashing.js";
+import { classifyNoCandidate, classifyPathRejection, classifyReviewedCandidate, repairEvidenceIssues, type AttemptClassification, type AttemptDisposition } from "./repair-gate.js";
 import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "./approval-gate.js";
 import { AuditLedger } from "./audit-ledger.js";
 import { buildChangePackage, type ChangePackage } from "./change-package.js";
@@ -79,6 +81,14 @@ export interface WorkOrderRun {
   readonly resourcePreflights?: readonly ResourcePreflight[];
   /** Validation was refused for lack of resources: neither a pass nor a failure of the change. */
   readonly environmentBlocked?: boolean;
+  /** How the last attempt was classified when the run stopped without a proposal (DEC-035). */
+  readonly disposition?: AttemptDisposition;
+}
+
+const classified = (item: AttemptClassification) => ({ disposition: item.disposition, dispositionCode: item.code, ...(item.evidence ? { repairEvidence: item.evidence } : {}) });
+
+function candidateFiles(worktree: string, changePackage: ChangePackage): CandidateRepair["files"] {
+  return changePackage.FILES_CHANGED.filter((file) => file.status !== "D").map((file) => ({ path: file.path, content: readFileSync(join(worktree, file.path), "utf8") }));
 }
 
 export const ENVIRONMENT_RESOURCE_BLOCKED = "ENVIRONMENT_RESOURCE_BLOCKED";
@@ -227,20 +237,33 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   const { model: suppliedModel, modelFactory, validation: _callerValidation, ...otherDeps } = options.executorDeps ?? {};
   const codingModel = suppliedModel ?? modelFactory?.();
   let lastFeedback: string[] = [];
+  let repairCandidate: CandidateRepair | undefined;
   let latest: { boundary?: BoundaryResult; changePackage?: ChangePackage; patch?: string; verification?: VerificationResult; review?: ChangeReview; worktree?: string } = {};
 
   for (;;) {
-    const decision = assessNextAttempt(attempts);
+    const previous = attempts.attempts.at(-1);
+    let decision = assessNextAttempt(attempts);
+    const evidenceIssues = previous && decision.decision === "CONTINUE" ? repairEvidenceIssues(previous.repairEvidence) : [];
+    if (evidenceIssues.length > 0) decision = { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE: ${evidenceIssues.join("; ")}` };
     if (decision.decision === "STOP") {
+      if (previous && decision.reason.startsWith("NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE")) {
+        ledger.append("REPAIR_REFUSED", { WORK_ID: order.WORK_ID }, { rule: "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE", afterAttempt: previous.attempt, disposition: previous.disposition ?? null, code: previous.dispositionCode ?? null, reason: decision.reason, modelCalls: 0 });
+      }
       order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
-      ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: decision.reason, attempts: attempts.attempts.length });
-      return finish({ ...latest, revision: index.revision, context, stopReason: decision.reason });
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID }, { reason: decision.reason, attempts: attempts.attempts.length, ...(previous?.disposition ? { disposition: previous.disposition, code: previous.dispositionCode } : {}) });
+      return finish({ ...latest, revision: index.revision, context, stopReason: decision.reason, ...(previous?.disposition ? { disposition: previous.disposition } : {}) });
     }
     const attemptNumber = attempts.attempts.length + 1;
+    const used = repairsUsed(attempts);
+    if (previous?.repairEvidence) {
+      ledger.append("REPAIR_AUTHORIZED", { WORK_ID: order.WORK_ID }, { rule: "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE", attempt: attemptNumber, afterAttempt: previous.attempt, ...previous.repairEvidence, incremental: repairCandidate !== undefined, repairsUsed: used, maxRepairAttempts: order.MAX_REPAIR_ATTEMPTS });
+    }
     const seed = stableEvidenceHash(`${order.WORK_ID}:${attemptNumber}:${options.now?.() ?? new Date().toISOString()}`);
     const runId = createBuntyId("RUN", `SD${seed}`);
     const usedCalls = attempts.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
-    const limits = executorBudgetFor(order);
+    const limits = executorBudgetFor(order, used + (previous ? 1 : 0));
+    const repairOf = repairCandidate;
+    repairCandidate = undefined;
     const guard = codingModel ? new PathEnforcingModelAdapter(codingModel, order, closure, grant) : undefined;
     const result = await runEngineeringMission(
       {
@@ -253,6 +276,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
         restrictions: [...handoff.restrictions, ...lastFeedback],
         root,
         ...(handoff.acceptance ? { acceptance: handoff.acceptance } : {}),
+        ...(repairOf ? { repairOf } : {}),
       },
       { ...otherDeps, ...(sharedSandbox ? { sandbox: sharedSandbox } : {}), ...(validationDeps ? { validation: validationDeps } : {}), ...(guard ? { model: guard } : {}), budgetLimits: { ...limits, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) }, baseCommit: index.revision },
     );
@@ -268,12 +292,12 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       const proposedPaths = [...new Set(rejectedProposals.flatMap((item) => item.proposedPaths))].sort();
       ledger.append("PATH_REJECTED", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { stage: "MODEL_PROPOSAL", runId, attempt: attemptNumber, approvedPaths: order.ALLOWED_SCOPE, proposedPaths, violations, appliedToWorktree: false });
       lastFeedback = [pathFeedback(attemptNumber, order, violations)];
-      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: proposedPaths.join("\n"), failureSignatures: signaturesOf(violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `proposed unapproved path(s): ${proposedPaths.join(", ")}`, boundaryDenied: crossesBoundary(violations), modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: proposedPaths.join("\n"), failureSignatures: signaturesOf(violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `proposed unapproved path(s): ${proposedPaths.join(", ")}`, boundaryDenied: crossesBoundary(violations), modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyPathRejection(violations, order.ALLOWED_SCOPE, crossesBoundary(violations))) });
       continue;
     }
 
     if (!worktree || !result.workspace || result.workspace.sourceCommit !== index.revision) {
-      attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result)) });
       continue;
     }
 
@@ -282,7 +306,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     ledger.append("BOUNDARY_CHECKED", { WORK_ID: order.WORK_ID }, boundary);
     latest = { boundary, worktree };
     if (boundary.decision === "DENY") {
-      attempts = recordAttempt(attempts, { executorOutcome: result.outcome, changedLines: "", failureSignatures: [], rootCause: "protected boundary crossed", boundaryDenied: true, modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: result.outcome, changedLines: "", failureSignatures: [], rootCause: "protected boundary crossed", boundaryDenied: true, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, disposition: "POLICY_BLOCK", dispositionCode: "PROTECTED_BOUNDARY" });
       continue;
     }
     const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure, grant);
@@ -290,14 +314,14 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     if (approvedPaths.decision === "DENY") {
       ledger.append("PATH_REJECTED", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { stage: "WORKTREE_DIFF", runId, attempt: attemptNumber, approvedPaths: order.ALLOWED_SCOPE, changedPaths: approvedPaths.checkedPaths, violations: approvedPaths.violations, appliedToWorktree: true, acceptedForVerification: false });
       lastFeedback = [pathFeedback(attemptNumber, order, approvedPaths.violations)];
-      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: [...changes.addedLines.entries()].map(([path, lines]) => `${path}\n${lines.join("\n")}`).join("\n"), failureSignatures: signaturesOf(approvedPaths.violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `changed unapproved path(s): ${approvedPaths.violations.map((item) => item.path).join(", ")}`, boundaryDenied: crossesBoundary(approvedPaths.violations), modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: "PATH_REJECTED", changedLines: [...changes.addedLines.entries()].map(([path, lines]) => `${path}\n${lines.join("\n")}`).join("\n"), failureSignatures: signaturesOf(approvedPaths.violations.map((item) => ({ name: `${item.code} ${item.path}` }))), rootCause: `changed unapproved path(s): ${approvedPaths.violations.map((item) => item.path).join(", ")}`, boundaryDenied: crossesBoundary(approvedPaths.violations), modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyPathRejection(approvedPaths.violations, order.ALLOWED_SCOPE, crossesBoundary(approvedPaths.violations))) });
       continue;
     }
 
     const packaged = await buildChangePackage({ worktree, baseRevision: index.revision, branch: result.workspace.branch, workId: order.WORK_ID, artifactDir: join(root, "artifacts", "self-dev", order.WORK_ID) });
     if (packaged.status !== "PACKAGED") {
       ledger.append("PATCH_REFUSED", { WORK_ID: order.WORK_ID }, { status: packaged.status, reason: packaged.reason, redactions: packaged.redactions });
-      attempts = recordAttempt(attempts, { executorOutcome: packaged.status === "REJECTED_SECRET_CONTENT" ? "REQUIRES_REVIEW" : result.outcome, changedLines: "", failureSignatures: signaturesOf([{ name: packaged.status }]), rootCause: packaged.reason, boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: packaged.status === "REJECTED_SECRET_CONTENT" ? "REQUIRES_REVIEW" : result.outcome, changedLines: "", failureSignatures: signaturesOf([{ name: packaged.status }]), rootCause: packaged.reason, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result, packaged)) });
       continue;
     }
     const { changePackage, patch } = packaged;
@@ -307,7 +331,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     if (blockedBeforeRegression) {
       order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
       ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `${ENVIRONMENT_RESOURCE_BLOCKED} before the full regression; the patch is neither passed nor failed` });
-      return finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true });
+      return finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true, disposition: "ENVIRONMENT_RECOVERY" });
     }
     const verificationSandbox = options.verificationSandbox ?? sharedSandbox;
     const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(verificationSandbox ? { sandbox: verificationSandbox } : {}), ...(stagedVerification ? { staged: stagedVerification } : {}) });
@@ -323,7 +347,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       mkdirSync(join(root, "artifacts", "self-dev", order.WORK_ID), { recursive: true });
       writeFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`, "utf8");
       ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path });
-      attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: result.budget.modelCalls });
+      attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries });
       return finish({ ...latest, revision: index.revision, context, proposalPath: path, stopReason: "PROPOSED: awaiting a human decision" });
     }
     const failures = [
@@ -332,7 +356,9 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     ];
     lastFeedback = [`Previous attempt ${attemptNumber} was not accepted by BUNTY's review: ${review.checks.filter((check) => !check.passed).map((check) => `${check.id} (${check.detail.slice(0, 200)})`).join("; ")}`];
     const reviewOutcome = review.verdict === "REJECT" ? "REQUIRES_REVIEW" : result.outcome === "VERIFIED" ? "PARTIAL" : result.outcome;
-    attempts = recordAttempt(attempts, { executorOutcome: reviewOutcome, patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: signaturesOf(failures), rootCause: review.checks.find((check) => !check.passed)?.detail ?? "review did not pass", boundaryDenied: false, modelCalls: result.budget.modelCalls });
+    const gate = classifyReviewedCandidate({ result, verification, review });
+    if (gate.evidence) repairCandidate = { files: candidateFiles(worktree, changePackage), evidence: [gate.evidence.REPAIR_REASON, ...gate.evidence.EVIDENCE] };
+    attempts = recordAttempt(attempts, { executorOutcome: reviewOutcome, patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: signaturesOf(failures), rootCause: review.checks.find((check) => !check.passed)?.detail ?? "review did not pass", boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(gate) });
   }
 }
 

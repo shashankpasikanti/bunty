@@ -1,0 +1,14 @@
+{
+  "SCHEMA": "BUNTY_HARNESS_REMEDIATIONS_V1",
+  "DESCRIPTION": "Harness defects remediated by a later commit (DEC-035). A blocked slice work order listed here may be replaced once by a new work order for the same slice after a human SLICE_RETRY decision. Protected path: BUNTY cannot add entries for itself.",
+  "REMEDIATIONS": [
+    {
+      "REMEDIATION_ID": "REM-HARNESS-001",
+      "DECISION": "DEC-035",
+      "CODE": "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE",
+      "WORK_IDS": ["WORK-7B438BEC206BE7AF0F"],
+      "REQUIRES_HARNESS_VERSION": 2,
+      "SUMMARY": "Attempt 2 of WORK-7B438BEC206BE7AF0F re-implemented the slice from scratch after a DUPLICATE_ARCHITECTURE review finding; every reply hit the 8000-token output cap, each truncated reply was re-asked blindly and charged to the repair budget, and the run ended BUDGET_EXHAUSTED with an empty patch. Executor retry-gate version 2 detects truncation (MODEL_OUTPUT_TRUNCATED), sizes the output cap to the change limit, counts format retries apart from repairs, refuses a model call without repair evidence, and repairs a reviewed candidate incrementally."
+    }
+  ]
+}

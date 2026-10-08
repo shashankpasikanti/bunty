@@ -1,4 +1,5 @@
 import { failureSignature, similarity, type BudgetLimits, type ExecutorOutcome, type ObservedFailure } from "../../engineering-executor/src/index.js";
+import type { AttemptDisposition, RepairEvidence } from "./repair-gate.js";
 import type { WorkOrder } from "./work-order.js";
 
 /** Two patches whose changed lines are at least this similar are treated as the same attempt. */
@@ -22,6 +23,13 @@ export interface AttemptRecord {
   readonly rootCause: string;
   readonly boundaryDenied: boolean;
   readonly modelCalls: number;
+  /** How the repair gate classified this attempt's result. */
+  readonly disposition?: AttemptDisposition;
+  readonly dispositionCode?: string;
+  /** Concrete evidence that justifies the next coding-model attempt; absent means no further model call (DEC-035). */
+  readonly repairEvidence?: RepairEvidence;
+  /** Repair retries the executor used inside this attempt; they count against the same MAX_REPAIR_ATTEMPTS. */
+  readonly executorRetries?: number;
 }
 
 export interface AttemptLedger {
@@ -39,9 +47,17 @@ export function createAttemptLedger(order: WorkOrder): AttemptLedger {
   return { workId: order.WORK_ID, maxRepairAttempts: order.MAX_REPAIR_ATTEMPTS, maxModelCalls: order.MODEL_BUDGET.maxModelCalls, attempts: [] };
 }
 
-/** Executor in-run repair is capped by the work order, so a single run cannot exceed its declared repair or model budget. */
-export function executorBudgetFor(order: WorkOrder): BudgetLimits {
-  return { maxModelCalls: order.MODEL_BUDGET.maxModelCalls, maxRetries: order.MAX_REPAIR_ATTEMPTS, maxRuntimeMs: order.TOOL_BUDGET.maxRuntimeMs };
+/**
+ * Executor in-run repair is capped by the work order, so a single run cannot exceed its declared repair or model budget.
+ * Repairs already used by earlier attempts are subtracted: MAX_REPAIR_ATTEMPTS is one budget for the whole work order.
+ */
+export function executorBudgetFor(order: WorkOrder, repairsUsed = 0): BudgetLimits {
+  return { maxModelCalls: order.MODEL_BUDGET.maxModelCalls, maxRetries: Math.max(0, order.MAX_REPAIR_ATTEMPTS - repairsUsed), maxRuntimeMs: order.TOOL_BUDGET.maxRuntimeMs };
+}
+
+/** Actual repair attempts: each re-run after an attempt, plus the executor's in-run repair retries. Stage transitions never count. */
+export function repairsUsed(ledger: AttemptLedger): number {
+  return Math.max(0, ledger.attempts.length - 1) + ledger.attempts.reduce((sum, item) => sum + (item.executorRetries ?? 0), 0);
 }
 
 export function changedLinesOf(patch: string): string {
@@ -73,8 +89,9 @@ export function assessNextAttempt(ledger: AttemptLedger): AttemptDecision {
   if (latest.executorOutcome && STOP_OUTCOMES.includes(latest.executorOutcome)) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `executor reported ${latest.executorOutcome} on attempt ${latest.attempt}` };
   const modelCalls = ledger.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
   if (modelCalls >= ledger.maxModelCalls) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `model budget exhausted (${modelCalls}/${ledger.maxModelCalls} calls)` };
-  const repairs = ledger.attempts.length - 1;
+  const repairs = repairsUsed(ledger);
   if (repairs >= ledger.maxRepairAttempts) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `MAX_REPAIR_ATTEMPTS (${ledger.maxRepairAttempts}) reached` };
+  if (!latest.repairEvidence) return { decision: "STOP", status: "HUMAN_REVIEW_REQUIRED", reason: `NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE: attempt ${latest.attempt} ended ${latest.disposition ?? "unclassified"}${latest.dispositionCode ? ` (${latest.dispositionCode})` : ""}; no concrete repair evidence justifies another model call` };
   const previous = ledger.attempts.at(-2);
   if (previous) {
     if (latest.patchSha256 && ledger.attempts.slice(0, -1).some((item) => item.patchSha256 === latest.patchSha256)) {

@@ -15,7 +15,7 @@ import {
 import type { BuntyId } from "../packages/contracts/src/ids.js";
 import { buildChangePackage, verifyPatchIntegrity } from "../services/self-development/src/change-package.js";
 import { verifyChangePackage, verificationCommandViolation, type VerificationResult } from "../services/self-development/src/verification.js";
-import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, signaturesOf, type AttemptRecord } from "../services/self-development/src/anti-thrashing.js";
+import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetFor, recordAttempt, repairsUsed, signaturesOf, type AttemptRecord } from "../services/self-development/src/anti-thrashing.js";
 import { reviewChange } from "../services/self-development/src/change-review.js";
 import type { ChangePackage } from "../services/self-development/src/change-package.js";
 import { PHASE4_POLICY, decideChangePackage, implementerPrincipal, policyAllows, requestAutomaticCommit, requestAutomaticDeploy } from "../services/self-development/src/approval-gate.js";
@@ -413,6 +413,7 @@ describe("h2a BSD-007 anti-thrashing", () => {
     rootCause: "percent sign missing",
     boundaryDenied: false,
     modelCalls: 1,
+    repairEvidence: { REPAIR_REASON: "focused test fails", FAILURE_CLASS: "FOCUSED_TEST_FAILED", FAILED_ACS: [], FAILED_TESTS: ["formats percentages"], EVIDENCE: ["test/percent.test.js: formats percentages"], WHY_MODEL_CAN_HELP: "the failing test names the behaviour to fix" },
     ...overrides,
   });
 
@@ -682,8 +683,12 @@ describe("h2a BSD-009 approval gate and end-to-end work order (fixture, scripted
       assert.equal(result.order.STATUS, "HUMAN_REVIEW_REQUIRED");
       assert.equal(result.review?.verdict, "CHANGES_REQUIRED");
       assert.equal(result.runs.length, 2);
-      assert.match(result.stopReason, /repeats an earlier patch/);
-      assert.ok(readLedger(result.ledgerPath).some((entry) => entry.event === "HALTED"));
+      // DEC-035: the repair restores the reviewed candidate and accepts edits only, so re-sending the same full proposal is refused and the repair budget ends the run.
+      assert.match(result.stopReason, /executor reported BUDGET_EXHAUSTED on attempt 2/);
+      assert.ok(repairsUsed(result.attempts) <= 2, "MAX_REPAIR_ATTEMPTS holds across runs");
+      const events = readLedger(result.ledgerPath).map((entry) => entry.event);
+      assert.ok(events.includes("HALTED"));
+      assert.equal(events.filter((event) => event === "REPAIR_AUTHORIZED").length, 1);
     } finally {
       await cleanup(result);
     }

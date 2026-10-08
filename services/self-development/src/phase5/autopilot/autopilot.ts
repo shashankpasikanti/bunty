@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../../../packages/contracts/src/ids.js";
 import { ledgerPath, readLedger } from "../../audit-ledger.js";
 import type { SelfDevInput } from "../../cli-input.js";
+import type { AttemptDisposition } from "../../repair-gate.js";
 import type { WorkOrder, WorkOrderStatus } from "../../work-order.js";
 import {
   continueMission,
   findMissionWorkOrders,
   linkMissionWork,
   refuse,
+  retryBlockedSlice,
+  sliceRetryEligibility,
   syncMission,
   verifyParentMission,
   workStateOf,
@@ -35,6 +38,7 @@ import { DEFAULT_RETRY_BUDGET, codeForError, decideRetry, knownIdenticalFailure,
  * never calls a model itself: engine operations arrive through AutopilotOps.
  */
 export const AUTOPILOT_PROJECT = "PRJ-BUNTY";
+export const AUTOPILOT_RUN_COMMAND = "node scripts/bunty.mjs autopilot --as USR-<YOU> --project PRJ-BUNTY";
 
 export interface AttestResult {
   readonly status: "PASS" | "FAIL" | "ENVIRONMENT_RESOURCE_BLOCKED";
@@ -53,6 +57,8 @@ export interface RunResult {
   readonly stopReason: string;
   readonly modelCalls: number;
   readonly environmentBlocked: boolean;
+  /** DEC-035 classification of the attempt that stopped the run without a proposal. */
+  readonly disposition?: AttemptDisposition;
 }
 
 /** The engine boundary: the only side effects beyond the mission store. Real implementation: services/self-development/src/engine-ops.ts. */
@@ -83,7 +89,7 @@ export interface AutopilotOptions {
 }
 
 export type AutopilotOutcome = "HUMAN_GATE" | "WAITING" | "BLOCKED" | "ENVIRONMENT_BLOCKED" | "IDLE";
-export type AutopilotGate = "MISSION_APPROVAL" | "WORK_ORDER_DECISION" | "MERGE" | "MISSION_COMPLETION" | "HUMAN_DECISION" | "PROTECTED_SCOPE" | "POLICY" | "FAILURE_REVIEW" | "SECURITY_REVIEW";
+export type AutopilotGate = "MISSION_APPROVAL" | "WORK_ORDER_RUN" | "WORK_ORDER_DECISION" | "MERGE" | "MISSION_COMPLETION" | "HUMAN_DECISION" | "PROTECTED_SCOPE" | "POLICY" | "FAILURE_REVIEW" | "SECURITY_REVIEW";
 
 export interface AutopilotResult {
   readonly outcome: AutopilotOutcome;
@@ -131,6 +137,8 @@ class AutopilotRun {
   readonly evidence: string[] = [];
   readonly actions: string[] = [];
   modelCalls = 0;
+  /** Set by a SLICE_RETRY: the replacement work order is planned and linked, then the run stops before executing it. */
+  private stopBeforeRun = false;
   private lastIncident: AutopilotIncidentRef | undefined;
 
   constructor(
@@ -243,6 +251,10 @@ class AutopilotRun {
         return this.stop("HUMAN_GATE", "MISSION_APPROVAL", say.approvalGate(mission.MISSION_ID), say.approvalGate(mission.MISSION_ID));
       case "BLOCKED":
       case "CHECKPOINTED":
+        if (mission.STATUS === "BLOCKED" && mission.SLICE_PLAN) {
+          const retried = this.retryHarnessBlockedSlice(mission);
+          if (retried) return retried;
+        }
         return this.stop("BLOCKED", "FAILURE_REVIEW", outcome.state.PENDING_APPROVAL?.ACTION ?? mission.NEXT_ACTION, say.blockedMission(outcome.state.PENDING_APPROVAL?.ACTION ?? mission.NEXT_ACTION), "BLOCKED");
       case "REVIEW":
       case "HUMAN_APPROVAL":
@@ -256,6 +268,28 @@ class AutopilotRun {
       default:
         return this.stop("IDLE", null, mission.NEXT_ACTION, say.idle(`Mission ${mission.MISSION_ID} is ${mission.STATUS}.`));
     }
+  }
+
+  /**
+   * DEC-035: a slice stopped by a registered, remediated harness defect is replaced once, under the autopilot's human
+   * identity, as a recorded SLICE_RETRY decision. The replacement is planned and linked in this run but never executed in it.
+   * Every other blocked mission stops for a human.
+   */
+  private retryHarnessBlockedSlice(mission: Mission): StepResult | undefined {
+    const eligible = sliceRetryEligibility(this.root, mission);
+    if ("reason" in eligible) {
+      this.evidence.push(`SLICE_RETRY: not eligible: ${eligible.reason}`);
+      return undefined;
+    }
+    this.stage("RECOVERY", {}, "SLICE_RETRY");
+    this.actions.push("SLICE_RETRY");
+    const retried = retryBlockedSlice(this.mctx, mission.MISSION_ID, this.actor);
+    if (retried.kind === "REFUSED") return this.refused(retried, "RECOVERY");
+    this.stopBeforeRun = true;
+    this.stage("RECOVERY", { ...this.syncFromState("state" in retried ? retried.state : undefined), CURRENT_SLICE: eligible.sliceId, CURRENT_WORK_ID: null }, "SLICE_RETRY_RECORDED");
+    this.evidence.push(`SLICE_RETRY: ${eligible.workId} superseded (${eligible.haltCode}, ${eligible.remediation.REMEDIATION_ID}, ${eligible.modelCalls} model calls, $${eligible.costUsd.toFixed(4)})`, `SUPERSEDED_WORK: ${eligible.workId}`);
+    this.say(say.sliceRetried(eligible.modelCalls));
+    return "CONTINUE";
   }
 
   private async unslicedVerifying(mission: Mission, state: MissionState): Promise<StepResult> {
@@ -458,6 +492,7 @@ class AutopilotRun {
       case "DRAFT":
       case "READY": {
         if (interruptedRun(this.root, workId)) return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId} reached the executor but recorded no result; it is not re-run blindly.`, evidenceKey: sha([workId, "INTERRUPTED"]), workId, sliceId: slice?.slice.SLICE_ID ?? null });
+        if (this.stopBeforeRun) return this.stop("HUMAN_GATE", "WORK_ORDER_RUN", AUTOPILOT_RUN_COMMAND, say.replacementPlanned(slice?.label ?? "The slice", workId));
         const checked = await this.onFeasibility(mission, await this.preflight(mission, { order, workId }, slice), slice, workId);
         if (checked !== "READY") return checked;
         this.say(say.startingRun());
@@ -468,6 +503,10 @@ class AutopilotRun {
         this.stage("RUN", {}, "RUN_FINISHED");
         if (run.environmentBlocked) return this.stop("ENVIRONMENT_BLOCKED", null, "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint.", say.environmentBlocked());
         this.say(say.runFinished(run.status, run.modelCalls));
+        if (run.disposition) {
+          this.evidence.push(`DISPOSITION: ${run.disposition}`);
+          this.say(say.disposition(run.disposition));
+        }
         const synced = await this.syncNow();
         return "outcome" in synced ? synced : "CONTINUE";
       }

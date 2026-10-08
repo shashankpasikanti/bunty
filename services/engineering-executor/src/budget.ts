@@ -17,6 +17,30 @@ export class BudgetExhaustedError extends Error {
   }
 }
 
+/**
+ * A model reply that cannot be used is a harness failure, not an implementation defect: it never consumes a repair.
+ * MODEL_OUTPUT_TRUNCATED is never re-sent (the same prompt would be cut off again); a complete but malformed reply gets
+ * at most MAX_FORMAT_RETRIES re-asks, counted against model calls only.
+ */
+export class ModelOutputError extends Error {
+  constructor(readonly code: "MODEL_OUTPUT_TRUNCATED" | "MODEL_OUTPUT_INVALID", message: string) {
+    super(message);
+    this.name = "ModelOutputError";
+  }
+}
+
+export const MAX_FORMAT_RETRIES = 1;
+
+/** Output cap for one feature proposal, sized so the largest change the scope allows fits in one reply. */
+export function featureMaxTokens(maxChangedLines: number): number {
+  return Math.min(16_000, Math.max(8_000, Math.ceil(maxChangedLines * 60 + 3_000)));
+}
+
+export function isTruncated(completion: { readonly finishReason?: string; readonly usage: { readonly outputTokens?: number } }, maxTokens: number): boolean {
+  if (completion.finishReason !== undefined) return completion.finishReason === "length";
+  return completion.usage.outputTokens !== undefined && completion.usage.outputTokens >= maxTokens;
+}
+
 export function budgetLimitsFromEnv(env: EnvMap): BudgetLimits {
   return {
     maxModelCalls: positiveInt(env.BUNTY_EXECUTOR_MAX_MODEL_CALLS, defaultBudgetLimits.maxModelCalls),
@@ -31,6 +55,7 @@ export class MissionBudget {
   private outputTokens: number | undefined;
   private costUsd: number | undefined;
   private retries = 0;
+  private formatRetries = 0;
   private exhausted: string | undefined;
   private readonly startedAt: number;
 
@@ -64,6 +89,13 @@ export class MissionBudget {
     this.retries += 1;
   }
 
+  /** A re-ask for an unusable but complete reply. Never a repair; refused once MAX_FORMAT_RETRIES is used. */
+  beforeFormatRetry(reason: string): void {
+    this.checkRuntime();
+    if (this.formatRetries >= MAX_FORMAT_RETRIES) throw new ModelOutputError("MODEL_OUTPUT_INVALID", `The model reply could not be used after ${MAX_FORMAT_RETRIES} format re-ask(s): ${reason}`);
+    this.formatRetries += 1;
+  }
+
   snapshot(): BudgetSnapshot {
     return {
       modelCalls: this.modelCalls,
@@ -72,6 +104,7 @@ export class MissionBudget {
       ...(this.costUsd !== undefined ? { costUsd: Number(this.costUsd.toFixed(6)) } : {}),
       elapsedMs: this.now() - this.startedAt,
       retries: this.retries,
+      ...(this.formatRetries > 0 ? { formatRetries: this.formatRetries } : {}),
       limits: this.limits,
       ...(this.exhausted ? { exhausted: this.exhausted } : {}),
     };
