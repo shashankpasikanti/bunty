@@ -369,7 +369,13 @@ describe("P5A CONTINUE controller", () => {
     assert.equal(protectedMatch("scripts/bunty.mjs")?.ruleId, "GATE-SCRIPTS");
     const policy = loadCanonicalRegistries(repoRoot).policy;
     assert.equal(engineExecutability(repoRoot, "ERR", policy).path, "NEEDS_APPROVED_SCOPE_CHANGE");
+    assert.equal(engineExecutability(repoRoot, "ERR", policy, "CAP-ERR-003").path, "SELF_DEV_ENGINE");
+    assert.equal(engineExecutability(repoRoot, "ERR", policy, "CAP-ERR-003").authorization, "PENDING_HUMAN_APPROVAL");
+    assert.equal(engineExecutability(repoRoot, "AGT", policy, "CAP-AGT-003").path, "NEEDS_APPROVED_SCOPE_CHANGE");
     assert.equal(engineExecutability(repoRoot, "NOT-AN-AREA", policy).path, "NEEDS_APPROVED_SCOPE_CHANGE");
+    for (const governance of ["services/self-development/src/phase5/", "services/self-development/src/phase5/continue-controller.ts", "services/self-development/src/", "services/engineering-executor/src/"]) {
+      assert.equal(engineExecutability(repoRoot, "MSN", { ...policy, area_directories: { MSN: [governance] } }, "CAP-MSN-002").path, "NEEDS_APPROVED_SCOPE_CHANGE", governance);
+    }
     const root = singleCandidateRoot();
     editJson(root, CANONICAL_REGISTRY_PATHS.policy, (json) => {
       json.area_directories.UX = ["services/self-development/src/phase5/"];

@@ -58,7 +58,7 @@ Intended focus list from the human, 2026-10-08. It is a list, not an evidence-ba
 | DEPLOYMENT_STATE | LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN |
 | REVENUE_READINESS | UNKNOWN |
 | CURRENT_MISSION | None active. CONTINUE controller available (node scripts/bunty.mjs continue); it recommends and persists one mission and stops for human approval. |
-| NEXT_RECOMMENDED_ACTION | Run node scripts/bunty.mjs continue and approve or decline the recommended mission. Phase 5 missions need the P5-011 scope change before the engine can execute them. REM-010 stays PLANNED / HIGH. |
+| NEXT_RECOMMENDED_ACTION | Run node scripts/bunty.mjs continue and approve or decline the recommended mission. Eligible Phase 5 missions run through the self-development engine with a P5-011 scope grant recorded at human approval (DEC-031). REM-010 stays PLANNED / HIGH. |
 | LAST_UPDATED | 2026-10-08 |
 | NOTES | PRJ-FIXTURECLEAN0 is a test fixture in the engineering registry, not a portfolio project. |
 

@@ -129,3 +129,9 @@ Verified 2026-10-07 against `f8824a1` with docs-only changes.
 | `npm run security` | PASS |
 | Tags | All 10 tags present; `bunty-engineering-executor-v2` and `bunty-record-readability-v1` unchanged |
 | Source/test changes | None; only `docs/` files changed by the freeze |
+
+## APPROVED_FROZEN_EXCEPTIONS
+
+Recorded after the freeze. Each exception is explicitly human-approved; the protected paths list above is unchanged.
+
+- **P5-011 (DEC-031, 2026-10-08).** One entry, `services/self-development/src/phase5/capabilities/`, added to `buntyProfile.featureScope.sourceDirectories` in `services/engineering-executor/src/project-registry.ts`. Nothing else in frozen code changed. The folder stays SELF-DEV protected unless a work order names a human-approved, eligible PRJ-BUNTY mission whose P5-011 scope grant covers it (`services/self-development/src/scope-authorization.ts`).

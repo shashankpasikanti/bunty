@@ -26,6 +26,18 @@ BUNTY must manage several projects (the portfolio in the [project registry](../r
 
 The BUNTY repository itself keeps its existing `docs/roadmap/` and `docs/status/` files as its local truth; it is not migrated to `.bunty/` in this phase. No `.bunty/` folder is created until CAP-MP-006 is implemented and the target project's owner approves it.
 
+### Future local-state requirements (recorded under P5-011; not implemented)
+
+Rule: each managed project owns its detailed local BUNTY state; the central Project Registry stores portfolio-level summaries and pointers only (DEC-028).
+
+| Requirement | Capability | Backlog |
+|---|---|---|
+| Project Local State Runtime | CAP-MP-006 | P5-010 |
+| Central and Local Project State Sync | CAP-MP-007 | P5-013 |
+| Project Resume / Continue | CAP-MP-008 | P5-014 |
+
+Local-state fields: `PROJECT_ID`, `CURRENT_PHASE`, `CURRENT_MISSION`, `LAST_COMPLETED_MISSION`, `BACKLOG`, `CAPABILITIES`, `BLOCKERS`, `KNOWN_ERRORS`, `UI_UX_ISSUES`, `SECURITY_FINDINGS`, `LAST_APPROVED_COMMIT`, `DEPLOYMENT_STATE`, `NEXT_RECOMMENDED_ACTION`, `RUN_HISTORY`.
+
 ## Isolation guarantees
 
 - **No cross-project writes.** A mission, agent or worker is bound to one `PROJECT_ID` and can write only inside that project's repository and worktrees.

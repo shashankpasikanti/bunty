@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSecretPath, runGit, toPosix } from "../../engineering-executor/src/index.js";
 import type { RepositoryIndex } from "./repo-index.js";
+import { PHASE5_SCOPE_POLICY, grantCovers, type ScopeGrant } from "./scope-authorization.js";
 
 export const PROTECTED_CHANGE_DEFAULT = "DENY" as const;
 
@@ -78,6 +79,8 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
   rule("GATE-SECURITY-TESTS-H2B", "SECURITY_GATE", "tests/h2b-", "Phase 4 BSD-012 remediation governance tests"),
   rule("GATE-SECURITY-TESTS-H2C", "SECURITY_GATE", "tests/h2c-", "Phase 4 REM-005 staged validation governance tests"),
   rule("GATE-SECURITY-TESTS-P5A", "SECURITY_GATE", "tests/p5a-", "Phase 5 mission, incident and CONTINUE governance tests"),
+  rule("GATE-SECURITY-TESTS-P5B", "SECURITY_GATE", "tests/p5b-", "Phase 5 scope authorization governance tests"),
+  rule("GATE-P5-POLICY", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_CONTINUE_POLICY.json", "CONTINUE selection, scope mapping and approval policy"),
   rule("GATE-ADVERSARIAL", "SECURITY_GATE", "tests/phase1-adversarial.test.ts", "adversarial regression tests"),
   rule("GATE-GATEWAY", "SECURITY_GATE", "tests/phase1b-gateway.test.ts", "Tool Gateway regression tests"),
   rule("GATE-ARCHITECTURE", "SECURITY_GATE", "tests/security-architecture.test.ts", "security architecture regression tests"),
@@ -130,16 +133,23 @@ export function normalizeRepoPath(path: string): string {
   return toPosix(path).replace(/^\.\//, "").replace(/^\/+/, "");
 }
 
-export function protectedMatch(path: string, closure?: ReadonlyMap<string, string>): ProtectedMatch | undefined {
+/** A genuine P5-011 scope grant lifts the SELF-DEV rule for its own paths only; every other rule still applies. */
+export function protectedMatch(path: string, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): ProtectedMatch | undefined {
   const posix = normalizeRepoPath(path);
   if (isSecretPath(posix)) return { ruleId: "SECRET-EXECUTOR", category: "SECRET", reason: "credential or secret files" };
+  const granted = grantCovers(grant, posix);
   for (const item of BOUNDARY_RULES) {
+    if (granted && item.id === "SELF-DEV") continue;
     if (item.prefix !== undefined && (posix === item.prefix || posix.startsWith(item.prefix))) return { ruleId: item.id, category: item.category, reason: item.reason };
     if (item.pattern !== undefined && item.pattern.test(posix)) return { ruleId: item.id, category: item.category, reason: item.reason };
   }
   const via = closure?.get(posix);
   if (via !== undefined) return { ruleId: "PROTECTED-DEPENDENCY", category: "PROTECTED_DEPENDENCY", reason: `imported by protected file ${via}` };
   return undefined;
+}
+
+function inGrantablePath(path: string): boolean {
+  return PHASE5_SCOPE_POLICY.authorizedPaths.some((entry) => path.startsWith(entry));
 }
 
 export function isFrozenPath(path: string): boolean {
@@ -151,10 +161,10 @@ export function isFrozenPath(path: string): boolean {
  * A work-order scope entry is refused when it lies inside a protected area, or when it is broad enough to contain one,
  * so a requester cannot grant authority over protected files by naming a parent directory.
  */
-export function scopeViolation(scope: string, closure?: ReadonlyMap<string, string>): string | undefined {
+export function scopeViolation(scope: string, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): string | undefined {
   const posix = normalizeRepoPath(scope);
   if (posix.length === 0 || posix.includes("..") || /^[a-zA-Z]:/.test(scope) || scope.startsWith("/")) return "scope must be a workspace-relative path without traversal";
-  const direct = protectedMatch(posix, closure) ?? (posix.endsWith("/") ? undefined : protectedMatch(`${posix}/x`, closure));
+  const direct = protectedMatch(posix, closure, grant) ?? (posix.endsWith("/") ? undefined : protectedMatch(`${posix}/x`, closure, grant));
   if (direct !== undefined) return `${posix} is protected (${direct.category}: ${direct.reason})`;
   const contained = BOUNDARY_RULES.find((item) => item.prefix !== undefined && item.prefix.startsWith(posix) && item.prefix !== posix);
   if (contained) return `${posix} contains protected path ${contained.prefix} (${contained.category})`;
@@ -163,7 +173,10 @@ export function scopeViolation(scope: string, closure?: ReadonlyMap<string, stri
   return undefined;
 }
 
-/** Files reachable through local imports from any protected source file are themselves protected. */
+/**
+ * Files reachable through local imports from any protected source file are themselves protected. Grantable Phase 5
+ * capability files are SELF-DEV protected, but they still join the closure when code outside that folder imports them.
+ */
 export function protectedDependencyClosure(index: RepositoryIndex): ReadonlyMap<string, string> {
   const byPath = new Map(index.files.map((file) => [file.path, file]));
   const closure = new Map<string, string>();
@@ -174,7 +187,10 @@ export function protectedDependencyClosure(index: RepositoryIndex): ReadonlyMap<
     const current = queue.shift();
     if (!current) continue;
     for (const target of byPath.get(current.path)?.imports ?? []) {
-      if (closure.has(target) || protectedMatch(target) !== undefined) continue;
+      if (closure.has(target)) continue;
+      const grantable = inGrantablePath(target);
+      if (grantable && inGrantablePath(current.root)) continue;
+      if (!grantable && protectedMatch(target) !== undefined) continue;
       closure.set(target, current.root);
       queue.push({ path: target, root: current.root });
     }
@@ -216,11 +232,11 @@ export interface BoundaryResult {
   readonly checkedPaths: readonly string[];
 }
 
-export function checkChangeBoundary(entries: readonly ChangeEntry[], addedLines: ReadonlyMap<string, readonly string[]>, closure?: ReadonlyMap<string, string>): BoundaryResult {
+export function checkChangeBoundary(entries: readonly ChangeEntry[], addedLines: ReadonlyMap<string, readonly string[]>, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): BoundaryResult {
   const violations: BoundaryViolation[] = [];
   for (const entry of entries) {
     for (const path of [entry.path, ...(entry.from ? [entry.from] : [])]) {
-      const match = protectedMatch(path, closure);
+      const match = protectedMatch(path, closure, grant);
       if (match) violations.push({ path, change: entry.status, category: match.category, reason: `${entry.status === "R" ? "rename touching" : entry.status === "D" ? "deletion of" : "change to"} protected file: ${match.reason}` });
     }
     const added = addedLines.get(entry.path) ?? [];

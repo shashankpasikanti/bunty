@@ -30,6 +30,7 @@ import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision 
 import { PathEnforcingModelAdapter, checkApprovedChangeSet, type PathViolation, type RejectedProposal } from "./path-enforcement.js";
 import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
+import { ScopeAuthorizationError, resolveScopeGrant, type ScopeGrant } from "./scope-authorization.js";
 import { verifyChangePackage, type StagedVerification, type VerificationResult } from "./verification.js";
 import { readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
 
@@ -156,15 +157,24 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
   writeRepositoryIndex(root, index);
   const closure = protectedDependencyClosure(index);
-  const validation = validateWorkOrder(order, closure);
+  let grant: ScopeGrant | undefined;
+  try {
+    grant = resolveScopeGrant(root, order, closure);
+  } catch (error) {
+    if (!(error instanceof ScopeAuthorizationError)) throw error;
+    ledger.append("WORK_REJECTED", { WORK_ID: order.WORK_ID }, { issues: error.reasons, scopeAuthorization: "REFUSED" });
+    if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
+    return finish({ revision: index.revision, stopReason: `invalid work order: ${error.message}` });
+  }
+  const validation = validateWorkOrder(order, closure, grant);
   if (!validation.valid) {
     ledger.append("WORK_REJECTED", { WORK_ID: order.WORK_ID }, { issues: validation.issues });
     if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
     return finish({ revision: index.revision, stopReason: `invalid work order: ${validation.issues.join(" ")}` });
   }
-  if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure);
+  if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure, grant);
   if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);
-  ledger.append("BASELINE", { WORK_ID: order.WORK_ID }, { order, revision: index.revision, indexHash: index.indexHash, protectedDependencies: closure.size, routes, uncommittedChangesExcluded: baseline.uncommittedChanges });
+  ledger.append("BASELINE", { WORK_ID: order.WORK_ID }, { order, revision: index.revision, indexHash: index.indexHash, protectedDependencies: closure.size, routes, uncommittedChangesExcluded: baseline.uncommittedChanges, scopeGrant: grant ? { GRANT_ID: grant.GRANT_ID, MISSION_ID: grant.MISSION_ID, CAPABILITY_ID: grant.CAPABILITY_ID, PATHS: grant.PATHS, APPROVED_BY: grant.APPROVED_BY, DECISION: grant.DECISION } : null });
 
   let sharedSandbox: TestSandbox | undefined;
   let validationDeps: StagedValidation | undefined;
@@ -193,7 +203,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   }
 
   const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
-  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure);
+  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure, grant);
   ledger.append("CONTEXT_BUILT", { WORK_ID: order.WORK_ID, CONTEXT_ID: context.CONTEXT_ID }, context);
   order = transitionWorkOrder(order, "RUNNING");
 
@@ -225,7 +235,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const runId = createBuntyId("RUN", `SD${seed}`);
     const usedCalls = attempts.attempts.reduce((sum, item) => sum + item.modelCalls, 0);
     const limits = executorBudgetFor(order);
-    const guard = codingModel ? new PathEnforcingModelAdapter(codingModel, order, closure) : undefined;
+    const guard = codingModel ? new PathEnforcingModelAdapter(codingModel, order, closure, grant) : undefined;
     const result = await runEngineeringMission(
       {
         principal: implementer,
@@ -262,14 +272,14 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     }
 
     const changes = await collectWorktreeChanges(worktree, index.revision);
-    const boundary = checkChangeBoundary(changes.entries, changes.addedLines, closure);
+    const boundary = checkChangeBoundary(changes.entries, changes.addedLines, closure, grant);
     ledger.append("BOUNDARY_CHECKED", { WORK_ID: order.WORK_ID }, boundary);
     latest = { boundary, worktree };
     if (boundary.decision === "DENY") {
       attempts = recordAttempt(attempts, { executorOutcome: result.outcome, changedLines: "", failureSignatures: [], rootCause: "protected boundary crossed", boundaryDenied: true, modelCalls: result.budget.modelCalls });
       continue;
     }
-    const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure);
+    const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure, grant);
     ledger.append("APPROVED_PATHS_CHECKED", { WORK_ID: order.WORK_ID }, approvedPaths);
     if (approvedPaths.decision === "DENY") {
       ledger.append("PATH_REJECTED", { WORK_ID: order.WORK_ID, ...(planId ? { PLAN_ID: planId } : {}) }, { stage: "WORKTREE_DIFF", runId, attempt: attemptNumber, approvedPaths: order.ALLOWED_SCOPE, changedPaths: approvedPaths.checkedPaths, violations: approvedPaths.violations, appliedToWorktree: true, acceptedForVerification: false });

@@ -5,6 +5,7 @@ import { isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.
 import { engineeringProjects } from "../../../engineering-executor/src/project-registry.js";
 import { ledgerPath, readLedger, verifyLedger } from "../audit-ledger.js";
 import { scopeViolation } from "../protected-boundary.js";
+import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorization.js";
 import type { WorkOrder } from "../work-order.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
@@ -172,19 +173,30 @@ export function blockingPower(capabilityId: string, capabilities: readonly Capab
   return seen.size;
 }
 
-/** Whether the certified engine may change the candidate's directories today (protected boundary + runtime feature scope). */
-export function engineExecutability(root: string, area: string, policy: ContinuePolicy): { readonly path: ExecutionPath; readonly reasons: readonly string[]; readonly scope: readonly string[] } {
+export type ScopeAuthorization = "NOT_REQUIRED" | "PENDING_HUMAN_APPROVAL" | "DENIED";
+
+/**
+ * Whether the certified engine may change the candidate's directories (protected boundary + runtime feature scope).
+ * Protected Phase 5 capability paths become executable only through a P5-011 grant, which needs an eligible capability
+ * and is issued at human mission approval; this check never grants anything itself.
+ */
+export function engineExecutability(root: string, area: string, policy: ContinuePolicy, capabilityId?: string): { readonly path: ExecutionPath; readonly reasons: readonly string[]; readonly scope: readonly string[]; readonly authorization: ScopeAuthorization } {
   const scope = policy.area_directories[area] ?? [];
-  if (scope.length === 0) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`Area ${area} has no mapped directory in the continue policy.`], scope };
+  if (scope.length === 0) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`Area ${area} has no mapped directory in the continue policy.`], scope, authorization: "DENIED" };
   const runtime = engineeringProjects(root).find((project) => project.id === policy.runtime_project_id);
-  if (!runtime) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`${policy.runtime_project_id} is not registered for the engineering executor.`], scope };
+  if (!runtime) return { path: "NEEDS_APPROVED_SCOPE_CHANGE", reasons: [`${policy.runtime_project_id} is not registered for the engineering executor.`], scope, authorization: "DENIED" };
   const reasons: string[] = [];
+  const protectedScope = scope.filter((directory) => scopeViolation(directory) !== undefined);
+  const eligibility = protectedScope.length > 0 ? phase5ScopeEligibility(policy.project_id, capabilityId, protectedScope) : undefined;
+  const grantable = eligibility?.eligible === true && protectedScope.length === scope.length && policy.runtime_project_id === PHASE5_SCOPE_POLICY.runtimeProjectId;
   for (const directory of scope) {
     const violation = scopeViolation(directory);
-    if (violation) reasons.push(violation);
+    if (violation && !grantable) reasons.push(violation);
     if (!runtime.profile.featureScope.sourceDirectories.some((allowed) => directory.startsWith(allowed))) reasons.push(`${directory} is outside the ${runtime.id} feature scope.`);
   }
-  return { path: reasons.length > 0 ? "NEEDS_APPROVED_SCOPE_CHANGE" : "SELF_DEV_ENGINE", reasons, scope };
+  if (eligibility && !grantable) reasons.push(...eligibility.reasons);
+  const path: ExecutionPath = reasons.length > 0 ? "NEEDS_APPROVED_SCOPE_CHANGE" : "SELF_DEV_ENGINE";
+  return { path, reasons, scope, authorization: path === "NEEDS_APPROVED_SCOPE_CHANGE" ? "DENIED" : grantable ? "PENDING_HUMAN_APPROVAL" : "NOT_REQUIRED" };
 }
 
 /** Deterministic, read-only selection of the next PRJ-BUNTY mission from the canonical registries. */
@@ -239,7 +251,7 @@ export function selectNextMission(registries: CanonicalRegistries, options: { re
         excluded.push({ id: key, reason: `Capability priority ${capability.PRIORITY} is not ranked by the policy.` });
         continue;
       }
-      const executability = engineExecutability(options.root, capability.AREA, policy);
+      const executability = engineExecutability(options.root, capability.AREA, policy, capability.CAPABILITY_ID);
       considered.push({ capability, backlog: item, capabilityRank, backlogRank, blockingPower: blockingPower(capability.CAPABILITY_ID, registries.capabilities, policy), risk, executionPath: executability.path, executionReasons: executability.reasons, expectedScope: executability.scope });
     }
   }
@@ -357,6 +369,31 @@ function openStore(context: ControllerContext): { readonly store: MissionStore; 
   }
 }
 
+/** A PLANNED mission's execution path is recomputed from the current policy; an approved mission's scope never changes. */
+function resumeOpenMission(context: ControllerContext, store: MissionStore, state: MissionState, mission: Mission): ControllerOutcome {
+  if (mission.STATUS !== "PLANNED") return { kind: "RESUMED", mission, state };
+  let registries: CanonicalRegistries;
+  try {
+    registries = loadCanonicalRegistries(context.root);
+  } catch {
+    return { kind: "RESUMED", mission, state };
+  }
+  const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
+  if (!capability) return { kind: "RESUMED", mission, state };
+  const executability = engineExecutability(context.root, capability.AREA, registries.policy, capability.CAPABILITY_ID);
+  if (executability.path === mission.EXECUTION_PATH && JSON.stringify(executability.scope) === JSON.stringify(mission.EXPECTED_SCOPE)) return { kind: "RESUMED", mission, state };
+  const updated: Mission = { ...mission, EXECUTION_PATH: executability.path, EXPECTED_SCOPE: [...executability.scope] };
+  const issues = validateMission(updated);
+  if (issues.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `Re-evaluated mission ${mission.MISSION_ID} is invalid: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  const next = store.commit(
+    "MISSION_SCOPE_REEVALUATED",
+    { ...state, CURRENT_MISSION: updated, BLOCKERS: executability.path === "SELF_DEV_ENGINE" ? [] : [`NEEDS_APPROVED_SCOPE_CHANGE: ${executability.reasons.join(" ")}`] },
+    {},
+    { previous: { EXECUTION_PATH: mission.EXECUTION_PATH, EXPECTED_SCOPE: mission.EXPECTED_SCOPE }, authorization: executability.authorization },
+  );
+  return { kind: "RESUMED", mission: updated, state: next };
+}
+
 /**
  * "BUNTY, continue.": resume the open mission, or select, persist and show the next one.
  * It never executes anything; the mission waits for a human approval.
@@ -365,7 +402,7 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   const opened = openStore(context);
   if ("refused" in opened) return opened.refused;
   const { store, state } = opened;
-  if (state.CURRENT_MISSION && OPEN_MISSION_STATUSES.includes(state.CURRENT_MISSION.STATUS)) return { kind: "RESUMED", mission: state.CURRENT_MISSION, state };
+  if (state.CURRENT_MISSION && OPEN_MISSION_STATUSES.includes(state.CURRENT_MISSION.STATUS)) return resumeOpenMission(context, store, state, state.CURRENT_MISSION);
   let registries: CanonicalRegistries;
   try {
     registries = loadCanonicalRegistries(context.root);
@@ -437,7 +474,14 @@ export function approveMission(context: ControllerContext, missionId: string | u
   const denied = humanCheck(context, actor, mission.MISSION_ID);
   if (denied) return denied;
   if (mission.STATUS !== "PLANNED") return refuse(context, "MISSION_STATE_MISMATCH", `Mission ${mission.MISSION_ID} is ${mission.STATUS}; only a PLANNED mission can be approved.`, { missionId: mission.MISSION_ID });
-  if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") return refuse(context, "NEEDS_APPROVED_SCOPE_CHANGE", `Mission ${mission.MISSION_ID} targets ${mission.EXPECTED_SCOPE.join(", ")}, which the certified engine may not change today. Approve the scope change (P5-011) first; approval refused.`, { missionId: mission.MISSION_ID });
+  if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") return refuse(context, "NEEDS_APPROVED_SCOPE_CHANGE", `Mission ${mission.MISSION_ID} targets ${mission.EXPECTED_SCOPE.join(", ")}, which the certified engine may not change. Only P5-011-authorizable paths for eligible capabilities can be approved; approval refused.`, { missionId: mission.MISSION_ID });
+  const path = draftPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
+  let approved: Mission;
+  try {
+    approved = transitionMission(mission, "APPROVED", { actor: actor.actor, nextAction: `Fill in criteria and tests in ${path}, then run: node scripts/self-dev.mjs plan --as ${actor.actor} --input <draft>; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID} --work WORK-...` });
+  } catch (error) {
+    return refuse(context, "NEEDS_APPROVED_SCOPE_CHANGE", (error as Error).message, { missionId: mission.MISSION_ID });
+  }
   const draft = {
     goal: mission.GOAL,
     project: mission.RUNTIME_PROJECT_ID,
@@ -449,12 +493,11 @@ export function approveMission(context: ControllerContext, missionId: string | u
     maxRepairs: MISSION_DEFAULTS.maxRetries,
     maxModelCalls: mission.MODEL_POLICY.maxModelCalls,
     risk: mission.RISK.LEVEL === "LOW" ? "LOW" : "MEDIUM",
+    ...(approved.SCOPE_GRANT ? { mission: mission.MISSION_ID } : {}),
   };
-  const path = draftPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
   mkdirSync(join(phase5Dir(context.root, mission.PROJECT_ID), "drafts"), { recursive: true });
   writeFileSync(path, `${JSON.stringify(draft, null, 2)}\n`);
-  const approved = transitionMission(mission, "APPROVED", { actor: actor.actor, nextAction: `Fill in criteria and tests in ${path}, then run: node scripts/self-dev.mjs plan --as ${actor.actor} --input <draft>; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID} --work WORK-...` });
-  const next = store.commit("MISSION_APPROVED", { ...state, CURRENT_MISSION: approved, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: path, ACTION: approved.NEXT_ACTION }, BLOCKERS: [] }, {}, { approvedBy: actor.actor, draft: path });
+  const next = store.commit("MISSION_APPROVED", { ...state, CURRENT_MISSION: approved, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: path, ACTION: approved.NEXT_ACTION }, BLOCKERS: [] }, {}, { approvedBy: actor.actor, draft: path, scopeHash: approved.SCOPE_HASH, scopeGrant: approved.SCOPE_GRANT ?? null });
   return { kind: "RESUMED", mission: approved, state: next };
 }
 
@@ -502,7 +545,7 @@ export function linkMissionWork(context: ControllerContext, missionId: string | 
   if (!/^USR-/.test(evidence.order.REQUESTER)) return refuse(context, "APPROVER_NOT_HUMAN", `${evidence.order.WORK_ID} was not requested by a human.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
   let linked: Mission;
   try {
-    linked = linkWorkOrder(mission, evidence.order.WORK_ID);
+    linked = linkWorkOrder(mission, evidence.order.WORK_ID, evidence.order);
   } catch (error) {
     return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
   }

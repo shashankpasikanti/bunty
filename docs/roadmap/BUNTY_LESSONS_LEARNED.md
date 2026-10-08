@@ -30,6 +30,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-012 | Regression evidence must never enter an acceptance identity namespace | VERIFIED | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
 | LESSON-013 | A NO_FALSE_DONE closure audit before certification | VERIFIED | Final self-build certification attempt 2 (WORK-8C4C7C73CE2C9D0CFE) |
 | LESSON-014 | Check the protected boundary and feature scope before choosing a code location | VERIFIED | Phase 5 runtime planning proposed packages/memory/src as a self-developable home; it is protected by P3-MEMORY, and governance imports would make any new module protected too |
+| LESSON-015 | A dependency closure that skips already-protected files cannot protect a carved-out folder | VERIFIED | P5-011 design: capability files under the SELF-DEV prefix are protected by rule, so protectedDependencyClosure() skipped them; once a scope grant lifted SELF-DEV, capability code imported by governance would have become writable |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -211,4 +212,17 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Reusable failure pattern | Placing new code by convenience without checking the protected boundary, the dependency closure and the runtime feature scope produces work the engine will refuse late. |
 | Status | VERIFIED |
 | Evidence | tests/p5a-mission-foundation.test.ts, GAP-027 |
+| Risks | RSK-005 |
+
+## LESSON-015: A dependency closure that skips already-protected files cannot protect a carved-out folder
+
+| Field | Value |
+|---|---|
+| Incident | P5-011 design: capability files under the SELF-DEV prefix are protected by rule, so protectedDependencyClosure() skipped them; once a scope grant lifted SELF-DEV, capability code imported by governance would have become writable |
+| Root-cause evidence | protectedDependencyClosure() in services/self-development/src/protected-boundary.ts skipped every import target that protectedMatch() already protected. |
+| Remediation | Grantable capability files now join the closure when imported from outside the capabilities folder, and isAuthorizablePath() and protectedMatch() refuse closure members even with a grant. |
+| Verification | tests/p5b-scope-authorization.test.ts: capability code imported by governance stays PROTECTED-DEPENDENCY under a genuine grant. |
+| Reusable failure pattern | Adding an exception to one boundary rule without re-checking every derived protection (closure, identifiers, patterns) silently widens it. |
+| Status | VERIFIED |
+| Evidence | tests/p5b-scope-authorization.test.ts, DEC-031 |
 | Risks | RSK-005 |

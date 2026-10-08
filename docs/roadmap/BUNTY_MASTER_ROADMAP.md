@@ -95,7 +95,7 @@ As of 2026-10-08, from [`BUNTY_CURRENT_STATE.md`](../status/BUNTY_CURRENT_STATE.
 | Phase 5 Self-Improvement Intelligence | FIRST SLICE IMPLEMENTED (not complete) |
 | Phase 5 first implementation slice | CAP-ERR-001, CAP-ERR-002, CAP-MEM-FAIL-001, CAP-MSN-001, CAP-AGT-001, CAP-AGT-002: IMPLEMENTED, VERIFICATION_LEVEL SECURITY_VERIFIED (not END_TO_END_CERTIFIED; DEC-029) |
 | CONTINUE controller | `node scripts/bunty.mjs continue`: advisory, PRJ-BUNTY only, stops for human approval, executes only through `scripts/self-dev.mjs` (DEC-030); CAP-PRI-005 and CAP-MSN-002 PARTIAL |
-| Phase 5 engine execution | Blocked by GAP-027 until the approved scope change P5-011 |
+| Phase 5 engine execution | Enabled by P5-011 (DEC-031) for eligible capabilities in `services/self-development/src/phase5/capabilities/` only, through a scope grant recorded at human mission approval; GAP-027 CLOSED |
 | NO_FALSE_DONE | Permanent rule (DEC-025); VERIFICATION_LEVEL recorded per capability |
 | LIVE_EXTERNAL_DATA_READY | NO |
 | Jev | SHADOW_ONLY, authority NONE |
@@ -120,7 +120,7 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 | Knowledge / RAG (RAG) | CAP-RAG-001 to CAP-RAG-010 | Richer ingestion formats, full provenance lifecycle, multimodal retrieval later. |
 | External Systems (EXT) | CAP-EXT-001 to CAP-EXT-003 | Production identity first; connectors stay gated. |
 | Operations (OPS) | CAP-OPS-001 to CAP-OPS-005, plus 12 worker children (CAP-OPS-WORKER-001 to CAP-OPS-SOAK-001) | Workers, remote backup, restore drills, isolation. Worker lifecycle and 24x7 operations: [design](../agents/BUNTY_WORKER_LIFECYCLE.md). |
-| Multi-Project (MP) | CAP-MP-001 to CAP-MP-006 | Project registry, isolation, governed reuse, portfolio health, dependencies, project local `.bunty/` state. [Design](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md). |
+| Multi-Project (MP) | CAP-MP-001 to CAP-MP-008 | Project registry, isolation, governed reuse, portfolio health, dependencies, project local `.bunty/` state, central and local state sync, project resume / continue. [Design](../projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md). |
 | UI / UX (UX) | CAP-UX-001 to CAP-UX-009 | Live status, approval center, dashboards, audits, visual regression, design system intelligence. |
 | Productivity (PROD) | CAP-PROD-001 to CAP-PROD-008 | Office documents, PDFs, images, artifact versioning and provenance. |
 | Multimodal (MM) | CAP-MM-001 to CAP-MM-003 | Image, audio, video understanding. |
@@ -131,10 +131,10 @@ Status per capability is in the [capability registry](BUNTY_CAPABILITY_REGISTRY.
 
 1. Phase 5 Self-Improvement Intelligence. The architecture is defined (P5-ARCH) and the first slice is implemented; the order is:
    1. First slice, IMPLEMENTED: failure classification (CAP-ERR-001), incident registry with read-only BSD-012 backfill (CAP-ERR-002), failure pattern registry (CAP-MEM-FAIL-001), mission contract (CAP-MSN-001), agent registry and role schemas (CAP-AGT-001, CAP-AGT-002), plus the CONTINUE controller. Backlog P5-001 to P5-005.
-   - Before the engine can build any later Phase 5 item: the approved frozen-executor scope change P5-011 (GAP-027). Until then CONTINUE labels Phase 5 missions NEEDS_APPROVED_SCOPE_CHANGE.
+   - P5-011, IMPLEMENTED (DEC-031): the engine may build eligible later Phase 5 items in `services/self-development/src/phase5/capabilities/` through a mission scope grant; governance code stays protected (GAP-027 closed).
    2. Gap and priority engine runtime (CAP-GAP-001 to CAP-GAP-004, CAP-PRI-001 to CAP-PRI-005).
    3. Process intelligence mining (CAP-PI-001 to CAP-PI-004).
-   4. Mission lifecycle and checkpointing (CAP-MSN-002, CAP-OPS-CHK-001); project local state (CAP-MP-006).
+   4. Mission lifecycle and checkpointing (CAP-MSN-002, CAP-OPS-CHK-001); project local state (CAP-MP-006), then central and local state sync (CAP-MP-007) and project resume / continue (CAP-MP-008).
    5. Workers and 24x7 operations (CAP-OPS-WORKER-001 and siblings), only after missions, incidents, checkpoints and resource evidence (GAP-004) exist.
 2. REM-010 repair feedback / retry intelligence (CAP-SD-003), PLANNED / HIGH. It needs an approved frozen-executor change.
 3. Each accepted self-build branch is merged only by its own human decision.
@@ -215,10 +215,10 @@ When the user says "BUNTY, continue.", BUNTY answers from the registers, not fro
 
 `node scripts/bunty.mjs continue` now answers this from the canonical registries (DEC-030). Today, for PRJ-BUNTY:
 
-- **Last completed work:** the Phase 5 first implementation slice and CONTINUE controller (P5-001 to P5-005). Before it, P5-ARCH and final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
+- **Last completed work:** P5-011 Phase 5 scope authorization (DEC-031). Before it, the Phase 5 first implementation slice and CONTINUE controller (P5-001 to P5-005), and before that P5-ARCH and final self-build certification attempt 2, PASS and ACCEPTED (WORK-8C4C7C73CE2C9D0CFE), which closed Phase 4 with BSD-012 = PASS and SELF_BUILD_READY = YES.
 - **Active mission:** none until a human runs `continue`; it then persists one PLANNED mission and waits.
-- **Pending decisions:** the P5-011 scope change (needed before the engine can execute Phase 5 missions), and whether to merge bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
-- **Next recommended work:** CONTINUE selects CAP-MSN-002 (P5-008, mission lifecycle and checkpointing): capability priority MEDIUM, backlog P2, unblocks 10 open capabilities; next best CAP-GAP-001. Its execution path is NEEDS_APPROVED_SCOPE_CHANGE until P5-011. REM-010 stays PLANNED / HIGH.
+- **Pending decisions:** human approval or decline of the recommended mission, and whether to merge bunty/accepted/WORK-8C4C7C73CE2C9D0CFE and bunty/accepted/WORK-19817FDC23BEE0A168.
+- **Next recommended work:** CONTINUE selects CAP-MSN-002 (P5-008, mission lifecycle and checkpointing): capability priority MEDIUM, backlog P2, unblocks 11 open capabilities; next best CAP-GAP-001. Its execution path is SELF_DEV_ENGINE, with scope authorization pending human mission approval (P5-011). REM-010 stays PLANNED / HIGH.
 
 ## Cross-project rule
 

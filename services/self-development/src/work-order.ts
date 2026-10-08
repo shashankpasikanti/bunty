@@ -3,6 +3,7 @@ import { createBuntyId, isBuntyId, type BuntyId } from "../../../packages/contra
 import { engineeringProjects, isTestFile } from "../../engineering-executor/src/index.js";
 import { acceptanceContractIssues } from "./acceptance-evidence.js";
 import { normalizeRepoPath, scopeViolation } from "./protected-boundary.js";
+import type { ScopeGrant } from "./scope-authorization.js";
 import { requirementIdIssues } from "./test-identity.js";
 
 export type WorkOrderStatus = "DRAFT" | "READY" | "RUNNING" | "PROPOSED" | "HUMAN_REVIEW_REQUIRED" | "REJECTED" | "ACCEPTED";
@@ -38,6 +39,8 @@ export interface WorkOrder {
   readonly REQUIRES_HUMAN_APPROVAL: true;
   readonly STATUS: WorkOrderStatus;
   readonly CREATED_AT: string;
+  /** Human-approved PRJ-BUNTY mission whose scope grant (P5-011) this order relies on. */
+  readonly MISSION_ID?: BuntyId<"MSN">;
 }
 
 export const WORK_ORDER_LIMITS = {
@@ -67,6 +70,7 @@ export interface WorkOrderDraft {
   readonly modelBudget?: Partial<ModelBudget>;
   readonly toolBudget?: Partial<ToolBudget>;
   readonly createdAt?: string;
+  readonly missionId?: BuntyId<"MSN">;
 }
 
 export function createWorkOrder(draft: WorkOrderDraft): WorkOrder {
@@ -89,6 +93,7 @@ export function createWorkOrder(draft: WorkOrderDraft): WorkOrder {
     REQUIRES_HUMAN_APPROVAL: true,
     STATUS: "DRAFT",
     CREATED_AT: createdAt,
+    ...(draft.missionId !== undefined ? { MISSION_ID: draft.missionId } : {}),
   };
 }
 
@@ -100,9 +105,12 @@ export interface WorkOrderValidation {
 const positiveInteger = (value: number, max: number): boolean => Number.isInteger(value) && value >= 1 && value <= max;
 
 /** Fails closed: any missing, malformed or over-limit field makes the work order invalid. */
-export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>): WorkOrderValidation {
+export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): WorkOrderValidation {
   const issues: string[] = [];
   if (!/^WORK-[A-Z0-9]{10,}$/.test(order.WORK_ID ?? "")) issues.push("WORK_ID is malformed.");
+  if (order.MISSION_ID !== undefined && !/^MSN-[A-Z0-9]{10,}$/.test(order.MISSION_ID)) issues.push("MISSION_ID is malformed.");
+  if (order.MISSION_ID !== undefined && grant?.MISSION_ID !== order.MISSION_ID) issues.push("MISSION_ID requires a scope grant resolved from the human-approved mission.");
+  if (grant !== undefined && grant.MISSION_ID !== order.MISSION_ID) issues.push("The scope grant belongs to a different mission.");
   if (typeof order.GOAL !== "string" || order.GOAL.trim().length < 12) issues.push("GOAL must describe the change in at least 12 characters.");
   else if (order.GOAL.length > WORK_ORDER_LIMITS.maxGoalLength) issues.push("GOAL is too long.");
   if (!isBuntyId(order.REQUESTER ?? "") || !order.REQUESTER.startsWith("USR-")) issues.push("REQUESTER must be a USR- identity.");
@@ -116,7 +124,7 @@ export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string
   if (scope.length === 0) issues.push("ALLOWED_SCOPE must name at least one path.");
   if (scope.length > WORK_ORDER_LIMITS.maxScopeEntries) issues.push("ALLOWED_SCOPE has too many entries.");
   for (const entry of scope) {
-    const violation = scopeViolation(entry, closure);
+    const violation = scopeViolation(entry, closure, grant);
     if (violation) issues.push(`ALLOWED_SCOPE rejected: ${violation}.`);
     const directories = [...(featureScope?.sourceDirectories ?? []), ...(featureScope?.testDirectories ?? [])];
     if (featureScope && !directories.some((directory) => entry.startsWith(directory))) issues.push(`ALLOWED_SCOPE ${entry} is outside the project's feature scope.`);
@@ -162,8 +170,8 @@ export function transitionWorkOrder(order: WorkOrder, next: WorkOrderStatus): Wo
 }
 
 /** DRAFT -> READY only when validation passes; invalid orders are never runnable. */
-export function readyWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>): WorkOrder {
-  const validation = validateWorkOrder(order, closure);
+export function readyWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): WorkOrder {
+  const validation = validateWorkOrder(order, closure, grant);
   if (!validation.valid) throw new Error(`Work order ${order.WORK_ID} is invalid: ${validation.issues.join(" ")}`);
   return transitionWorkOrder(order, "READY");
 }

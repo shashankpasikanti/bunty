@@ -5,6 +5,7 @@ import { estimateContextTokens } from "../../../packages/context/src/index.js";
 import type { CanonicalAcceptanceContract, CanonicalAcceptanceCriterion } from "../../engineering-executor/src/index.js";
 import { acceptanceMode, classifyCriterion } from "./acceptance-evidence.js";
 import { protectedMatch } from "./protected-boundary.js";
+import type { ScopeGrant } from "./scope-authorization.js";
 import { keywordsOf, type RepoFileEntry, type RepositoryIndex } from "./repo-index.js";
 import { requirementIdentity } from "./test-identity.js";
 import { inScope, type WorkOrder } from "./work-order.js";
@@ -176,7 +177,7 @@ function selectNewFileExamples(
  * Builds the bounded context for one work order from the repository index.
  * Every candidate that is considered and not selected is listed with the reason it was rejected.
  */
-export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, readFile: (path: string) => string | undefined, limits: ContextLimits = DEFAULT_CONTEXT_LIMITS, closure?: ReadonlyMap<string, string>): ContextRecord {
+export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, readFile: (path: string) => string | undefined, limits: ContextLimits = DEFAULT_CONTEXT_LIMITS, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): ContextRecord {
   const terms = new Set(keywordsOf([order.GOAL, ...order.ACCEPTANCE_CRITERIA, ...order.TEST_REQUIREMENTS].join(" "), 40).flatMap(splitIdentifier));
   const selected: SelectedContextFile[] = [];
   const rejected: RejectedContextFile[] = [];
@@ -211,7 +212,7 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
 
   for (const item of scored) {
     const path = item.file.path;
-    const protectedReason = protectedMatch(path, closure);
+    const protectedReason = protectedMatch(path, closure, item.scoped ? grant : undefined);
     if (item.scoped && protectedReason === undefined) {
       trySelect(path, "EDITABLE", `inside ALLOWED_SCOPE${item.hits.length ? `; matches ${item.hits.join(", ")}` : ""}`, item.score + 10);
       continue;

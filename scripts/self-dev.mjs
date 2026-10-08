@@ -23,7 +23,9 @@ import {
   parseSelfDevInput,
   protectedDependencyClosure,
   readRevisionFiles,
+  resolveScopeGrant,
   runWorkOrder,
+  ScopeAuthorizationError,
   validateWorkOrder,
   writeRepositoryIndex,
 } from "../dist/services/self-development/src/index.js";
@@ -43,8 +45,9 @@ function usage() {
   console.log(`Usage (build first with npm run build; invoke node directly so no shell rewrites the input):
   node scripts/self-dev.mjs plan --as USR-... --input work-order-input.json [--dry-run]
       input JSON: {"goal": "...", "project": "PRJ-PHASE1000", "criteria": ["..."], "scope": ["path"], "tests": ["name"],
-                   "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "maxModelCalls": 2, "risk": "LOW"}
+                   "prohibited": ["path"], "maxFiles": 3, "maxRepairs": 2, "maxModelCalls": 2, "risk": "LOW", "mission": "MSN-..."}
       maxModelCalls (1-6, optional) lowers the work order's model-call budget; it can never raise it
+      mission (optional) names a human-approved PRJ-BUNTY mission; its P5-011 scope grant is re-checked at plan and run
   node scripts/self-dev.mjs plan --as USR-... --goal "..." --criteria "a|b" --scope "path,path" --tests "name|name" [...]
       text flags are refused with SHELL_ARGUMENT_MUTATION if a shell (for example cmd.exe via npm run) altered them
   node scripts/self-dev.mjs preflight [--project PRJ-PHASE1000]
@@ -97,7 +100,16 @@ async function plan() {
   const index = await buildRepositoryIndex(project.repository, baseline.headCommit);
   const indexFile = writeRepositoryIndex(root, index);
   const closure = protectedDependencyClosure(index);
-  const validation = validateWorkOrder(order, closure);
+  let grant;
+  let grantIssues = [];
+  try {
+    grant = resolveScopeGrant(root, order, closure);
+  } catch (error) {
+    if (!(error instanceof ScopeAuthorizationError)) throw error;
+    grantIssues = error.reasons.map((reason) => `Scope authorization refused: ${reason}`);
+  }
+  const checked = validateWorkOrder(order, closure, grant);
+  const validation = { valid: checked.valid && grantIssues.length === 0, issues: [...grantIssues, ...checked.issues] };
   mkdirSync(workDir(order.WORK_ID), { recursive: true });
   writeFileSync(join(workDir(order.WORK_ID), "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
   writeFileSync(join(workDir(order.WORK_ID), "input.json"), `${JSON.stringify({ INPUT_SHA256: inputSha256, input }, null, 2)}\n`);
@@ -105,6 +117,7 @@ async function plan() {
   console.log(`INPUT_SHA256: ${inputSha256} (exact input received; see input.json)`);
   console.log(`Revision: ${index.revision.slice(0, 10)} (${index.files.length} files indexed, ${closure.size} protected dependencies) -> ${indexFile}`);
   if (baseline.uncommittedChanges) console.log(`Note: ${baseline.uncommittedChanges} uncommitted change(s) are excluded; only the committed HEAD is used.`);
+  if (grant) console.log(`Scope grant: ${grant.GRANT_ID} for ${grant.MISSION_ID} (${grant.CAPABILITY_ID}) covers ${grant.PATHS.join(", ")}; approved by ${grant.APPROVED_BY} under ${grant.DECISION}.`);
   if (!validation.valid) {
     console.log("Work order is INVALID and will not run:");
     for (const issue of validation.issues) console.log(`  - ${issue}`);
@@ -112,7 +125,7 @@ async function plan() {
     return;
   }
   const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
-  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure);
+  const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure, grant);
   writeFileSync(join(workDir(order.WORK_ID), "context.json"), `${JSON.stringify(context, null, 2)}\n`);
   console.log(`CONTEXT_ID: ${context.CONTEXT_ID} (~${context.TOKEN_ESTIMATE} tokens)`);
   for (const file of context.FILES_SELECTED) console.log(`  + ${file.role} ${file.path} — ${file.why}`);

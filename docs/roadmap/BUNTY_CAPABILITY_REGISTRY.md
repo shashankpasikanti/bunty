@@ -24,11 +24,11 @@ This is the single source of truth for what BUNTY can do and how far each capabi
 
 ## Summary
 
-Total capabilities: 123
+Total capabilities: 125
 
 | Status | Count |
 |---|---|
-| PLANNED | 79 |
+| PLANNED | 81 |
 | IN_PROGRESS | 2 |
 | PARTIAL | 16 |
 | GATED | 4 |
@@ -98,7 +98,7 @@ Total capabilities: 123
 | [ ] | CAP-PRI-002 | Revenue Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Business priority policy DEC-026; no fabricated readiness. |
 | [ ] | CAP-PRI-003 | Risk Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. |
 | [ ] | CAP-PRI-004 | Dependency Priority | CAP-SI-005 | PLANNED | NONE | MEDIUM |  | CAP-PRI-001, CAP-GAP-003 | P5-006 | GAP-026 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. |
-| [ ] | CAP-PRI-005 | Next Mission Recommendation | CAP-SI-005 | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-PRI-001, CAP-MSN-001 | P5-006 | GAP-026, GAP-027 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Advisory engine behind "BUNTY, continue."; never starts a mission. Partial: CONTINUE controller (continue-controller.ts, node scripts/bunty.mjs continue) ranks by recorded priority, backlog priority and blocking power and stops on ties; priority scoring (CAP-PRI-001) not implemented. |
+| [ ] | CAP-PRI-005 | Next Mission Recommendation | CAP-SI-005 | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-PRI-001, CAP-MSN-001 | P5-006 | GAP-026, GAP-027 | Design: docs/self-improvement/GAP_PRIORITY_ENGINE.md. Advisory engine behind "BUNTY, continue."; never starts a mission. Partial: CONTINUE controller (continue-controller.ts, node scripts/bunty.mjs continue) ranks by recorded priority, backlog priority and blocking power and stops on ties; priority scoring (CAP-PRI-001) not implemented. P5-011: eligible Phase 5 candidates are labelled SELF_DEV_ENGINE with scope authorization PENDING_HUMAN_APPROVAL; ineligible or governance paths stay NEEDS_APPROVED_SCOPE_CHANGE. |
 
 ## Process Intelligence (PI)
 
@@ -131,7 +131,7 @@ Total capabilities: 123
 | Done | ID | Capability | Parent | Status | Verification | Priority | Evidence | Depends on | Backlog | Gaps | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | [ ] | CAP-MSN-001 | Mission Contract |  | IMPLEMENTED | SECURITY_VERIFIED | HIGH | tests/p5a-mission-foundation.test.ts, services/self-development/src/phase5/mission-contract.ts | CAP-SD-002 | P5-004 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. First implementation slice. Wraps Work Orders without changing them. Implemented: Mission type, transition table and fail-closed validation; deterministic MSN IDs; approval and completion need a human USR; COMPLETE needs every work order ACCEPTED; no API writes capability status. Protected governance code (DEC-029), written manually, not built by the self-development engine, so not END_TO_END_CERTIFIED. |
-| [ ] | CAP-MSN-002 | Mission Lifecycle and State Machine |  | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-MSN-001 | P5-008 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. DRAFT to COMPLETE, or BLOCKED, FAILED, CANCELLED. Partial: Lifecycle transitions, mission persistence (mission-state.json + missions.jsonl) and resume implemented in mission-contract.ts and mission-store.ts; no worker-side checkpointing (CAP-OPS-CHK-001). |
+| [ ] | CAP-MSN-002 | Mission Lifecycle and State Machine |  | PARTIAL | IMPLEMENTED | MEDIUM | tests/p5a-mission-foundation.test.ts | CAP-MSN-001 | P5-008 | GAP-024 | Design: docs/agents/BUNTY_MISSION_CONTRACT.md. DRAFT to COMPLETE, or BLOCKED, FAILED, CANCELLED. Partial: Lifecycle transitions, mission persistence (mission-state.json + missions.jsonl) and resume implemented in mission-contract.ts and mission-store.ts; no worker-side checkpointing (CAP-OPS-CHK-001). P5-011 (DEC-031): executable by the certified engine through a mission scope grant on services/self-development/src/phase5/capabilities/ only (human mission approval, eligible capability, PRJ-BUNTY); governance files stay protected. |
 
 ## Research (RES)
 
@@ -205,7 +205,9 @@ Total capabilities: 123
 | [ ] | CAP-MP-003 | Cross-project knowledge reuse |  | PLANNED | NONE | LOW |  | CAP-MP-002, CAP-SI-002 |  |  | Governed by DEC-021: reuse proven lessons and patterns only; never copy code or data across project boundaries automatically. |
 | [ ] | CAP-MP-004 | Portfolio Health Engine |  | PLANNED | NONE | MEDIUM |  | CAP-MP-001 |  |  |  |
 | [ ] | CAP-MP-005 | Cross-project dependency intelligence |  | PLANNED | NONE | LOW |  | CAP-MP-001 |  |  |  |
-| [ ] | CAP-MP-006 | Project Local State (.bunty) | CAP-MP-002 | PLANNED | NONE | MEDIUM |  | CAP-MP-001 | P5-010 |  | Design: docs/projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md. Project repository is the detailed local truth; the project registry is the portfolio summary (DEC-028). |
+| [ ] | CAP-MP-006 | Project Local State (.bunty) | CAP-MP-002 | PLANNED | NONE | MEDIUM |  | CAP-MP-001 | P5-010 |  | Design: docs/projects/BUNTY_MULTI_PROJECT_ARCHITECTURE.md. Project repository is the detailed local truth; the project registry is the portfolio summary (DEC-028). Equivalent to "Project Local State Runtime" (P5-011 record). Rule: each managed project owns its detailed local BUNTY state; the central Project Registry stores portfolio-level summaries and pointers only. Future local-state fields: PROJECT_ID, CURRENT_PHASE, CURRENT_MISSION, LAST_COMPLETED_MISSION, BACKLOG, CAPABILITIES, BLOCKERS, KNOWN_ERRORS, UI_UX_ISSUES, SECURITY_FINDINGS, LAST_APPROVED_COMMIT, DEPLOYMENT_STATE, NEXT_RECOMMENDED_ACTION, RUN_HISTORY. Not implemented. |
+| [ ] | CAP-MP-007 | Central and Local Project State Sync | CAP-MP-002 | PLANNED | NONE | MEDIUM |  | CAP-MP-001, CAP-MP-006 | P5-013 |  | Future multi-project requirement (P5-011 record). Syncs portfolio-level summaries and pointers from each project's local BUNTY state into the central Project Registry; the detailed state stays local (DEC-028). Not implemented. |
+| [ ] | CAP-MP-008 | Project Resume / Continue | CAP-MP-002 | PLANNED | NONE | MEDIUM |  | CAP-MP-006, CAP-PRI-005, CAP-MSN-002 | P5-014 |  | Future multi-project requirement (P5-011 record). Resumes or continues work on any managed project from its local state (CURRENT_MISSION, NEXT_RECOMMENDED_ACTION, RUN_HISTORY). Not implemented; CONTINUE acts on PRJ-BUNTY only. |
 
 ## UI / UX (UX)
 

@@ -15,6 +15,8 @@ export interface SelfDevInput {
   /** Lowers MODEL_BUDGET.maxModelCalls; never above the work-order default. */
   readonly maxModelCalls?: number;
   readonly risk?: WorkOrderRisk;
+  /** Human-approved mission whose scope grant the work order relies on; checked against the mission store, never trusted. */
+  readonly mission?: string;
 }
 
 /** Equal to the createWorkOrder default, so input can only tighten the model-call budget. */
@@ -27,7 +29,7 @@ export class SelfDevInputError extends Error {
   }
 }
 
-const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk"]);
+const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk", "mission"]);
 
 function modelCallLimit(value: number | undefined): number | undefined {
   if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > MAX_INPUT_MODEL_CALLS)) {
@@ -63,6 +65,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
   if (typeof record.goal !== "string") throw new SelfDevInputError("INPUT_INVALID", "goal must be a string.");
   if (record.project !== undefined && typeof record.project !== "string") throw new SelfDevInputError("INPUT_INVALID", "project must be a string.");
   if (record.risk !== undefined && record.risk !== "LOW" && record.risk !== "MEDIUM" && record.risk !== "HIGH") throw new SelfDevInputError("INPUT_INVALID", "risk must be LOW, MEDIUM or HIGH.");
+  if (record.mission !== undefined && (typeof record.mission !== "string" || !/^MSN-[A-Z0-9]{10,}$/.test(record.mission))) throw new SelfDevInputError("INPUT_INVALID", "mission must be a MSN-<ID> string.");
   const prohibited = stringList(record.prohibited, "prohibited", false);
   const maxFiles = optionalInteger(record.maxFiles, "maxFiles");
   const maxRepairs = optionalInteger(record.maxRepairs, "maxRepairs");
@@ -78,6 +81,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
     ...(maxRepairs !== undefined ? { maxRepairs } : {}),
     ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
     ...(record.risk !== undefined ? { risk: record.risk as WorkOrderRisk } : {}),
+    ...(record.mission !== undefined ? { mission: record.mission as string } : {}),
   };
 }
 
@@ -127,6 +131,7 @@ export function draftFromInput(input: SelfDevInput, requester: BuntyId<"USR">, c
     ...(input.maxModelCalls !== undefined ? { modelBudget: { maxModelCalls: modelCallLimit(input.maxModelCalls) as number } } : {}),
     testRequirements: input.tests,
     ...(createdAt ? { createdAt } : {}),
+    ...(input.mission !== undefined ? { missionId: input.mission as BuntyId<"MSN"> } : {}),
   };
 }
 
@@ -144,7 +149,7 @@ export function parseFlags(args: readonly string[]): Record<string, string> {
 
 /** Builds input from text flags after rejecting any shell-mutated value. */
 export function inputFromFlags(flags: Readonly<Record<string, string>>): SelfDevInput {
-  assertNoShellMutation({ goal: flags.goal, criteria: flags.criteria, scope: flags.scope, tests: flags.tests, prohibited: flags.prohibited, project: flags.project });
+  assertNoShellMutation({ goal: flags.goal, criteria: flags.criteria, scope: flags.scope, tests: flags.tests, prohibited: flags.prohibited, project: flags.project, mission: flags.mission });
   const list = (value: string | undefined, separator: string) => (value ? value.split(separator).map((item) => item.trim()).filter(Boolean) : []);
   const integer = (value: string | undefined) => (value === undefined ? undefined : Number(value));
   const maxFiles = integer(flags["max-files"]);
@@ -162,5 +167,6 @@ export function inputFromFlags(flags: Readonly<Record<string, string>>): SelfDev
     ...(maxRepairs !== undefined ? { maxRepairs } : {}),
     ...(maxModelCalls !== undefined ? { maxModelCalls } : {}),
     ...(flags.risk ? { risk: flags.risk as WorkOrderRisk } : {}),
+    ...(flags.mission && flags.mission !== "true" ? { mission: flags.mission } : {}),
   };
 }

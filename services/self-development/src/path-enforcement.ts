@@ -1,6 +1,7 @@
 import type { ModelAdapter, ModelCompletion, ModelCompletionRequest } from "../../../intelligence/models/src/model-adapter.js";
 import { PolicyViolation } from "../../engineering-executor/src/index.js";
 import { normalizeRepoPath, protectedMatch, type ChangeEntry } from "./protected-boundary.js";
+import type { ScopeGrant } from "./scope-authorization.js";
 import type { WorkOrder } from "./work-order.js";
 
 export type PathViolationCode = "UNAPPROVED_PATH" | "PATH_TRAVERSAL" | "PROTECTED_PATH" | "PROHIBITED_PATH" | "RENAME_NOT_PERMITTED" | "DELETE_NOT_PERMITTED";
@@ -27,7 +28,7 @@ const unsafePath = (raw: string): boolean => {
 const approves = (entry: string, path: string): boolean => (entry.endsWith("/") ? path.startsWith(entry) : path === entry);
 
 /** Checks paths against the work order's approved paths. Approval is exact; similar names are not approved. */
-export function approvedPathViolations(order: WorkOrder, paths: readonly string[], closure?: ReadonlyMap<string, string>): PathViolation[] {
+export function approvedPathViolations(order: WorkOrder, paths: readonly string[], closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): PathViolation[] {
   const violations: PathViolation[] = [];
   for (const raw of paths) {
     if (unsafePath(raw)) {
@@ -35,7 +36,7 @@ export function approvedPathViolations(order: WorkOrder, paths: readonly string[
       continue;
     }
     const path = normalizeRepoPath(raw);
-    const protectedReason = protectedMatch(path, closure);
+    const protectedReason = protectedMatch(path, closure, grant);
     if (protectedReason) violations.push({ path, code: "PROTECTED_PATH", reason: `protected (${protectedReason.category}): ${protectedReason.reason}` });
     else if (order.PROHIBITED_SCOPE.some((entry) => path === entry || path.startsWith(entry.endsWith("/") ? entry : `${entry}/`))) violations.push({ path, code: "PROHIBITED_PATH", reason: "inside PROHIBITED_SCOPE" });
     else if (!order.ALLOWED_SCOPE.some((entry) => approves(entry, path))) violations.push({ path, code: "UNAPPROVED_PATH", reason: `not an approved path (approved: ${order.ALLOWED_SCOPE.join(", ")})` });
@@ -44,7 +45,7 @@ export function approvedPathViolations(order: WorkOrder, paths: readonly string[
 }
 
 /** Applies the approved-path rule to a worktree change set. Renames and deletes are never approved in Phase 4. */
-export function checkApprovedChangeSet(order: WorkOrder, entries: readonly ChangeEntry[], closure?: ReadonlyMap<string, string>): ApprovedPathResult {
+export function checkApprovedChangeSet(order: WorkOrder, entries: readonly ChangeEntry[], closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): ApprovedPathResult {
   const violations: PathViolation[] = [];
   const checked: string[] = [];
   for (const entry of entries) {
@@ -57,7 +58,7 @@ export function checkApprovedChangeSet(order: WorkOrder, entries: readonly Chang
       violations.push({ path: entry.path, code: "DELETE_NOT_PERMITTED", reason: "deletions are not approved changes" });
       continue;
     }
-    violations.push(...approvedPathViolations(order, [entry.path], closure));
+    violations.push(...approvedPathViolations(order, [entry.path], closure, grant));
   }
   return { decision: violations.length ? "DENY" : "ALLOW", approvedPaths: order.ALLOWED_SCOPE, checkedPaths: checked, violations };
 }
@@ -95,7 +96,7 @@ export class PathEnforcingModelAdapter implements ModelAdapter {
   readonly model: string;
   readonly rejected: RejectedProposal[] = [];
 
-  constructor(private readonly inner: ModelAdapter, private readonly order: WorkOrder, private readonly closure?: ReadonlyMap<string, string>) {
+  constructor(private readonly inner: ModelAdapter, private readonly order: WorkOrder, private readonly closure?: ReadonlyMap<string, string>, private readonly grant?: ScopeGrant) {
     this.provider = inner.provider;
     this.model = inner.model;
   }
@@ -104,7 +105,7 @@ export class PathEnforcingModelAdapter implements ModelAdapter {
     const completion = await this.inner.complete(request);
     const paths = proposedPathsOf(completion.text);
     if (paths === undefined) return completion;
-    const violations = approvedPathViolations(this.order, paths, this.closure);
+    const violations = approvedPathViolations(this.order, paths, this.closure, this.grant);
     if (violations.length === 0) return completion;
     this.rejected.push({
       proposedPaths: paths,

@@ -100,7 +100,7 @@ const selfProtectedPaths: readonly ProtectedPathRule[] = [
 const buntyProfile: ExecutionProfile = {
   id: "NPM_SCRIPTS_TAP",
   featureScope: {
-    sourceDirectories: ["packages/ui/src/", "packages/context/src/", "packages/rag/src/", "packages/memory/src/", "packages/evidence/src/", "packages/language/src/", "apps/web/app/"],
+    sourceDirectories: ["packages/ui/src/", "packages/context/src/", "packages/rag/src/", "packages/memory/src/", "packages/evidence/src/", "packages/language/src/", "apps/web/app/", "services/self-development/src/phase5/capabilities/"],
     testDirectories: ["tests/"],
     testFilePattern: /^tests\/[a-z0-9._-]+\.test\.ts$/i,
     maxFiles: 5,

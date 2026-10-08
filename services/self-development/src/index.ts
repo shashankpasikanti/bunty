@@ -2,6 +2,7 @@ export * from "./work-order.js";
 export * from "./repo-index.js";
 export * from "./context-builder.js";
 export * from "./protected-boundary.js";
+export * from "./scope-authorization.js";
 export * from "./change-package.js";
 export * from "./verification.js";
 export * from "./anti-thrashing.js";

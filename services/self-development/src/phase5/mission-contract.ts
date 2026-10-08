@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
+import { scopeViolation } from "../protected-boundary.js";
+import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility, scopeBeyondGrant, scopeHash, type MissionScopeGrant } from "../scope-authorization.js";
 import { WORK_ORDER_LIMITS, type WorkOrderStatus } from "../work-order.js";
 import { isProjectId } from "./error-intelligence.js";
 
@@ -61,6 +63,10 @@ export interface Mission {
   readonly INCIDENT_IDS: readonly BuntyId<"INC">[];
   readonly EVIDENCE: readonly string[];
   readonly APPROVED_BY?: BuntyId<"USR">;
+  /** Hash of EXPECTED_SCOPE fixed at human approval; the scope cannot change afterwards. */
+  readonly SCOPE_HASH?: string;
+  /** P5-011 grant for protected Phase 5 capability paths, recorded only by the human approval transition. */
+  readonly SCOPE_GRANT?: MissionScopeGrant;
   readonly CLOSED_BY?: BuntyId<"USR">;
   readonly NEXT_ACTION: string;
   readonly CREATED_AT: string;
@@ -161,6 +167,13 @@ export function validateMission(mission: Mission): readonly string[] {
   if ((mission.ASSIGNED_AGENTS ?? []).some((agent) => !idOf(agent.AGENT_ID, "AGT") || !/^ROLE-[A-Z]+(-[A-Z]+)*$/.test(agent.ROLE_ID))) issues.push("ASSIGNED_AGENTS needs AGENT_ID and ROLE_ID.");
   const afterApproval: readonly MissionStatus[] = ["APPROVED", "RUNNING", "CHECKPOINTED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE"];
   if (afterApproval.includes(mission.STATUS) && !idOf(mission.APPROVED_BY, "USR")) issues.push(`${mission.STATUS} requires APPROVED_BY to name a human USR identity.`);
+  if (afterApproval.includes(mission.STATUS) && mission.SCOPE_HASH === undefined) issues.push(`${mission.STATUS} requires the SCOPE_HASH fixed at human approval.`);
+  if (mission.SCOPE_HASH !== undefined && mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE ?? [])) issues.push("EXPECTED_SCOPE changed after approval (SCOPE_HASH mismatch).");
+  if (mission.SCOPE_GRANT !== undefined) {
+    const grant = mission.SCOPE_GRANT;
+    if (mission.STATUS === "DRAFT" || mission.STATUS === "PLANNED") issues.push("SCOPE_GRANT exists only after human mission approval.");
+    if (grant.APPROVED_BY !== mission.APPROVED_BY || grant.SCOPE_HASH !== mission.SCOPE_HASH || scopeHash(grant.PATHS) !== mission.SCOPE_HASH || grant.CAPABILITY_ID !== mission.CAPABILITY_ID) issues.push("SCOPE_GRANT does not match the approved mission.");
+  }
   if (mission.STATUS === "COMPLETE" && !idOf(mission.CLOSED_BY, "USR")) issues.push("COMPLETE requires CLOSED_BY to name a human USR identity.");
   if (typeof mission.NEXT_ACTION !== "string" || mission.NEXT_ACTION.trim() === "") issues.push("NEXT_ACTION is required.");
   return issues;
@@ -176,9 +189,23 @@ export interface TransitionContext {
 export function transitionMission(mission: Mission, next: MissionStatus, context: TransitionContext): Mission {
   if (!MISSION_TRANSITIONS[mission.STATUS].includes(next)) throw new Error(`Mission ${mission.MISSION_ID} cannot move from ${mission.STATUS} to ${next}.`);
   const human = idOf(context.actor, "USR");
+  let approval: { readonly SCOPE_HASH: string; readonly SCOPE_GRANT?: MissionScopeGrant } | undefined;
   if (next === "APPROVED") {
     if (!human) throw new Error("Mission approval requires a human USR identity; BUNTY cannot approve its own mission.");
     if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") throw new Error(`Mission ${mission.MISSION_ID} needs an approved scope change before it can run through the self-development engine.`);
+    if (mission.SCOPE_GRANT !== undefined || mission.SCOPE_HASH !== undefined) throw new Error(`Mission ${mission.MISSION_ID} already carries a scope grant; scope is fixed once, at human approval.`);
+    const hash = scopeHash(mission.EXPECTED_SCOPE);
+    const protectedScope = mission.EXPECTED_SCOPE.filter((path) => scopeViolation(path) !== undefined);
+    if (protectedScope.length > 0) {
+      const eligibility = phase5ScopeEligibility(mission.PROJECT_ID, mission.CAPABILITY_ID, protectedScope);
+      if (!eligibility.eligible || protectedScope.length !== mission.EXPECTED_SCOPE.length || mission.RUNTIME_PROJECT_ID !== PHASE5_SCOPE_POLICY.runtimeProjectId) {
+        throw new Error(`Mission ${mission.MISSION_ID} targets protected paths that cannot be authorized: ${[...eligibility.reasons, ...scopeBeyondGrant(mission.EXPECTED_SCOPE, protectedScope)].join(" ") || "mixed protected and unprotected scope"}`);
+      }
+      approval = {
+        SCOPE_HASH: hash,
+        SCOPE_GRANT: { PATHS: [...mission.EXPECTED_SCOPE], CAPABILITY_ID: mission.CAPABILITY_ID, PROJECT_ID: mission.PROJECT_ID, RUNTIME_PROJECT_ID: mission.RUNTIME_PROJECT_ID, DECISION: PHASE5_SCOPE_POLICY.decision, APPROVED_BY: context.actor as string, SCOPE_HASH: hash },
+      };
+    } else approval = { SCOPE_HASH: hash };
   }
   if (next === "RUNNING" && mission.WORK_IDS.length === 0) throw new Error("A mission runs only through a governed work order; link a WORK_ID first.");
   if (next === "COMPLETE") {
@@ -188,18 +215,27 @@ export function transitionMission(mission: Mission, next: MissionStatus, context
     if (mission.WORK_IDS.length === 0 || notAccepted.length > 0) throw new Error(`Mission cannot complete: work order(s) not ACCEPTED: ${notAccepted.join(", ") || "none linked"}.`);
   }
   if (next === "CANCELLED" && !human) throw new Error("Only a human can cancel a mission.");
+  if (next === "PLANNED") {
+    const { APPROVED_BY: _approvedBy, SCOPE_HASH: _scopeHash, SCOPE_GRANT: _scopeGrant, ...replanned } = mission;
+    return { ...replanned, STATUS: next, NEXT_ACTION: context.nextAction };
+  }
   return {
     ...mission,
     STATUS: next,
-    ...(next === "APPROVED" ? { APPROVED_BY: context.actor as BuntyId<"USR"> } : {}),
+    ...(next === "APPROVED" ? { APPROVED_BY: context.actor as BuntyId<"USR">, ...approval } : {}),
     ...(next === "COMPLETE" || next === "CANCELLED" ? { CLOSED_BY: context.actor as BuntyId<"USR"> } : {}),
     NEXT_ACTION: context.nextAction,
   };
 }
 
-export function linkWorkOrder(mission: Mission, workId: BuntyId<"WORK">): Mission {
+export function linkWorkOrder(mission: Mission, workId: BuntyId<"WORK">, order?: { readonly ALLOWED_SCOPE: readonly string[]; readonly MISSION_ID?: string }): Mission {
   if (!idOf(workId, "WORK")) throw new Error("WORK_ID is malformed.");
   if (mission.STATUS !== "APPROVED" && mission.STATUS !== "RUNNING") throw new Error(`A work order can be linked only to an APPROVED or RUNNING mission (mission is ${mission.STATUS}).`);
+  if (mission.SCOPE_GRANT !== undefined) {
+    if (!order || order.MISSION_ID !== mission.MISSION_ID) throw new Error(`${workId} must name ${mission.MISSION_ID} to use its scope grant.`);
+    const beyond = scopeBeyondGrant(order.ALLOWED_SCOPE, mission.SCOPE_GRANT.PATHS);
+    if (beyond.length > 0) throw new Error(`${workId} ALLOWED_SCOPE goes beyond the mission scope grant: ${beyond.join(", ")}.`);
+  }
   return mission.WORK_IDS.includes(workId) ? mission : { ...mission, WORK_IDS: [...mission.WORK_IDS, workId] };
 }
 

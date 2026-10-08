@@ -417,8 +417,8 @@
     {
       "command": "npm run check",
       "result": "PASS",
-      "last_verified_at": "2026-10-08T13:25:57+08:00",
-      "tests": 351
+      "last_verified_at": "2026-10-08T13:47:17+08:00",
+      "tests": 361
     },
     {
       "command": "npm run security",
@@ -1181,8 +1181,8 @@
       "auto_approve": false,
       "auto_execute": false,
       "auto_merge": false,
-      "phase5_engine_execution": "NEEDS_APPROVED_SCOPE_CHANGE until P5-011 (GAP-027, LESSON-014)",
-      "recommended_mission_on_these_registries": "CAP-MSN-002 via P5-008 (capability MEDIUM, backlog P2, blocking power 10; next best CAP-GAP-001)"
+      "phase5_engine_execution": "SELF_DEV_ENGINE for eligible capabilities through a P5-011 scope grant recorded at human mission approval (DEC-031); was NEEDS_APPROVED_SCOPE_CHANGE before P5-011 (GAP-027, LESSON-014)",
+      "recommended_mission_on_these_registries": "CAP-MSN-002 via P5-008 (capability MEDIUM, backlog P2, blocking power 11 after CAP-MP-008; next best CAP-GAP-001)"
     },
     "gaps_opened_by_slice": ["GAP-027"],
     "lessons_added_by_slice": ["LESSON-014"],
@@ -1199,9 +1199,31 @@
       "jev_required": false,
       "missing_secret_blockers": []
     },
+    "scope_authorization": {
+      "backlog_item": "P5-011",
+      "status": "IMPLEMENTED",
+      "decision": "DEC-031",
+      "gap_closed": "GAP-027",
+      "lesson_added": "LESSON-015",
+      "module": "services/self-development/src/scope-authorization.ts",
+      "policy_constant": "PHASE5_SCOPE_POLICY (frozen code constant in SELF-DEV-protected code)",
+      "authorized_paths": ["services/self-development/src/phase5/capabilities/"],
+      "eligible_capabilities": ["CAP-MSN-002", "CAP-OPS-CHK-001", "CAP-ERR-003", "CAP-ERR-004", "CAP-GAP-001", "CAP-GAP-002", "CAP-GAP-003", "CAP-GAP-004", "CAP-PRI-001", "CAP-PRI-002", "CAP-PRI-003", "CAP-PRI-004", "CAP-PI-001", "CAP-PI-002", "CAP-PI-003", "CAP-PI-004"],
+      "frozen_change": "One entry added to buntyProfile.featureScope.sourceDirectories in services/engineering-executor/src/project-registry.ts (human-approved exception, recorded in BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md); FROZEN_PATHS unchanged",
+      "conditions": "Project PRJ-BUNTY (runtime PRJ-PHASE1000); work order names the mission (MISSION_ID); mission is CURRENT_MISSION, approved by a USR- human, in an approved status; SCOPE_GRANT and SCOPE_HASH recorded at approval match the scope; capability eligible; path inside the policy folder and not frozen, secret, otherwise protected or in the dependency closure; ALLOWED_SCOPE within the grant",
+      "fail_closed": true,
+      "scope_mutable_after_approval": false,
+      "still_protected": "Phase 5 governance files, services/engineering-executor/, auth/RBAC, security policy, secrets and .env, approval policy, CONTINUE policy file (GATE-P5-POLICY), frozen paths, protected identifiers in added lines",
+      "human_work_order_decision": true,
+      "auto_merge": false,
+      "cap_msn_002_execution_path": "SELF_DEV_ENGINE (scope authorization PENDING_HUMAN_APPROVAL)",
+      "tests": { "file": "tests/p5b-scope-authorization.test.ts", "focused": "10/10", "npm_run_check": "PASS, 361/361 tests, 0 failures", "security": "PASS", "boundary_rule": "GATE-SECURITY-TESTS-P5B" },
+      "local_state_recorded_only": ["CAP-MP-006 (P5-010)", "CAP-MP-007 (P5-013)", "CAP-MP-008 (P5-014)"],
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Run node scripts/bunty.mjs continue and approve or decline the recommended mission (on the current registries: CAP-MSN-002 via P5-008). Phase 5 missions are labelled NEEDS_APPROVED_SCOPE_CHANGE: the engine can execute them only after the human-approved frozen-executor scope change P5-011 (GAP-027). REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Run node scripts/bunty.mjs continue and approve or decline the recommended mission (on the current registries: CAP-MSN-002 via P5-008, execution path SELF_DEV_ENGINE). Approval records the mission's P5-011 scope grant (DEC-031); the work order runs only through scripts/self-dev.mjs plan, run and decide, with a human decision and no auto-merge. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }
