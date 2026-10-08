@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BuntyId } from "../packages/contracts/src/ids.js";
+import { runGit } from "../services/engineering-executor/src/index.js";
 import { acceptanceContractIssues } from "../services/self-development/src/acceptance-evidence.js";
 import { draftFromInput, parseSelfDevInput, SelfDevInputError } from "../services/self-development/src/cli-input.js";
 import { protectedDependencyClosure, protectedMatch } from "../services/self-development/src/protected-boundary.js";
@@ -38,7 +39,12 @@ const AC_IDS = ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05", "AC-06", "AC-07", "
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 let closurePromise: Promise<ReadonlyMap<string, string>> | undefined;
-const committedClosure = () => (closurePromise ??= buildRepositoryIndex(repoRoot).then(protectedDependencyClosure));
+const committedClosure = () =>
+  (closurePromise ??= (async () => {
+    const index = await buildRepositoryIndex(repoRoot, "HEAD", { allowWorkingTreeFallback: true });
+    if ((await runGit(["rev-parse", "--verify", "HEAD^{commit}"], repoRoot)).exitCode === 0) assert.equal(index.source, "GIT", "a resolvable repository is always indexed from Git");
+    return protectedDependencyClosure(index);
+  })());
 
 function missionDraft(overrides: Partial<MissionDraft> = {}): MissionDraft {
   return {
