@@ -21,6 +21,17 @@ export interface SelfDevInput {
   readonly capabilityId?: string;
   readonly backlogId?: string;
   readonly scopeHash?: string;
+  /** DEC-033 slice provenance written by `bunty prepare`; only valid with `mission` and re-checked against the mission's slice plan. */
+  readonly slice?: SelfDevSliceInput;
+}
+
+export interface SelfDevSliceInput {
+  readonly sliceId: string;
+  readonly parentMission: string;
+  readonly index: number;
+  readonly count: number;
+  readonly dependsOn: string | null;
+  readonly inheritedAcceptanceIds: readonly string[];
 }
 
 /** Equal to the createWorkOrder default, so input can only tighten the model-call budget. */
@@ -33,7 +44,25 @@ export class SelfDevInputError extends Error {
   }
 }
 
-const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk", "mission", "capabilityId", "backlogId", "scopeHash"]);
+const INPUT_KEYS = new Set(["goal", "project", "criteria", "scope", "tests", "prohibited", "maxFiles", "maxRepairs", "maxModelCalls", "risk", "mission", "capabilityId", "backlogId", "scopeHash", "slice"]);
+const SLICE_KEYS = ["sliceId", "parentMission", "index", "count", "dependsOn", "inheritedAcceptanceIds"];
+
+function sliceInput(value: unknown, mission: unknown): SelfDevSliceInput | undefined {
+  if (value === undefined) return undefined;
+  if (mission === undefined) throw new SelfDevInputError("INPUT_INVALID", "slice is valid only together with mission.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new SelfDevInputError("INPUT_INVALID", "slice must be an object.");
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== SLICE_KEYS.length || keys.some((key) => !SLICE_KEYS.includes(key))) throw new SelfDevInputError("INPUT_INVALID", `slice must have exactly: ${SLICE_KEYS.join(", ")}.`);
+  const sliceId = /^SLC-[A-Z0-9]{10,}$/;
+  if (typeof record.sliceId !== "string" || !sliceId.test(record.sliceId)) throw new SelfDevInputError("INPUT_INVALID", "slice.sliceId must be a SLC-<ID> string.");
+  if (record.parentMission !== mission) throw new SelfDevInputError("INPUT_INVALID", "slice.parentMission must equal mission.");
+  if (!Number.isInteger(record.index) || !Number.isInteger(record.count)) throw new SelfDevInputError("INPUT_INVALID", "slice.index and slice.count must be integers.");
+  if (record.dependsOn !== null && (typeof record.dependsOn !== "string" || !sliceId.test(record.dependsOn))) throw new SelfDevInputError("INPUT_INVALID", "slice.dependsOn must be null or a SLC-<ID> string.");
+  const inherited = stringList(record.inheritedAcceptanceIds, "slice.inheritedAcceptanceIds", true) ?? [];
+  if (inherited.some((id) => !/^AC-\d{2,3}$/.test(id))) throw new SelfDevInputError("INPUT_INVALID", "slice.inheritedAcceptanceIds must be AC-NN IDs.");
+  return { sliceId: record.sliceId, parentMission: record.parentMission as string, index: record.index as number, count: record.count as number, dependsOn: record.dependsOn as string | null, inheritedAcceptanceIds: inherited };
+}
 const PROVENANCE_FORMATS = { capabilityId: /^CAP-[A-Z]+(-[A-Z]+)*-\d{3}$/, backlogId: /^[A-Z][A-Z0-9]*-[A-Z0-9]+(-[A-Z0-9]+)*$/, scopeHash: /^[a-f0-9]{64}$/ } as const;
 
 function modelCallLimit(value: number | undefined): number | undefined {
@@ -80,6 +109,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
   const maxFiles = optionalInteger(record.maxFiles, "maxFiles");
   const maxRepairs = optionalInteger(record.maxRepairs, "maxRepairs");
   const maxModelCalls = modelCallLimit(optionalInteger(record.maxModelCalls, "maxModelCalls"));
+  const slice = sliceInput(record.slice, record.mission);
   return {
     goal: record.goal,
     ...(record.project !== undefined ? { project: record.project as string } : {}),
@@ -93,6 +123,7 @@ export function parseSelfDevInput(json: string): SelfDevInput {
     ...(record.risk !== undefined ? { risk: record.risk as WorkOrderRisk } : {}),
     ...(record.mission !== undefined ? { mission: record.mission as string } : {}),
     ...provenance,
+    ...(slice ? { slice } : {}),
   };
 }
 
@@ -143,6 +174,18 @@ export function draftFromInput(input: SelfDevInput, requester: BuntyId<"USR">, c
     testRequirements: input.tests,
     ...(createdAt ? { createdAt } : {}),
     ...(input.mission !== undefined ? { missionId: input.mission as BuntyId<"MSN"> } : {}),
+    ...(input.slice !== undefined
+      ? {
+          slice: {
+            SLICE_ID: input.slice.sliceId as BuntyId<"SLC">,
+            PARENT_MISSION_ID: input.slice.parentMission as BuntyId<"MSN">,
+            INDEX: input.slice.index,
+            COUNT: input.slice.count,
+            DEPENDS_ON: input.slice.dependsOn as BuntyId<"SLC"> | null,
+            INHERITED_ACCEPTANCE_IDS: [...input.slice.inheritedAcceptanceIds],
+          },
+        }
+      : {}),
   };
 }
 

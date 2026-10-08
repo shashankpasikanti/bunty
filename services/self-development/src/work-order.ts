@@ -41,6 +41,38 @@ export interface WorkOrder {
   readonly CREATED_AT: string;
   /** Human-approved PRJ-BUNTY mission whose scope grant (P5-011) this order relies on. */
   readonly MISSION_ID?: BuntyId<"MSN">;
+  /** DEC-033: this order delivers one ordered slice of its parent mission's acceptance contract. */
+  readonly SLICE?: WorkOrderSlice;
+}
+
+export interface WorkOrderSlice {
+  readonly SLICE_ID: BuntyId<"SLC">;
+  readonly PARENT_MISSION_ID: BuntyId<"MSN">;
+  readonly INDEX: number;
+  readonly COUNT: number;
+  readonly DEPENDS_ON: BuntyId<"SLC"> | null;
+  /** Acceptance IDs already ACCEPTED in earlier slices; their tests may exist in changed test files only unchanged. */
+  readonly INHERITED_ACCEPTANCE_IDS: readonly string[];
+}
+
+const SLICE_ID_PATTERN = /^SLC-[A-Z0-9]{10,}$/;
+const ACCEPTANCE_ID_PATTERN = /^AC-\d{2,3}$/;
+
+export function sliceIssues(order: Pick<WorkOrder, "MISSION_ID" | "SLICE" | "ACCEPTANCE_CRITERIA" | "TEST_REQUIREMENTS">): string[] {
+  const slice = order.SLICE;
+  if (slice === undefined) return [];
+  const issues: string[] = [];
+  if (order.MISSION_ID === undefined || slice.PARENT_MISSION_ID !== order.MISSION_ID) issues.push("SLICE.PARENT_MISSION_ID must equal MISSION_ID.");
+  if (!SLICE_ID_PATTERN.test(slice.SLICE_ID ?? "")) issues.push("SLICE.SLICE_ID is malformed.");
+  if (!Number.isInteger(slice.COUNT) || slice.COUNT < 2) issues.push("SLICE.COUNT must be at least 2.");
+  if (!Number.isInteger(slice.INDEX) || slice.INDEX < 1 || slice.INDEX > slice.COUNT) issues.push("SLICE.INDEX must be between 1 and SLICE.COUNT.");
+  if (slice.INDEX === 1 ? slice.DEPENDS_ON !== null : !SLICE_ID_PATTERN.test(slice.DEPENDS_ON ?? "")) issues.push("SLICE.DEPENDS_ON must be null for the first slice and name the previous slice otherwise.");
+  const inherited = Array.isArray(slice.INHERITED_ACCEPTANCE_IDS) ? slice.INHERITED_ACCEPTANCE_IDS : [];
+  if (!Array.isArray(slice.INHERITED_ACCEPTANCE_IDS) || inherited.some((id) => !ACCEPTANCE_ID_PATTERN.test(id)) || new Set(inherited).size !== inherited.length) issues.push("SLICE.INHERITED_ACCEPTANCE_IDS must be unique AC-NN IDs.");
+  if (slice.INDEX === 1 && inherited.length > 0) issues.push("The first slice inherits no acceptance IDs.");
+  const own = [...(order.ACCEPTANCE_CRITERIA ?? []), ...(order.TEST_REQUIREMENTS ?? [])].flatMap((text) => /^AC-\d{2,3}(?=\s)/.exec(text.trim())?.[0] ?? []);
+  for (const id of inherited) if (own.includes(id)) issues.push(`${id} is inherited from an earlier slice and cannot be a criterion or test requirement of this slice.`);
+  return issues;
 }
 
 export const WORK_ORDER_LIMITS = {
@@ -71,11 +103,12 @@ export interface WorkOrderDraft {
   readonly toolBudget?: Partial<ToolBudget>;
   readonly createdAt?: string;
   readonly missionId?: BuntyId<"MSN">;
+  readonly slice?: WorkOrderSlice;
 }
 
 export function createWorkOrder(draft: WorkOrderDraft): WorkOrder {
   const createdAt = draft.createdAt ?? new Date().toISOString();
-  const seed = createHash("sha256").update(JSON.stringify([draft.goal, draft.requester, draft.projectId, createdAt])).digest("hex");
+  const seed = createHash("sha256").update(JSON.stringify([draft.goal, draft.requester, draft.projectId, createdAt, ...(draft.slice ? [draft.slice.SLICE_ID] : [])])).digest("hex");
   return {
     WORK_ID: createBuntyId("WORK", seed),
     GOAL: draft.goal.trim(),
@@ -94,6 +127,7 @@ export function createWorkOrder(draft: WorkOrderDraft): WorkOrder {
     STATUS: "DRAFT",
     CREATED_AT: createdAt,
     ...(draft.missionId !== undefined ? { MISSION_ID: draft.missionId } : {}),
+    ...(draft.slice !== undefined ? { SLICE: { ...draft.slice, INHERITED_ACCEPTANCE_IDS: [...draft.slice.INHERITED_ACCEPTANCE_IDS] } } : {}),
   };
 }
 
@@ -141,6 +175,7 @@ export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string
   if ((order.TEST_REQUIREMENTS ?? []).length === 0) issues.push("TEST_REQUIREMENTS must name at least one test that proves the change.");
   issues.push(...requirementIdIssues(order.TEST_REQUIREMENTS ?? []));
   issues.push(...acceptanceContractIssues(order, (path) => (featureScope?.testFilePattern.test(path) ?? false) || isTestFile(path)));
+  issues.push(...sliceIssues(order));
   const model = order.MODEL_BUDGET;
   if (!model || !positiveInteger(model.maxModelCalls, WORK_ORDER_LIMITS.maxModelCalls) || !positiveInteger(model.maxInputTokens, WORK_ORDER_LIMITS.maxInputTokens) || !(model.maxCostUsd >= 0 && model.maxCostUsd <= WORK_ORDER_LIMITS.maxCostUsd)) {
     issues.push("MODEL_BUDGET is missing or exceeds Phase 4 limits.");

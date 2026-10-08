@@ -82,6 +82,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
   rule("GATE-SECURITY-TESTS-P5B", "SECURITY_GATE", "tests/p5b-", "Phase 5 scope authorization governance tests"),
   rule("GATE-P5-POLICY", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_CONTINUE_POLICY.json", "CONTINUE selection, scope mapping and approval policy"),
   rule("GATE-SECURITY-TESTS-P5C", "SECURITY_GATE", "tests/p5c-", "Phase 5 mission-to-work-order compiler governance tests"),
+  rule("GATE-SECURITY-TESTS-P5D", "SECURITY_GATE", "tests/p5d-", "Phase 5 bounded mission slicer governance tests"),
   rule("GATE-P5-ACCEPTANCE-SPECS", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_ACCEPTANCE_SPECS.json", "acceptance criteria compiled into mission work orders"),
   rule("GATE-ADVERSARIAL", "SECURITY_GATE", "tests/phase1-adversarial.test.ts", "adversarial regression tests"),
   rule("GATE-GATEWAY", "SECURITY_GATE", "tests/phase1b-gateway.test.ts", "Tool Gateway regression tests"),

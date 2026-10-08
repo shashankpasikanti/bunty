@@ -30,7 +30,7 @@ export const PHASE5_SCOPE_POLICY = Object.freeze({
     "CAP-PI-003",
     "CAP-PI-004",
   ]),
-  approvedStatuses: Object.freeze(["APPROVED", "RUNNING", "CHECKPOINTED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"]),
+  approvedStatuses: Object.freeze(["APPROVED", "RUNNING", "CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"]),
   decision: "DEC-031",
   backlog: "P5-011",
 });

@@ -251,7 +251,14 @@ export async function verifyChangePackage(options: VerifyOptions): Promise<Verif
   }
 
   const isTest = (path: string) => profile.featureScope.testFilePattern.test(path) || isTestFile(path);
-  const acceptance = collectAcceptanceEvidence({ order, changePackage, matching, isTest, readFile: worktreeReader(worktree) });
+  const baseFiles = new Map<string, string>();
+  if ((order.SLICE?.INHERITED_ACCEPTANCE_IDS.length ?? 0) > 0) {
+    for (const file of changePackage.FILES_CHANGED.filter((item) => item.status === "M" && isTest(item.path))) {
+      const before = await blobAt(worktree, changePackage.BASE_REVISION, file.path);
+      if (before !== undefined) baseFiles.set(file.path, before);
+    }
+  }
+  const acceptance = collectAcceptanceEvidence({ order, changePackage, matching, isTest, readFile: worktreeReader(worktree), readBaseFile: (path) => baseFiles.get(path) });
   if (acceptance.mode === "STRUCTURED") checks.push({ name: "ACCEPTANCE_EVIDENCE", status: acceptance.passed ? "PASS" : "FAIL", detail: acceptance.passed ? `${acceptance.behavioral.length} behavioural criteria bound to tests, ${acceptance.scope.length} scope criteria proven by the diff` : describeAcceptanceFailures(acceptance) });
 
   const testIntegrity = await checkPackageTestIntegrity(worktree, changePackage, project);

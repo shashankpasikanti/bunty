@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { detectTestSandbox, engineeringProjects } from "../dist/services/engineering-executor/src/index.js";
 import { buildRepositoryIndex, parseFlags, protectedDependencyClosure } from "../dist/services/self-development/src/index.js";
 import {
   FailurePatternStore,
@@ -18,8 +19,11 @@ import {
   missionStatus,
   patternsFromLessons,
   prepareMissionWorkOrder,
+  probeParentVerification,
   refuse,
+  sliceIntegration,
   syncMission,
+  verifyParentMission,
 } from "../dist/services/self-development/src/phase5/index.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -36,6 +40,7 @@ function usage() {
   node scripts/bunty.mjs prepare --mission MSN-...                 compile the approved mission into a complete work-order input (no model call)
   node scripts/bunty.mjs link --mission MSN-... [--work WORK-...]  link the work order self-dev plan created for the mission
   node scripts/bunty.mjs sync              read linked self-dev work orders and ledgers
+  node scripts/bunty.mjs verify --mission MSN-...                  parent-level verification of a sliced mission (DEC-033) at HEAD
   node scripts/bunty.mjs complete --as USR-... --mission MSN-...   human completion (every work order ACCEPTED)
   node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]
   node scripts/bunty.mjs incidents backfill    load the committed incident seed and failure patterns (idempotent)
@@ -102,19 +107,24 @@ async function prepare() {
     process.exitCode = 1;
     return;
   }
-  const { compiled, path, nextAction } = prepareMissionWorkOrder(context, flags.mission, closure);
-  console.log(`WORK_ORDER_DRAFT_STATUS: ${compiled.status}`);
+  const { compiled, path, nextAction } = prepareMissionWorkOrder(context, flags.mission, closure, { isIntegrated: await sliceIntegration(root) });
+  console.log(`${compiled.status === "SLICED" ? "MISSION_DRAFT_STATUS" : "WORK_ORDER_DRAFT_STATUS"}: ${compiled.status}`);
   console.log(`MISSION_ID: ${compiled.missionId ?? "none"}`);
+  if (compiled.status === "SLICED") {
+    console.log(`SLICE_COUNT: ${compiled.slices.length}`);
+    for (const slice of compiled.slices) console.log(`  ${slice.label} ${slice.sliceId}: ${slice.acceptanceIds[0]}..${slice.acceptanceIds.at(-1)} ${slice.status}${slice.workId ? ` (${slice.workId})` : ""} — ${slice.files.map((file) => `${file.ACTION} ${file.PATH}`).join(", ")}`);
+    for (const item of compiled.plan?.SUPERSEDED_WORK ?? []) console.log(`  SUPERSEDED: ${item.WORK_ID} ${item.STATUS} ${item.HALT} — ${item.REASON} (${item.MODEL_CALLS} model calls; historical, never retried)`);
+  }
   if (compiled.input) {
-    const ids = compiled.criteria.map((item) => item.id);
+    const ids = compiled.input.criteria.flatMap((text) => text.match(/^AC-\d{2,3}(?=\s)/)?.[0] ?? []);
     console.log(`CAPABILITY_ID: ${compiled.input.capabilityId} (backlog ${compiled.input.backlogId})`);
     console.log(`SCOPE_HASH: ${compiled.input.scopeHash}`);
     console.log(`CRITERIA: ${compiled.input.criteria.length} (${ids.length} behavioural ${ids.join(", ")}; ${compiled.input.criteria.length - ids.length} scope)`);
     console.log(`TESTS: ${compiled.input.tests.length}`);
-    for (const item of compiled.criteria) console.log(`  ${item.id} ${item.topic} — sources: ${[...new Set(item.sources)].join(", ")}`);
+    for (const item of compiled.criteria.filter((entry) => ids.includes(entry.id))) console.log(`  ${item.id} ${item.topic} — sources: ${[...new Set(item.sources)].join(", ")}`);
     console.log(`SCOPE: ${compiled.input.scope.join(", ")}`);
     console.log(`DRAFT: ${path}`);
-  } else {
+  } else if (compiled.status !== "SLICED") {
     console.log("MISSING:");
     for (const item of compiled.missing) console.log(`  - ${item}`);
     process.exitCode = 1;
@@ -124,13 +134,24 @@ async function prepare() {
   console.log("STOP: the work order is not planned, approved or run by prepare.");
 }
 
+async function verify() {
+  const current = missionStatus(context);
+  if (current.kind !== "RESUMED" || current.mission.MISSION_ID !== flags.mission || !current.mission.SLICE_PLAN || current.mission.STATUS !== "VERIFYING") return print(verifyParentMission(context, flags.mission, undefined));
+  const project = engineeringProjects(root).find((item) => item.id === current.mission.RUNTIME_PROJECT_ID);
+  if (!project) return print(refuse(context, "PROJECT_NOT_ALLOWED", `${current.mission.RUNTIME_PROJECT_ID} is not registered.`, { missionId: current.mission.MISSION_ID }));
+  const sandbox = await detectTestSandbox(root, project);
+  console.log(`Parent verification of ${current.mission.MISSION_ID} at HEAD in ${sandbox.isolation} (no model call).`);
+  print(verifyParentMission(context, flags.mission, await probeParentVerification({ root, project, sandbox, mission: current.mission })));
+}
+
 const commands = {
   continue: () => print(continueMission(context)),
   status: () => print(missionStatus(context)),
-  sync: () => print(syncMission(context)),
+  sync: async () => print(syncMission(context, { isIntegrated: await sliceIntegration(root) })),
   approve: () => print(approveMission(context, flags.mission, actor())),
   prepare,
-  link: () => print(linkMissionWork(context, flags.mission, flags.work)),
+  verify,
+  link: async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) })),
   complete: () => print(completeMission(context, flags.mission, actor())),
   cancel: () => print(cancelMission(context, flags.mission, actor(), flags.reason ?? "")),
   incidents,

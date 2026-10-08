@@ -94,3 +94,27 @@ stateDiagram-v2
 | `CANCELLED` | `RunState` `CANCELLED` (`GoalState` has no cancelled value; a mission-level state is needed) |
 
 `CHECKPOINTED`, `REVIEW` and `CANCELLED` have no exact Goal equivalent, so CAP-MSN-002 defines its own state machine and keeps this mapping for reporting. Tests in the slice cover every allowed and forbidden transition.
+
+## Sliced missions (DEC-033)
+
+A work order holds at most 6 behavioural acceptance criteria, the bounded-mission limit of the frozen executor. The limit is never raised. When an approved mission's canonical acceptance contract holds more, `node scripts/bunty.mjs prepare` slices it deterministically, with no model call:
+
+- **Shape.** The mission becomes k = ceil(n / 6) ordered slices, at most 4, of contiguous, balanced criteria in canonical AC order. Earlier slices take the remainder, so 10 criteria give 5 and 5. Wording and IDs are copied verbatim, and each criterion appears in exactly one slice.
+- **Identity.** Each slice has a stable `SLC-...` ID derived from the mission, its scope hash, the acceptance spec and its criteria. It is shown as `SLICE-01`, `SLICE-02`.
+- **Files and dependencies.** Every slice owns the same deliverable files: slice 1 creates them and later slices modify them. Each later slice depends on the previous slice being ACCEPTED, and on that slice's accepted commit being merged into HEAD by a human. BUNTY never merges.
+- **Provenance and scope.** A slice work order carries MISSION_ID, CAPABILITY_ID, BACKLOG_ID, SCOPE_HASH and a `SLICE` block (SLICE_ID, PARENT_MISSION_ID, INDEX, COUNT, DEPENDS_ON, INHERITED_ACCEPTANCE_IDS). Slicing never widens the approved scope.
+- **Inherited evidence.** A later slice declares the IDs accepted by earlier slices. Tests carrying those IDs are allowed in its changed test file only if they are byte-identical to the base revision. The slice's own IDs still need new, passing, bound tests.
+- **Gates.** The dependency is checked at prepare, at `self-dev plan`, at link and at run, before any model call.
+- **When slicing refuses.** If the limits cannot be met (criteria per slice, files, changed lines, model calls, approved scope, slice count), the result is `NEEDS_HUMAN_DECOMPOSITION`. Nothing is guessed.
+
+`PARTIALLY_VERIFIED` is reached from `RUNNING` when some, but not all, slices are ACCEPTED. It leads back to `RUNNING` for the next slice, or to `BLOCKED`. Accepted slices never complete the parent:
+
+- When the final slice is ACCEPTED the mission is `VERIFYING`.
+- `REVIEW` and `COMPLETE` require parent-level verification (`node scripts/bunty.mjs verify --mission MSN-...`) to PASS at a revision that contains every accepted slice commit. That verification checks:
+  - every criterion of the full contract is satisfied by exactly one passing test;
+  - full regression and security are attested;
+  - every slice stayed in the runtime project and the slice files;
+  - every slice was requested and accepted by a human.
+- A FAIL blocks the mission with an incident. NO_FALSE_DONE is unchanged.
+
+A linked work order refused for exceeding the limit before any model call is recorded as superseded in the slice plan, with an incident linked to DEC-033. It stays a historical failure: never retried, never counted as ACCEPTED.

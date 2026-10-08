@@ -29,7 +29,7 @@ import {
   validateWorkOrder,
   writeRepositoryIndex,
 } from "../dist/services/self-development/src/index.js";
-import { draftProvenanceIssues } from "../dist/services/self-development/src/phase5/index.js";
+import { draftProvenanceIssues, sliceIntegration } from "../dist/services/self-development/src/phase5/index.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const env = loadModelEnv(root);
@@ -110,7 +110,7 @@ async function plan() {
     if (!(error instanceof ScopeAuthorizationError)) throw error;
     grantIssues = error.reasons.map((reason) => `Scope authorization refused: ${reason}`);
   }
-  grantIssues.push(...draftProvenanceIssues(root, input).map((issue) => `Mission provenance refused: ${issue}`));
+  grantIssues.push(...draftProvenanceIssues(root, input, { isIntegrated: await sliceIntegration(root, project.repository) }).map((issue) => `Mission provenance refused: ${issue}`));
   const checked = validateWorkOrder(order, closure, grant);
   const validation = { valid: checked.valid && grantIssues.length === 0, issues: [...grantIssues, ...checked.issues] };
   mkdirSync(workDir(order.WORK_ID), { recursive: true });

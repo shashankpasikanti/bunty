@@ -82,13 +82,20 @@ function editSpec(root: string, edit: (spec: Record<string, any>) => void): void
   writeFileSync(path, JSON.stringify(json, null, 2));
 }
 
+/** CAP-MSN-002 holds 10 criteria, above the bounded-mission limit of 6 (DEC-033): it compiles to SLICED with SLICE-01 READY. */
 function ready(compiled: CompiledWorkOrderDraft) {
-  assert.equal(compiled.status, "READY", compiled.missing.join(" | "));
+  assert.equal(compiled.status, "SLICED", compiled.missing.join(" | "));
+  assert.equal(compiled.slices.length, 2);
+  assert.equal(compiled.slices[0]?.status, "READY");
   assert.ok(compiled.input);
+  assert.deepEqual(compiled.slices[0]?.input, compiled.input);
   return compiled.input;
 }
 
+const SLICE_1_IDS = AC_IDS.slice(0, 5);
 const draftFile = (root: string, missionId: string) => join(root, "artifacts", "phase5", "PRJ-BUNTY", "drafts", `${missionId}.work-order-input.json`);
+const sliceDraftFile = (root: string, missionId: string, index: number) => join(root, "artifacts", "phase5", "PRJ-BUNTY", "drafts", `${missionId}.slice-0${index}.work-order-input.json`);
+const storedMission = (root: string) => new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION!;
 
 describe("P5 mission-to-work-order compiler", () => {
   it("1. an APPROVED mission compiles into a valid READY work-order draft", async () => {
@@ -96,19 +103,21 @@ describe("P5 mission-to-work-order compiler", () => {
     const root = missionRoot(mission);
     const prepared = prepareMissionWorkOrder({ root }, mission.MISSION_ID, await committedClosure());
     const input = ready(prepared.compiled);
-    assert.equal(prepared.path, draftFile(root, mission.MISSION_ID));
+    assert.equal(prepared.path, sliceDraftFile(root, mission.MISSION_ID, 1));
+    assert.ok(!existsSync(draftFile(root, mission.MISSION_ID)));
     assert.deepEqual(parseSelfDevInput(readFileSync(prepared.path!, "utf8")), input);
     assert.equal(input.project, "PRJ-PHASE1000");
-    assert.equal(input.criteria.length, 12);
-    assert.equal(input.tests.length, 10);
-    assert.deepEqual(input.criteria.slice(10), [`Create ${IMPLEMENTATION}`, `Create ${TEST_FILE}`]);
+    assert.equal(input.criteria.length, 7);
+    assert.equal(input.tests.length, 5);
+    assert.deepEqual(input.criteria.slice(5), [`Create ${IMPLEMENTATION}`, `Create ${TEST_FILE}`]);
     assert.deepEqual([input.maxFiles, input.maxRepairs, input.maxModelCalls, input.risk], [2, 2, 6, "MEDIUM"]);
     assert.ok(input.goal.length >= 12 && input.prohibited && input.prohibited.length > 0);
     const state = new MissionStore(root, "PRJ-BUNTY").load();
     assert.equal(state.PENDING_APPROVAL?.GATE, "WORK_ORDER_DRAFT");
     assert.equal(state.CURRENT_MISSION?.STATUS, "APPROVED");
+    assert.equal(state.CURRENT_MISSION?.SLICE_PLAN?.SLICES.length, 2);
     assert.match(state.CURRENT_MISSION?.NEXT_ACTION ?? "", /self-dev\.mjs plan/);
-    assert.equal(new MissionStore(root, "PRJ-BUNTY").history().at(-1)?.event, "WORK_ORDER_DRAFT_PREPARED");
+    assert.deepEqual(new MissionStore(root, "PRJ-BUNTY").history().slice(-2).map((entry) => entry.event), ["MISSION_SLICED", "WORK_ORDER_DRAFT_PREPARED"]);
   });
 
   it("2. a PLANNED or unapproved mission cannot generate an executable draft", () => {
@@ -133,13 +142,16 @@ describe("P5 mission-to-work-order compiler", () => {
     const mission = approve(createMission(missionDraft()));
     const root = missionRoot(mission);
     const closure = await committedClosure();
-    const first = ready(compileWorkOrderDraft(root, mission.MISSION_ID, { closure }));
+    const compiled = compileWorkOrderDraft(root, mission.MISSION_ID, { closure });
+    const first = ready(compiled);
     assert.deepEqual(ready(compileWorkOrderDraft(root, mission.MISSION_ID, { closure })), first);
     const ids = first.criteria.flatMap((text) => {
       const identity = requirementIdentity(text);
       return identity.kind === "ID" ? [identity.id] : [];
     });
-    assert.deepEqual(ids, AC_IDS);
+    assert.deepEqual(ids, SLICE_1_IDS);
+    assert.deepEqual(compiled.plan?.ACCEPTANCE_IDS, AC_IDS);
+    assert.deepEqual(compiled.slices.flatMap((slice) => slice.acceptanceIds), AC_IDS);
     editSpec(root, (spec) => {
       spec.CRITERIA[1].ID = "AC-01";
       spec.CRITERIA[1].CRITERION = spec.CRITERIA[1].CRITERION.replace("AC-02", "AC-01");
@@ -162,8 +174,9 @@ describe("P5 mission-to-work-order compiler", () => {
     const closure = await committedClosure();
     const input = ready(compileWorkOrderDraft(root, mission.MISSION_ID, { closure }));
     for (const id of AC_IDS) {
-      assert.equal(input.criteria.filter((text) => text.startsWith(`${id} `)).length, 1, id);
-      assert.equal(input.tests.filter((text) => text.startsWith(`${id} `)).length, 1, id);
+      const expected = SLICE_1_IDS.includes(id) ? 1 : 0;
+      assert.equal(input.criteria.filter((text) => text.startsWith(`${id} `)).length, expected, id);
+      assert.equal(input.tests.filter((text) => text.startsWith(`${id} `)).length, expected, id);
     }
     const order = createWorkOrder(draftFromInput(input, HUMAN, "2026-10-08T00:00:00.000Z"));
     assert.deepEqual(acceptanceContractIssues(order, (path) => path.startsWith("tests/")), []);
@@ -184,7 +197,7 @@ describe("P5 mission-to-work-order compiler", () => {
     const mission = approve(createMission(missionDraft()));
     const root = missionRoot(mission);
     const closure = await committedClosure();
-    const input = ready(compileWorkOrderDraft(root, mission.MISSION_ID, { closure }));
+    const input = ready(prepareMissionWorkOrder({ root }, mission.MISSION_ID, closure).compiled);
     assert.deepEqual(input.scope, [IMPLEMENTATION, TEST_FILE]);
     assert.ok(input.scope[0]!.startsWith(mission.SCOPE_GRANT!.PATHS[0]!));
     assert.equal(input.scopeHash, mission.SCOPE_HASH);
@@ -192,7 +205,8 @@ describe("P5 mission-to-work-order compiler", () => {
     const grant = resolveScopeGrant(root, order, closure);
     assert.deepEqual(grant?.PATHS, mission.SCOPE_GRANT?.PATHS);
     assert.deepEqual(validateWorkOrder(order, closure, grant).issues, []);
-    assert.deepEqual(linkWorkOrder(mission, order.WORK_ID, order).WORK_IDS, [order.WORK_ID]);
+    assert.deepEqual(linkWorkOrder(storedMission(root), order.WORK_ID, order).WORK_IDS, [order.WORK_ID]);
+    assert.throws(() => linkWorkOrder(mission, order.WORK_ID, order), /no slice plan/);
   });
 
   it("6. an out-of-scope need fails closed with NEEDS_HUMAN_SCOPE_DECISION", async () => {
@@ -213,6 +227,7 @@ describe("P5 mission-to-work-order compiler", () => {
       assert.equal(prepared.compiled.status, "NEEDS_HUMAN_SCOPE_DECISION", path);
       assert.equal(prepared.path, null);
       assert.ok(!existsSync(draftFile(root, mission.MISSION_ID)), path);
+      assert.ok(!existsSync(sliceDraftFile(root, mission.MISSION_ID, 1)), path);
     }
   });
 
@@ -247,14 +262,15 @@ describe("P5 mission-to-work-order compiler", () => {
   it("8. mission, capability, backlog and scope-hash provenance is preserved", async () => {
     const mission = approve(createMission(missionDraft()));
     const root = missionRoot(mission);
-    const input = ready(compileWorkOrderDraft(root, mission.MISSION_ID, { closure: await committedClosure() }));
+    const input = ready(prepareMissionWorkOrder({ root }, mission.MISSION_ID, await committedClosure()).compiled);
     assert.deepEqual([input.mission, input.capabilityId, input.backlogId, input.scopeHash], [mission.MISSION_ID, "CAP-MSN-002", "P5-008", mission.SCOPE_HASH]);
+    assert.equal(input.slice?.parentMission, mission.MISSION_ID);
     assert.equal(createWorkOrder(draftFromInput(input, HUMAN)).MISSION_ID, mission.MISSION_ID);
     assert.deepEqual(draftProvenanceIssues(root, input), []);
     assert.match(draftProvenanceIssues(root, { ...input, capabilityId: "CAP-GAP-001" }).join(" "), /capabilityId CAP-GAP-001 does not match/);
     assert.match(draftProvenanceIssues(root, { ...input, backlogId: "P5-006" }).join(" "), /backlogId P5-006 does not match/);
     assert.match(draftProvenanceIssues(root, { ...input, scopeHash: sha("other") }).join(" "), /scopeHash does not match/);
-    const { mission: _mission, ...orphan } = input;
+    const { mission: _mission, slice: _slice, ...orphan } = input;
     assert.match(draftProvenanceIssues(root, orphan).join(" "), /only together with mission/);
     assert.throws(() => parseSelfDevInput(JSON.stringify({ ...input, capabilityId: "cap-msn-002" })), SelfDevInputError);
     assert.throws(() => parseSelfDevInput(JSON.stringify({ ...input, scopeHash: "not-a-hash" })), SelfDevInputError);

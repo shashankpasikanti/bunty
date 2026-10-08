@@ -74,7 +74,7 @@ export function acceptanceMode(order: Pick<WorkOrder, "ACCEPTANCE_CRITERIA" | "T
 const inScope = (path: string, scope: readonly string[]) => scope.some((entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)));
 
 /** Plan-time contract of a STRUCTURED work order. LEGACY orders return no issues. */
-export function acceptanceContractIssues(order: Pick<WorkOrder, "ACCEPTANCE_CRITERIA" | "TEST_REQUIREMENTS" | "ALLOWED_SCOPE">, isTest: (path: string) => boolean): string[] {
+export function acceptanceContractIssues(order: Pick<WorkOrder, "ACCEPTANCE_CRITERIA" | "TEST_REQUIREMENTS" | "ALLOWED_SCOPE"> & Partial<Pick<WorkOrder, "SLICE">>, isTest: (path: string) => boolean): string[] {
   if (acceptanceMode(order) === "LEGACY") return [];
   const issues: string[] = [];
   const classes = (order.ACCEPTANCE_CRITERIA ?? []).map(classifyCriterion);
@@ -92,6 +92,7 @@ export function acceptanceContractIssues(order: Pick<WorkOrder, "ACCEPTANCE_CRIT
   const requiredIds = required.flatMap((item) => (item.identity.kind === "ID" ? [item.identity.id] : []));
   for (const id of ids) if (!requiredIds.includes(id)) issues.push(`Behavioural criterion ${id} has no TEST_REQUIREMENTS entry with the same ID.`);
   for (const id of requiredIds) if (!ids.includes(id)) issues.push(`TEST_REQUIREMENTS entry ${id} has no behavioural ACCEPTANCE_CRITERIA entry with the same ID.`);
+  for (const id of order.SLICE?.INHERITED_ACCEPTANCE_IDS ?? []) if (ids.includes(id) || requiredIds.includes(id)) issues.push(`${id} is inherited from an earlier accepted slice; it cannot be re-proven or re-specified by this slice.`);
   for (const item of scope) {
     const { rule } = item;
     if ((rule.type === "CREATE" || rule.type === "MODIFY") && !inScope(rule.path, order.ALLOWED_SCOPE ?? [])) issues.push(`Scope criterion "${item.text}" names ${rule.path}, which is not in ALLOWED_SCOPE.`);
@@ -293,6 +294,20 @@ export interface AcceptanceEvidenceInput {
   readonly isTest: (path: string) => boolean;
   /** Reads a changed file of the patch; returns undefined when it is absent. */
   readonly readFile: (path: string) => string | undefined;
+  /** Reads a changed file at the patch base revision; needed only for a slice that inherits acceptance IDs. */
+  readonly readBaseFile?: (path: string) => string | undefined;
+}
+
+/**
+ * DEC-033: a later slice may extend a test file that already holds an earlier slice's accepted tests. Those tests may carry
+ * an inherited acceptance ID only if they are byte-identical (title and body) to the base revision: never changed or weakened.
+ */
+function inheritedTestIssue(testCase: SourceTestCase, readBaseFile: AcceptanceEvidenceInput["readBaseFile"]): string | undefined {
+  const base = readBaseFile?.(testCase.file);
+  const original = base === undefined ? [] : extractTestCases(testCase.file, base).filter((item) => item.title === testCase.title);
+  if (original.length !== 1) return `${testCase.file}: test "${testCase.title}" carries an inherited acceptance ID but is not exactly one unchanged test of the base revision`;
+  if (original[0]!.body !== testCase.body) return `${testCase.file}: inherited test "${testCase.title}" was changed; tests of earlier accepted slices must stay byte-identical`;
+  return undefined;
 }
 
 export function collectAcceptanceEvidence(input: AcceptanceEvidenceInput): AcceptanceEvidence {
@@ -302,6 +317,7 @@ export function collectAcceptanceEvidence(input: AcceptanceEvidenceInput): Accep
   const classes = order.ACCEPTANCE_CRITERIA.map(classifyCriterion);
   const behavioralCriteria = classes.filter((item): item is Extract<CriterionClass, { kind: "BEHAVIORAL" }> => item.kind === "BEHAVIORAL");
   const ids = new Set(behavioralCriteria.map((item) => item.id));
+  const inherited = new Set(order.SLICE?.INHERITED_ACCEPTANCE_IDS ?? []);
   const cases = changePackage.FILES_CHANGED.filter((file) => file.status !== "D" && isTest(file.path)).flatMap((file) => {
     const source = input.readFile(file.path);
     if (source === undefined) {
@@ -315,7 +331,10 @@ export function collectAcceptanceEvidence(input: AcceptanceEvidenceInput): Accep
     const identity = titleIdentity(testCase.title);
     if (identity.kind === "MULTIPLE") issues.push(`${testCase.file}: test "${testCase.title}" carries more than one acceptance ID (${identity.ids.join(", ")})`);
     if (identity.kind === "MISPLACED") issues.push(`${testCase.file}: test "${testCase.title}" carries ${identity.ids.join(", ")} but does not begin with it`);
-    if (identity.kind === "SINGLE" && !ids.has(identity.id)) issues.push(`${testCase.file}: test "${testCase.title}" carries ${identity.id}, which is not a behavioural criterion of this work order`);
+    if (identity.kind === "SINGLE" && !ids.has(identity.id)) {
+      const issue = inherited.has(identity.id) ? inheritedTestIssue(testCase, input.readBaseFile) : `${testCase.file}: test "${testCase.title}" carries ${identity.id}, which is not a behavioural criterion of this work order`;
+      if (issue) issues.push(issue);
+    }
   }
   const behavioral = behavioralCriteria.map((criterion): BehavioralEvidence => {
     const { id, text, observable } = criterion;

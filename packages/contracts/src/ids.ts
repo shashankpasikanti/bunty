@@ -41,6 +41,7 @@ export type BuntyPrefix =
   | "REV"
   | "INC"
   | "MSN"
+  | "SLC"
   | "ROLE"
   | "PAT";
 

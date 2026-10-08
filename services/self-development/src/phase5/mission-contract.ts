@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
+import { maxBehaviourCriteria } from "../../../engineering-executor/src/acceptance.js";
 import { scopeViolation } from "../protected-boundary.js";
 import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility, scopeBeyondGrant, scopeHash, type MissionScopeGrant } from "../scope-authorization.js";
-import { WORK_ORDER_LIMITS, type WorkOrderStatus } from "../work-order.js";
+import { WORK_ORDER_LIMITS, type WorkOrderSlice, type WorkOrderStatus } from "../work-order.js";
 import { isProjectId } from "./error-intelligence.js";
 
-export const MISSION_STATUSES = ["DRAFT", "PLANNED", "APPROVED", "RUNNING", "CHECKPOINTED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE", "BLOCKED", "FAILED", "CANCELLED"] as const;
+export const MISSION_STATUSES = ["DRAFT", "PLANNED", "APPROVED", "RUNNING", "CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE", "BLOCKED", "FAILED", "CANCELLED"] as const;
 export type MissionStatus = (typeof MISSION_STATUSES)[number];
 export type MissionLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 export type ExecutionPath = "SELF_DEV_ENGINE" | "NEEDS_APPROVED_SCOPE_CHANGE";
@@ -15,8 +16,10 @@ export const MISSION_TRANSITIONS: Readonly<Record<MissionStatus, readonly Missio
   DRAFT: ["PLANNED", "CANCELLED"],
   PLANNED: ["APPROVED", "CANCELLED"],
   APPROVED: ["RUNNING", "CANCELLED"],
-  RUNNING: ["CHECKPOINTED", "VERIFYING", "BLOCKED", "FAILED"],
+  RUNNING: ["CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "BLOCKED", "FAILED"],
   CHECKPOINTED: ["RUNNING"],
+  /** DEC-033: some, not all, slices of a sliced mission are ACCEPTED; the next slice runs from here. */
+  PARTIALLY_VERIFIED: ["RUNNING", "BLOCKED"],
   VERIFYING: ["REVIEW", "BLOCKED", "FAILED"],
   REVIEW: ["HUMAN_APPROVAL", "BLOCKED", "FAILED"],
   HUMAN_APPROVAL: ["COMPLETE", "BLOCKED"],
@@ -26,7 +29,51 @@ export const MISSION_TRANSITIONS: Readonly<Record<MissionStatus, readonly Missio
   CANCELLED: [],
 };
 
-export const OPEN_MISSION_STATUSES: readonly MissionStatus[] = ["DRAFT", "PLANNED", "APPROVED", "RUNNING", "CHECKPOINTED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "BLOCKED"];
+export const OPEN_MISSION_STATUSES: readonly MissionStatus[] = ["DRAFT", "PLANNED", "APPROVED", "RUNNING", "CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "BLOCKED"];
+
+export type SliceFileAction = "CREATE" | "MODIFY";
+
+/** One ordered child work-order specification of a sliced mission (DEC-033). */
+export interface MissionSlice {
+  readonly SLICE_ID: BuntyId<"SLC">;
+  readonly INDEX: number;
+  readonly ACCEPTANCE_IDS: readonly string[];
+  readonly FILES: readonly { readonly PATH: string; readonly ACTION: SliceFileAction }[];
+  readonly DEPENDS_ON: BuntyId<"SLC"> | null;
+  /** Certified changed-line ceiling of the runtime project; enforced at run time by the executor change budget. */
+  readonly MAX_CHANGED_LINES: number;
+  /** Set when the slice's governed work order is linked. */
+  readonly WORK_ID?: BuntyId<"WORK">;
+}
+
+/** A linked work order replaced by the slice plan. It stays a historical failure and never counts as ACCEPTED. */
+export interface SupersededWork {
+  readonly WORK_ID: BuntyId<"WORK">;
+  readonly STATUS: "HUMAN_REVIEW_REQUIRED";
+  readonly HALT: "ACCEPTANCE_CONTRACT_REFUSED";
+  readonly REASON: string;
+  readonly MODEL_CALLS: 0;
+  readonly INCIDENT_ID?: BuntyId<"INC">;
+  readonly DECISION: "DEC-033";
+}
+
+export interface ParentVerification {
+  readonly STATUS: "PASS" | "FAIL";
+  readonly REVISION: string;
+  /** The slice work orders whose accepted commits the verified revision contains. */
+  readonly SLICE_WORK_IDS: readonly BuntyId<"WORK">[];
+  readonly CHECKS: readonly { readonly NAME: string; readonly PASSED: boolean; readonly DETAIL: string }[];
+  readonly AT: string;
+}
+
+export interface SlicePlan {
+  /** sha256 of the acceptance spec the slices were cut from; a changed spec invalidates the plan. */
+  readonly SPEC_SHA256: string;
+  readonly ACCEPTANCE_IDS: readonly string[];
+  readonly SLICES: readonly MissionSlice[];
+  readonly SUPERSEDED_WORK: readonly SupersededWork[];
+  readonly PARENT_VERIFICATION?: ParentVerification;
+}
 
 export interface AssignedAgent {
   readonly AGENT_ID: BuntyId<"AGT">;
@@ -67,6 +114,8 @@ export interface Mission {
   readonly SCOPE_HASH?: string;
   /** P5-011 grant for protected Phase 5 capability paths, recorded only by the human approval transition. */
   readonly SCOPE_GRANT?: MissionScopeGrant;
+  /** DEC-033: present only when the approved mission exceeds certified work-order bounds and was sliced. */
+  readonly SLICE_PLAN?: SlicePlan;
   readonly CLOSED_BY?: BuntyId<"USR">;
   readonly NEXT_ACTION: string;
   readonly CREATED_AT: string;
@@ -165,7 +214,9 @@ export function validateMission(mission: Mission): readonly string[] {
   if ((mission.RUN_IDS ?? []).some((id) => !idOf(id, "RUN"))) issues.push("RUN_IDS contains a malformed ID.");
   if ((mission.INCIDENT_IDS ?? []).some((id) => !idOf(id, "INC"))) issues.push("INCIDENT_IDS contains a malformed ID.");
   if ((mission.ASSIGNED_AGENTS ?? []).some((agent) => !idOf(agent.AGENT_ID, "AGT") || !/^ROLE-[A-Z]+(-[A-Z]+)*$/.test(agent.ROLE_ID))) issues.push("ASSIGNED_AGENTS needs AGENT_ID and ROLE_ID.");
-  const afterApproval: readonly MissionStatus[] = ["APPROVED", "RUNNING", "CHECKPOINTED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE"];
+  const afterApproval: readonly MissionStatus[] = ["APPROVED", "RUNNING", "CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE"];
+  if (mission.SLICE_PLAN !== undefined) issues.push(...slicePlanIssues(mission));
+  else if (mission.STATUS === "PARTIALLY_VERIFIED") issues.push("PARTIALLY_VERIFIED exists only for a sliced mission.");
   if (afterApproval.includes(mission.STATUS) && !idOf(mission.APPROVED_BY, "USR")) issues.push(`${mission.STATUS} requires APPROVED_BY to name a human USR identity.`);
   if (afterApproval.includes(mission.STATUS) && mission.SCOPE_HASH === undefined) issues.push(`${mission.STATUS} requires the SCOPE_HASH fixed at human approval.`);
   if (mission.SCOPE_HASH !== undefined && mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE ?? [])) issues.push("EXPECTED_SCOPE changed after approval (SCOPE_HASH mismatch).");
@@ -176,6 +227,77 @@ export function validateMission(mission: Mission): readonly string[] {
   }
   if (mission.STATUS === "COMPLETE" && !idOf(mission.CLOSED_BY, "USR")) issues.push("COMPLETE requires CLOSED_BY to name a human USR identity.");
   if (typeof mission.NEXT_ACTION !== "string" || mission.NEXT_ACTION.trim() === "") issues.push("NEXT_ACTION is required.");
+  return issues;
+}
+
+/** At most this many ordered slices; a mission that needs more is NEEDS_HUMAN_DECOMPOSITION. */
+export const MAX_MISSION_SLICES = 4;
+const SLICE_ID_FORMAT = /^SLC-[A-Z0-9]{10,}$/;
+const ACCEPTANCE_ID_FORMAT = /^AC-(\d{2,3})$/;
+const DELIVERABLE_TEST = /^tests\/[\w.-]+\.test\.ts$/;
+
+const covers = (path: string, entries: readonly string[]) => entries.some((entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)));
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+export const supersededWorkIds = (mission: Pick<Mission, "SLICE_PLAN">): readonly string[] => (mission.SLICE_PLAN?.SUPERSEDED_WORK ?? []).map((item) => item.WORK_ID);
+
+/** Linked work orders that count for completion: superseded (historical) work orders never do. */
+export const activeWorkIds = (mission: Pick<Mission, "WORK_IDS" | "SLICE_PLAN">): BuntyId<"WORK">[] => mission.WORK_IDS.filter((id) => !supersededWorkIds(mission).includes(id));
+
+/** PASS parent-level verification that covers exactly the slices' linked work orders. */
+export function parentVerified(mission: Pick<Mission, "SLICE_PLAN">): boolean {
+  const plan = mission.SLICE_PLAN;
+  const verification = plan?.PARENT_VERIFICATION;
+  if (!plan || !verification || verification.STATUS !== "PASS") return false;
+  const sliceWork = plan.SLICES.map((slice) => slice.WORK_ID);
+  return sliceWork.every((id): id is BuntyId<"WORK"> => id !== undefined) && sameList(verification.SLICE_WORK_IDS, sliceWork);
+}
+
+/** Structural DEC-033 rules for a recorded slice plan. Fails closed on any drift. */
+export function slicePlanIssues(mission: Mission): string[] {
+  const plan = mission.SLICE_PLAN!;
+  const issues: string[] = [];
+  if (mission.STATUS === "DRAFT" || mission.STATUS === "PLANNED") issues.push("SLICE_PLAN exists only after human mission approval.");
+  if (typeof plan.SPEC_SHA256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.SPEC_SHA256)) issues.push("SLICE_PLAN.SPEC_SHA256 is malformed.");
+  const slices = Array.isArray(plan.SLICES) ? plan.SLICES : [];
+  if (slices.length < 2 || slices.length > MAX_MISSION_SLICES) issues.push(`SLICE_PLAN must hold 2 to ${MAX_MISSION_SLICES} slices.`);
+  const ids = Array.isArray(plan.ACCEPTANCE_IDS) ? plan.ACCEPTANCE_IDS : [];
+  let previous = -1;
+  for (const id of ids) {
+    const number = Number(ACCEPTANCE_ID_FORMAT.exec(id)?.[1] ?? Number.NaN);
+    if (!(number > previous)) issues.push(`SLICE_PLAN.ACCEPTANCE_IDS must be unique AC-NN IDs in ascending order (${id}).`);
+    previous = number;
+  }
+  if (!sameList(slices.flatMap((slice) => slice.ACCEPTANCE_IDS ?? []), ids)) issues.push("Every acceptance ID must appear exactly once across the slices, in canonical order.");
+  const paths = (slice: MissionSlice) => (slice.FILES ?? []).map((file) => file.PATH);
+  const grant = mission.SCOPE_GRANT?.PATHS ?? mission.EXPECTED_SCOPE;
+  slices.forEach((slice, position) => {
+    const label = `Slice ${position + 1}`;
+    if (slice.INDEX !== position + 1) issues.push(`${label}: INDEX must be ${position + 1}.`);
+    if (!SLICE_ID_FORMAT.test(slice.SLICE_ID ?? "") || slices.filter((other) => other.SLICE_ID === slice.SLICE_ID).length > 1) issues.push(`${label}: SLICE_ID is malformed or not unique.`);
+    if (slice.DEPENDS_ON !== (position === 0 ? null : slices[position - 1]?.SLICE_ID)) issues.push(`${label}: must depend on ${position === 0 ? "nothing" : "the previous slice"}.`);
+    const count = slice.ACCEPTANCE_IDS?.length ?? 0;
+    if (count === 0 || count > maxBehaviourCriteria) issues.push(`${label}: holds ${count} acceptance criteria; a work order holds 1 to ${maxBehaviourCriteria}.`);
+    if (!Number.isInteger(slice.MAX_CHANGED_LINES) || slice.MAX_CHANGED_LINES < 1) issues.push(`${label}: MAX_CHANGED_LINES is missing.`);
+    if ((slice.FILES ?? []).length === 0 || !sameList(paths(slice), paths(slices[0]!))) issues.push(`${label}: every slice owns the same deliverable files.`);
+    for (const file of slice.FILES ?? []) {
+      if (file.ACTION !== (position === 0 ? "CREATE" : "MODIFY")) issues.push(`${label}: ${file.PATH} must be ${position === 0 ? "CREATE" : "MODIFY"} (created once, then modified).`);
+      if (!covers(file.PATH, grant) && !(DELIVERABLE_TEST.test(file.PATH) && scopeViolation(file.PATH) === undefined)) issues.push(`${label}: ${file.PATH} is outside the approved scope.`);
+    }
+    if (slice.WORK_ID !== undefined) {
+      if (!mission.WORK_IDS.includes(slice.WORK_ID)) issues.push(`${label}: ${slice.WORK_ID} is not linked to the mission.`);
+      if (position > 0 && slices[position - 1]?.WORK_ID === undefined) issues.push(`${label}: linked before the slice it depends on.`);
+    }
+  });
+  for (const item of plan.SUPERSEDED_WORK ?? []) {
+    if (!mission.WORK_IDS.includes(item.WORK_ID)) issues.push(`Superseded ${item.WORK_ID} is not linked to the mission.`);
+    if (slices.some((slice) => slice.WORK_ID === item.WORK_ID)) issues.push(`Superseded ${item.WORK_ID} cannot be a slice work order.`);
+    if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.HALT !== "ACCEPTANCE_CONTRACT_REFUSED" || item.MODEL_CALLS !== 0 || item.DECISION !== "DEC-033") issues.push(`Superseded ${item.WORK_ID} must stay a historical ACCEPTANCE_CONTRACT_REFUSED failure with 0 model calls.`);
+  }
+  const unaccounted = mission.WORK_IDS.filter((id) => !supersededWorkIds(mission).includes(id) && !slices.some((slice) => slice.WORK_ID === id));
+  if (unaccounted.length > 0) issues.push(`Linked work order(s) ${unaccounted.join(", ")} belong to neither a slice nor the superseded history.`);
+  const verification = plan.PARENT_VERIFICATION;
+  if (verification !== undefined && (!["PASS", "FAIL"].includes(verification.STATUS) || !Array.isArray(verification.CHECKS) || verification.CHECKS.length === 0)) issues.push("PARENT_VERIFICATION is malformed.");
   return issues;
 }
 
@@ -207,16 +329,23 @@ export function transitionMission(mission: Mission, next: MissionStatus, context
       };
     } else approval = { SCOPE_HASH: hash };
   }
-  if (next === "RUNNING" && mission.WORK_IDS.length === 0) throw new Error("A mission runs only through a governed work order; link a WORK_ID first.");
+  if (next === "RUNNING" && activeWorkIds(mission).length === 0) throw new Error("A mission runs only through a governed work order; link a WORK_ID first.");
+  if (next === "REVIEW" && mission.SLICE_PLAN !== undefined && !parentVerified(mission)) throw new Error(`Mission ${mission.MISSION_ID} is sliced: accepted slices alone do not prove the parent; parent-level verification must PASS first.`);
   if (next === "COMPLETE") {
     if (!human) throw new Error("Mission completion requires a human USR identity.");
     const statuses = context.workOrderStatuses ?? {};
-    const notAccepted = mission.WORK_IDS.filter((id) => statuses[id] !== "ACCEPTED");
-    if (mission.WORK_IDS.length === 0 || notAccepted.length > 0) throw new Error(`Mission cannot complete: work order(s) not ACCEPTED: ${notAccepted.join(", ") || "none linked"}.`);
+    const required = activeWorkIds(mission);
+    const notAccepted = required.filter((id) => statuses[id] !== "ACCEPTED");
+    if (required.length === 0 || notAccepted.length > 0) throw new Error(`Mission cannot complete: work order(s) not ACCEPTED: ${notAccepted.join(", ") || "none linked"}.`);
+    if (mission.SLICE_PLAN !== undefined) {
+      const unlinked = mission.SLICE_PLAN.SLICES.filter((slice) => slice.WORK_ID === undefined).map((slice) => `SLICE-${String(slice.INDEX).padStart(2, "0")}`);
+      if (unlinked.length > 0) throw new Error(`Mission cannot complete: slice(s) ${unlinked.join(", ")} have no ACCEPTED work order.`);
+      if (!parentVerified(mission)) throw new Error("Mission cannot complete: parent-level verification of the full acceptance contract has not passed.");
+    }
   }
   if (next === "CANCELLED" && !human) throw new Error("Only a human can cancel a mission.");
   if (next === "PLANNED") {
-    const { APPROVED_BY: _approvedBy, SCOPE_HASH: _scopeHash, SCOPE_GRANT: _scopeGrant, ...replanned } = mission;
+    const { APPROVED_BY: _approvedBy, SCOPE_HASH: _scopeHash, SCOPE_GRANT: _scopeGrant, SLICE_PLAN: _slicePlan, ...replanned } = mission;
     return { ...replanned, STATUS: next, NEXT_ACTION: context.nextAction };
   }
   return {
@@ -228,15 +357,30 @@ export function transitionMission(mission: Mission, next: MissionStatus, context
   };
 }
 
-export function linkWorkOrder(mission: Mission, workId: BuntyId<"WORK">, order?: { readonly ALLOWED_SCOPE: readonly string[]; readonly MISSION_ID?: string }): Mission {
+export function linkWorkOrder(mission: Mission, workId: BuntyId<"WORK">, order?: { readonly ALLOWED_SCOPE: readonly string[]; readonly MISSION_ID?: string; readonly SLICE?: WorkOrderSlice }): Mission {
   if (!idOf(workId, "WORK")) throw new Error("WORK_ID is malformed.");
-  if (mission.STATUS !== "APPROVED" && mission.STATUS !== "RUNNING") throw new Error(`A work order can be linked only to an APPROVED or RUNNING mission (mission is ${mission.STATUS}).`);
+  if (mission.STATUS !== "APPROVED" && mission.STATUS !== "RUNNING" && mission.STATUS !== "PARTIALLY_VERIFIED") throw new Error(`A work order can be linked only to an APPROVED, RUNNING or PARTIALLY_VERIFIED mission (mission is ${mission.STATUS}).`);
   if (mission.SCOPE_GRANT !== undefined) {
     if (!order || order.MISSION_ID !== mission.MISSION_ID) throw new Error(`${workId} must name ${mission.MISSION_ID} to use its scope grant.`);
     const beyond = scopeBeyondGrant(order.ALLOWED_SCOPE, mission.SCOPE_GRANT.PATHS);
     if (beyond.length > 0) throw new Error(`${workId} ALLOWED_SCOPE goes beyond the mission scope grant: ${beyond.join(", ")}.`);
   }
-  return mission.WORK_IDS.includes(workId) ? mission : { ...mission, WORK_IDS: [...mission.WORK_IDS, workId] };
+  const plan = mission.SLICE_PLAN;
+  if (plan === undefined) {
+    if (order?.SLICE !== undefined) throw new Error(`${workId} is a slice work order, but ${mission.MISSION_ID} has no slice plan.`);
+    return mission.WORK_IDS.includes(workId) ? mission : { ...mission, WORK_IDS: [...mission.WORK_IDS, workId] };
+  }
+  const slice = order?.SLICE;
+  if (!slice) throw new Error(`${mission.MISSION_ID} is sliced; only a slice work order from bunty prepare can be linked.`);
+  const position = plan.SLICES.findIndex((item) => item.SLICE_ID === slice.SLICE_ID);
+  const recorded = plan.SLICES[position];
+  if (!recorded || recorded.INDEX !== slice.INDEX || plan.SLICES.length !== slice.COUNT || recorded.DEPENDS_ON !== slice.DEPENDS_ON) throw new Error(`${workId} names slice ${slice.SLICE_ID}, which does not match the mission's slice plan.`);
+  if (recorded.WORK_ID === workId) return mission;
+  if (recorded.WORK_ID !== undefined) throw new Error(`SLICE-${String(recorded.INDEX).padStart(2, "0")} is already linked to ${recorded.WORK_ID}.`);
+  const pending = plan.SLICES.find((item) => item.WORK_ID === undefined);
+  if (pending?.SLICE_ID !== recorded.SLICE_ID) throw new Error(`Slices run in order: SLICE-${String(recorded.INDEX).padStart(2, "0")} cannot be linked before SLICE-${String(pending?.INDEX ?? 0).padStart(2, "0")}.`);
+  const slices = plan.SLICES.map((item, index) => (index === position ? { ...item, WORK_ID: workId } : item));
+  return { ...mission, WORK_IDS: mission.WORK_IDS.includes(workId) ? mission.WORK_IDS : [...mission.WORK_IDS, workId], SLICE_PLAN: { ...plan, SLICES: slices } };
 }
 
 /** NO_FALSE_DONE (DEC-025): "DONE" is reported only for a capability at VERIFICATION_LEVEL PROVEN. */

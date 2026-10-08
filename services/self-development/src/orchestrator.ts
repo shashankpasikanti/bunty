@@ -30,6 +30,7 @@ import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision 
 import { PathEnforcingModelAdapter, checkApprovedChangeSet, type PathViolation, type RejectedProposal } from "./path-enforcement.js";
 import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
+import { sliceRunIssues } from "./phase5/work-order-compiler.js";
 import { ScopeAuthorizationError, resolveScopeGrant, type ScopeGrant } from "./scope-authorization.js";
 import { verifyChangePackage, type StagedVerification, type VerificationResult } from "./verification.js";
 import { readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
@@ -171,6 +172,11 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     ledger.append("WORK_REJECTED", { WORK_ID: order.WORK_ID }, { issues: validation.issues });
     if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
     return finish({ revision: index.revision, stopReason: `invalid work order: ${validation.issues.join(" ")}` });
+  }
+  const sliceIssues = await sliceRunIssues(root, project.repository, order);
+  if (sliceIssues.length > 0) {
+    ledger.append("WORK_REFUSED", { WORK_ID: order.WORK_ID }, { reason: "SLICE_DEPENDENCY_UNMET", issues: sliceIssues });
+    return finish({ revision: index.revision, stopReason: `SLICE_DEPENDENCY_UNMET: ${sliceIssues.join(" ")}` });
   }
   if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure, grant);
   if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);

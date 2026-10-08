@@ -6,10 +6,12 @@ import { engineeringProjects } from "../../../engineering-executor/src/project-r
 import { ledgerPath, readLedger, verifyLedger } from "../audit-ledger.js";
 import { scopeViolation } from "../protected-boundary.js";
 import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorization.js";
+import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
-import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, capabilityDoneLabel, createMission, linkWorkOrder, transitionMission, validateMission, type ExecutionPath, type Mission, type MissionLevel, type MissionStatus } from "./mission-contract.js";
+import { MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, transitionMission, validateMission, type ExecutionPath, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
+import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 
 export const CANONICAL_REGISTRY_PATHS = {
@@ -507,6 +509,8 @@ interface WorkOrderEvidence {
   readonly commit: { readonly COMMIT_ID: string; readonly BRANCH: string | null } | null;
   readonly haltCode: string | null;
   readonly verified: boolean;
+  /** USR identity recorded by the engine's own DECISION_APPROVED entry. */
+  readonly approver: string | null;
 }
 
 const HALT_EVENTS = ["ENVIRONMENT_RESOURCE_BLOCKED", "WORK_REFUSED", "WORK_REJECTED", "ACCEPTANCE_CONTRACT_REFUSED", "PATH_REJECTED", "PATCH_REFUSED", "VALIDATION_REFUSED"];
@@ -522,7 +526,7 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
   if (!verification.valid) return { error: `Ledger for ${workId} failed verification at entry ${verification.brokenAt}: ${verification.reason}.` };
   const runIds = [...new Set(entries.filter((entry) => entry.event === "EXECUTOR_RUN").map((entry) => (entry.data as { runId?: string }).runId).filter((id): id is string => typeof id === "string" && isBuntyId(id) && id.startsWith("RUN-")))] as BuntyId<"RUN">[];
   const approved = entries.filter((entry) => entry.event === "DECISION_APPROVED").at(-1);
-  const approvedData = approved?.data as { COMMIT_ID?: string; acceptedBranch?: string } | undefined;
+  const approvedData = approved?.data as { COMMIT_ID?: string; acceptedBranch?: string; approverUserId?: string } | undefined;
   const commitId = approved?.ids.COMMIT_ID ?? approvedData?.COMMIT_ID;
   const halt = entries.filter((entry) => HALT_EVENTS.includes(entry.event)).at(-1);
   return {
@@ -531,6 +535,15 @@ export function readWorkOrderEvidence(root: string, workId: string): WorkOrderEv
     commit: commitId ? { COMMIT_ID: commitId, BRANCH: approvedData?.acceptedBranch ?? null } : null,
     haltCode: halt?.event ?? (order.STATUS === "HUMAN_REVIEW_REQUIRED" ? "TEST_FAILED" : null),
     verified: entries.some((entry) => entry.event === "VERIFIED"),
+    approver: typeof approvedData?.approverUserId === "string" ? approvedData.approverUserId : null,
+  };
+}
+
+/** Engine state of a work order as the slicer sees it; unreadable or tampered evidence is "unknown". */
+export function workStateOf(root: string): (workId: string) => SliceWorkState | undefined {
+  return (workId) => {
+    const evidence = readWorkOrderEvidence(root, workId);
+    return "error" in evidence ? undefined : { status: evidence.order.STATUS, commit: evidence.commit?.COMMIT_ID ?? null };
   };
 }
 
@@ -552,7 +565,12 @@ export function findMissionWorkOrders(root: string, mission: Pick<Mission, "MISS
 }
 
 /** Links a work order that the existing `self-dev plan` created for the runtime project. Without --work, the one unlinked work order naming the mission is linked. */
-export function linkMissionWork(context: ControllerContext, missionId: string | undefined, workId: string | undefined): ControllerOutcome {
+export interface SliceGate {
+  /** Whether an accepted slice commit is merged into HEAD; absent means nothing is (fail-closed). */
+  readonly isIntegrated?: (commit: string) => boolean;
+}
+
+export function linkMissionWork(context: ControllerContext, missionId: string | undefined, workId: string | undefined, gate: SliceGate = {}): ControllerOutcome {
   const loaded = currentMission(context, missionId);
   if ("refused" in loaded) return loaded.refused;
   const { store, state, mission } = loaded;
@@ -565,6 +583,10 @@ export function linkMissionWork(context: ControllerContext, missionId: string | 
   if ("error" in evidence) return refuse(context, "MISSION_STATE_MISMATCH", evidence.error, { missionId: mission.MISSION_ID });
   if (evidence.order.PROJECT_ID !== mission.RUNTIME_PROJECT_ID) return refuse(context, "PROJECT_NOT_ALLOWED", `${evidence.order.WORK_ID} belongs to ${evidence.order.PROJECT_ID}, not ${mission.RUNTIME_PROJECT_ID}.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
   if (!/^USR-/.test(evidence.order.REQUESTER)) return refuse(context, "APPROVER_NOT_HUMAN", `${evidence.order.WORK_ID} was not requested by a human.`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
+  if (mission.SLICE_PLAN !== undefined || evidence.order.SLICE !== undefined) {
+    const unmet = sliceGateIssues(mission, evidence.order.SLICE, evidence.order.WORK_ID, workStateOf(context.root), gate.isIntegrated ?? (() => false));
+    if (unmet.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `SLICE_DEPENDENCY_UNMET: ${unmet.join(" ")}`, { missionId: mission.MISSION_ID, workId: evidence.order.WORK_ID });
+  }
   let linked: Mission;
   try {
     linked = linkWorkOrder(mission, evidence.order.WORK_ID, evidence.order);
@@ -582,15 +604,49 @@ function stepTo(mission: Mission, path: readonly MissionStatus[], nextAction: st
   return current;
 }
 
+/** Moves a sliced mission toward `target` through RUNNING; every step goes through the lifecycle gates. */
+function moveSliced(mission: Mission, target: "RUNNING" | "PARTIALLY_VERIFIED" | "VERIFYING", nextAction: string): Mission {
+  let current: Mission = { ...mission, NEXT_ACTION: nextAction };
+  if (current.STATUS === target) return current;
+  if (current.STATUS === "APPROVED" || current.STATUS === "PARTIALLY_VERIFIED") current = transitionMission(current, "RUNNING", { nextAction });
+  if (current.STATUS !== target) current = transitionMission(current, target, { nextAction });
+  return current;
+}
+
+/**
+ * DEC-033 sync: a slice that is not the last never completes the parent. An earlier slice ACCEPTED is PARTIALLY_VERIFIED;
+ * every slice ACCEPTED is VERIFYING until parent-level verification passes; only then can a human complete the mission.
+ */
+function syncSlices(context: ControllerContext & SliceGate, mission: Mission): { readonly mission: Mission; readonly pending: MissionState["PENDING_APPROVAL"] | undefined } {
+  const progress = sliceProgress(mission.SLICE_PLAN!, workStateOf(context.root), context.isIntegrated ?? (() => false));
+  const action = nextSliceAction(mission, progress, parentVerified(mission));
+  const current = progress.find((item) => item.status !== "ACCEPTED");
+  if (!current) {
+    if (["VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(mission.STATUS)) return { mission: { ...mission, NEXT_ACTION: action }, pending: parentVerified(mission) ? undefined : { GATE: "PARENT_VERIFICATION", REF: mission.MISSION_ID, ACTION: action } };
+    return { mission: moveSliced(mission, "VERIFYING", action), pending: { GATE: "PARENT_VERIFICATION", REF: mission.MISSION_ID, ACTION: action } };
+  }
+  if (current.status === "IN_PROGRESS") {
+    const status = current.work?.status;
+    const updated = status !== undefined && !["DRAFT", "READY"].includes(status) ? moveSliced(mission, "RUNNING", action) : { ...mission, NEXT_ACTION: action };
+    return { mission: updated, pending: { GATE: status === "PROPOSED" ? "WORK_ORDER_DECISION" : "WORK_ORDER_RUN", REF: current.slice.WORK_ID!, ACTION: action } };
+  }
+  const updated = progress.some((item) => item.status === "ACCEPTED") ? moveSliced(mission, "PARTIALLY_VERIFIED", action) : { ...mission, NEXT_ACTION: action };
+  const previous = progress[progress.indexOf(current) - 1];
+  return {
+    mission: updated,
+    pending: current.status === "WAITING_FOR_INTEGRATION" && previous?.slice.WORK_ID ? { GATE: "SLICE_INTEGRATION", REF: previous.slice.WORK_ID, ACTION: action } : { GATE: "WORK_ORDER_DRAFT", REF: mission.MISSION_ID, ACTION: action },
+  };
+}
+
 /** Updates the mission from the engine's own work orders and ledgers. Failures are classified into incidents; nothing is retried. */
-export function syncMission(context: ControllerContext): ControllerOutcome {
+export function syncMission(context: ControllerContext, gate: SliceGate = {}): ControllerOutcome {
   const opened = openStore(context);
   if ("refused" in opened) return opened.refused;
   const { store, state } = opened;
   const mission = state.CURRENT_MISSION;
-  if (!mission || mission.WORK_IDS.length === 0 || !OPEN_MISSION_STATUSES.includes(mission.STATUS)) return { kind: "NONE", state, selection: null, message: "No open mission with a linked work order to sync." };
+  if (!mission || activeWorkIds(mission).length === 0 || !OPEN_MISSION_STATUSES.includes(mission.STATUS)) return { kind: "NONE", state, selection: null, message: "No open mission with a linked work order to sync." };
   const evidence: WorkOrderEvidence[] = [];
-  for (const workId of mission.WORK_IDS) {
+  for (const workId of activeWorkIds(mission)) {
     const item = readWorkOrderEvidence(context.root, workId);
     if ("error" in item) return refuse(context, "LEDGER_TAMPERED", item.error, { missionId: mission.MISSION_ID, workId });
     evidence.push(item);
@@ -604,7 +660,7 @@ export function syncMission(context: ControllerContext): ControllerOutcome {
   const started = statuses.some((status) => !["DRAFT", "READY"].includes(status));
   if (started && updated.STATUS === "APPROVED") updated = stepTo(updated, ["RUNNING"], "Self-development run in progress.");
   const stopped = evidence.find((item) => item.order.STATUS === "REJECTED" || item.order.STATUS === "HUMAN_REVIEW_REQUIRED");
-  if (stopped && ["RUNNING", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
+  if (stopped && ["RUNNING", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
     const code = stopped.order.STATUS === "REJECTED" ? "WORK_REJECTED" : stopped.haltCode ?? "UNKNOWN";
     const record = buildFailureRecord({
       projectId: mission.PROJECT_ID,
@@ -621,6 +677,10 @@ export function syncMission(context: ControllerContext): ControllerOutcome {
     if (!incidents.includes(record.INCIDENT_ID)) incidents.push(record.INCIDENT_ID);
     updated = stepTo({ ...updated, INCIDENT_IDS: incidents }, ["BLOCKED"], record.NEXT_ACTION);
     pending = { GATE: "BLOCKED_MISSION_DECISION", REF: record.INCIDENT_ID, ACTION: record.NEXT_ACTION };
+  } else if (updated.SLICE_PLAN !== undefined) {
+    const synced = syncSlices({ ...context, ...gate }, updated);
+    updated = synced.mission;
+    pending = synced.pending ?? pending;
   } else if (statuses.length > 0 && statuses.every((status) => status === "ACCEPTED")) {
     updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${mission.MISSION_ID}`);
     pending = { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: updated.NEXT_ACTION };
@@ -677,6 +737,92 @@ export function completeMission(context: ControllerContext, missionId: string | 
   return { kind: "RESUMED", mission: completed, state: next };
 }
 
+/** Facts gathered outside the controller (Git, attestation, sandboxed test run) for parent-level verification of a sliced mission. */
+export interface ParentVerificationProbe {
+  /** Resolved HEAD commit of the runtime repository. */
+  readonly revision: string;
+  readonly isIntegrated: (commit: string) => boolean;
+  /** Attestation of `revision`: valid PASS, with the full regression suite and the security gate. */
+  readonly attestation: { readonly valid: boolean; readonly fullRegression: boolean; readonly security: boolean; readonly detail: string };
+  /** Test titles of the deliverable test file run at `revision`. */
+  readonly deliverable: { readonly passing: readonly string[]; readonly failing: readonly string[]; readonly detail: string };
+}
+
+/** The deliverable test file of a sliced mission, which parent verification runs against the full acceptance contract. */
+export function parentDeliverableTest(mission: Pick<Mission, "SLICE_PLAN">): string | undefined {
+  return mission.SLICE_PLAN?.SLICES[0]?.FILES.map((file) => file.PATH).find((path) => /^tests\/[\w.-]+\.test\.ts$/.test(path));
+}
+
+/**
+ * DEC-033 parent-level verification. Accepted slices prove only their own criteria; the parent passes only when, at one
+ * revision that contains every accepted slice commit, the full acceptance contract, full regression, security, project
+ * isolation and every human approval hold. PASS waits for human completion; FAIL blocks the mission with an incident.
+ */
+export function verifyParentMission(context: ControllerContext, missionId: string | undefined, probe: ParentVerificationProbe): ControllerOutcome {
+  const loaded = currentMission(context, missionId);
+  if ("refused" in loaded) return loaded.refused;
+  const { store, state, mission } = loaded;
+  const plan = mission.SLICE_PLAN;
+  if (!plan) return refuse(context, "MISSION_STATE_MISMATCH", `${mission.MISSION_ID} is not sliced; parent verification applies to sliced missions only.`, { missionId: mission.MISSION_ID });
+  if (mission.STATUS !== "VERIFYING") return refuse(context, "MISSION_STATE_MISMATCH", `${mission.MISSION_ID} is ${mission.STATUS}; parent verification runs only when every slice is ACCEPTED (VERIFYING). Run node scripts/bunty.mjs sync first.`, { missionId: mission.MISSION_ID });
+  const checks: { NAME: string; PASSED: boolean; DETAIL: string }[] = [];
+  const check = (name: string, problems: readonly string[], passed: string) => checks.push({ NAME: name, PASSED: problems.length === 0, DETAIL: problems.length === 0 ? passed : problems.join(" ") });
+  const evidence = plan.SLICES.map((slice) => ({ slice, item: slice.WORK_ID ? readWorkOrderEvidence(context.root, slice.WORK_ID) : { error: `${sliceLabel(slice.INDEX)} has no work order.` } }));
+  check("SLICES_ACCEPTED", evidence.flatMap(({ slice, item }) => ("error" in item ? [item.error] : item.order.STATUS !== "ACCEPTED" || !item.commit ? [`${sliceLabel(slice.INDEX)} (${item.order.WORK_ID}) is ${item.order.STATUS}.`] : [])), `${plan.SLICES.length} slices ACCEPTED.`);
+  check("SLICES_INTEGRATED", evidence.flatMap(({ slice, item }) => ("error" in item || !item.commit ? [] : probe.isIntegrated(item.commit.COMMIT_ID) ? [] : [`${sliceLabel(slice.INDEX)} commit ${item.commit.COMMIT_ID} is not merged into ${probe.revision}.`])), `Every accepted slice commit is an ancestor of ${probe.revision}.`);
+  const coverage: string[] = [];
+  for (const id of plan.ACCEPTANCE_IDS) {
+    const matches = probe.deliverable.passing.filter((title) => acceptanceIdTokens(title).includes(id));
+    if (matches.length !== 1) coverage.push(`${id}: ${matches.length} passing tests (exactly 1 required).`);
+  }
+  if (probe.deliverable.failing.length > 0) coverage.push(`${probe.deliverable.failing.length} deliverable test(s) failed: ${probe.deliverable.failing.slice(0, 3).join("; ")}.`);
+  check("ACCEPTANCE_CONTRACT", coverage, `${plan.ACCEPTANCE_IDS[0]}..${plan.ACCEPTANCE_IDS.at(-1)} each satisfied by exactly one passing test (${probe.deliverable.detail}).`);
+  check("FULL_REGRESSION", probe.attestation.valid && probe.attestation.fullRegression ? [] : [`Full regression is not attested at ${probe.revision}: ${probe.attestation.detail}`], `Valid PASS attestation at ${probe.revision}.`);
+  check("SECURITY", probe.attestation.valid && probe.attestation.security ? [] : [`The security gate is not attested at ${probe.revision}: ${probe.attestation.detail}`], "Security gate PASS in the attestation.");
+  const files = plan.SLICES[0]!.FILES.map((file) => file.PATH);
+  check("PROJECT_ISOLATION", evidence.flatMap(({ slice, item }) => {
+    if ("error" in item) return [];
+    const problems: string[] = [];
+    if (item.order.PROJECT_ID !== mission.RUNTIME_PROJECT_ID) problems.push(`${item.order.WORK_ID} targets ${item.order.PROJECT_ID}, not ${mission.RUNTIME_PROJECT_ID}.`);
+    if (item.order.MISSION_ID !== mission.MISSION_ID || item.order.SLICE?.SLICE_ID !== slice.SLICE_ID) problems.push(`${item.order.WORK_ID} does not carry the provenance of ${sliceLabel(slice.INDEX)}.`);
+    const beyond = item.order.ALLOWED_SCOPE.filter((path) => !files.includes(path));
+    if (beyond.length > 0) problems.push(`${item.order.WORK_ID} scope widened beyond the slice files: ${beyond.join(", ")}.`);
+    return problems;
+  }), `Every slice stayed in ${mission.RUNTIME_PROJECT_ID} within ${files.join(", ")}.`);
+  check("HUMAN_APPROVALS", [
+    ...(/^USR-/.test(mission.APPROVED_BY ?? "") ? [] : ["The mission has no human approval."]),
+    ...evidence.flatMap(({ slice, item }) => ("error" in item ? [] : /^USR-/.test(item.approver ?? "") && /^USR-/.test(item.order.REQUESTER) ? [] : [`${sliceLabel(slice.INDEX)} (${item.order.WORK_ID}) lacks a human request or decision.`])),
+  ], `Mission approved by ${mission.APPROVED_BY}; every slice requested and accepted by a human.`);
+  const passed = checks.every((item) => item.PASSED);
+  const now = (context.now ?? (() => new Date().toISOString()))();
+  const verification: ParentVerification = { STATUS: passed ? "PASS" : "FAIL", REVISION: probe.revision, SLICE_WORK_IDS: plan.SLICES.flatMap((slice) => (slice.WORK_ID ? [slice.WORK_ID] : [])), CHECKS: checks, AT: now };
+  let updated: Mission = { ...mission, SLICE_PLAN: { ...plan, PARENT_VERIFICATION: verification } };
+  let pending: MissionState["PENDING_APPROVAL"];
+  if (passed) {
+    const action = `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${mission.MISSION_ID}`;
+    updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], action);
+    pending = { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: action };
+  } else {
+    const failed = checks.filter((item) => !item.PASSED);
+    const record = buildFailureRecord({
+      projectId: mission.PROJECT_ID,
+      sourceKey: `MISSION:${mission.MISSION_ID}:PARENT_VERIFICATION:${probe.revision}`,
+      code: "TEST_FAILED",
+      summary: `Parent verification of ${mission.MISSION_ID} failed at ${probe.revision}: ${failed.map((item) => `${item.NAME} (${item.DETAIL})`).join("; ")}`,
+      evidence: [`artifacts/phase5/${mission.PROJECT_ID}/missions.jsonl`],
+      missionId: mission.MISSION_ID,
+      nextAction: "Human decision: inspect the failed parent checks, then cancel the mission or re-plan it (BLOCKED -> PLANNED). Accepted slices do not make the parent COMPLETE.",
+    });
+    new IncidentRegistry(context.root, mission.PROJECT_ID, context.now).record(incidentEntry(record, record.SUMMARY));
+    updated = stepTo({ ...updated, INCIDENT_IDS: mission.INCIDENT_IDS.includes(record.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, record.INCIDENT_ID] }, ["BLOCKED"], record.NEXT_ACTION);
+    pending = { GATE: "BLOCKED_MISSION_DECISION", REF: record.INCIDENT_ID, ACTION: record.NEXT_ACTION };
+  }
+  const issues = validateMission(updated);
+  if (issues.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `Parent verification produced an invalid mission: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  const next = store.commit("PARENT_VERIFIED", { ...state, CURRENT_MISSION: updated, PENDING_APPROVAL: pending, BLOCKERS: passed ? [] : [`Mission blocked: ${pending.REF}`] }, {}, { verification, modelCalls: 0 });
+  return { kind: "RESUMED", mission: updated, state: next };
+}
+
 export function cancelMission(context: ControllerContext, missionId: string | undefined, actor: HumanActor, reason: string): ControllerOutcome {
   const loaded = currentMission(context, missionId);
   if ("refused" in loaded) return loaded.refused;
@@ -726,6 +872,13 @@ export function formatMissionCard(mission: Mission, capability: { readonly STATU
     `ESTIMATED_COST: ceiling $${mission.COST_BUDGET.maxCostUsd.toFixed(2)} and ${mission.MODEL_POLICY.maxModelCalls} model calls per work order (budget ceiling, not a forecast)`,
     `EXECUTION_PATH: ${mission.EXECUTION_PATH === "SELF_DEV_ENGINE" ? "SELF_DEV_ENGINE (scripts/self-dev.mjs plan -> run -> decide)" : "NEEDS_APPROVED_SCOPE_CHANGE (the certified engine may not change these paths today; see P5-011)"}`,
     `WORK_IDS: ${mission.WORK_IDS.join(", ") || "none"}`,
+    ...(mission.SLICE_PLAN
+      ? [
+          `SLICE_PLAN: ${mission.SLICE_PLAN.SLICES.length} slices (DEC-033); parent verification ${mission.SLICE_PLAN.PARENT_VERIFICATION?.STATUS ?? "PENDING"}`,
+          ...mission.SLICE_PLAN.SLICES.map((slice) => `  ${sliceLabel(slice.INDEX)}: ${slice.ACCEPTANCE_IDS[0]}..${slice.ACCEPTANCE_IDS.at(-1)} ${slice.WORK_ID ?? "not linked"}${slice.DEPENDS_ON ? ` (after ${sliceLabel(slice.INDEX - 1)} ACCEPTED)` : ""}`),
+          ...mission.SLICE_PLAN.SUPERSEDED_WORK.map((item) => `  SUPERSEDED: ${item.WORK_ID} ${item.STATUS} ${item.HALT} (${item.MODEL_CALLS} model calls) - historical, never retried`),
+        ]
+      : []),
     `NEXT_ACTION: ${mission.NEXT_ACTION}`,
     "APPROVAL_REQUIRED: YES",
   ];
