@@ -122,13 +122,22 @@ Status as of 2026-10-08: BSD-001 to BSD-011 are implemented and tested in `servi
   - REM-007, REM-008 and REM-009 rules are unchanged: duplicate, misplaced, malformed, prefix-colliding, missing and mis-asserted acceptance tests still fail inside the acceptance scope. No frozen executor file changed.
   - The executor's `REGRESSION` criterion is executor-internal verification metadata: `verification: FULL_REGRESSION`, proven by the full regression. It is not a BUNTY acceptance ID, needs no named test and no evidence binding. No change was needed.
   - h2c passes 49/49 and host `npm run check` passes 330/330 with security passing. BSD-012 and the certification work order were not rerun, and no coding model was called.
+- The REM-010A closure audit (NO_FALSE_DONE) is PASS. No adjacent defect was found and no code changed.
+  - Exact replay: attempt 1's order, both patch files byte for byte, the BUNTY profile and every real regression shard were run through the verifier of the pre-fix build (`8aff502`, in a temporary worktree that was then removed) and of the fixed build. Before the fix, `NAMED_TESTS` failed with a detail byte-identical to the attempt-1 ledger. After the fix, every check passed with AC-01, AC-02 and AC-03 bound to the patch's test file.
+  - Every pipeline stage was audited, from Work Order to decision. These cases fail closed: a second changed test file with the same ID, another order's ID, a suite-level ID, a skipped test, a test renamed at runtime, and exact acceptance titles that exist only in the regression suite.
+  - A fresh staged run on the clean fixture reached `PROPOSED` with every acceptance and review check passing.
+  - h2c passes 52/52. Host `npm run check` passes 333/333 and security passes. All 12 definition-of-done points hold.
+  - Known risks, each of which can only block a correct change, never accept a wrong one:
+    - The frozen executor's internal check is permissive; BUNTY's verifier is authoritative.
+    - A modified existing test file brings all of its titles into the acceptance scope.
+    - Titles built at runtime cannot be bound.
 
 - BUNTY may implement, test, repair and review bounded changes in an isolated worktree. It stops at `PROPOSED` for a human decision.
 - `AUTO_COMMIT_TO_ACCEPTED_BASELINE = DENY`, `AUTO_DEPLOY = DENY`, `PROTECTED_CHANGE = DENY`.
 - Approval needs a human with `APPROVAL_GRANT` who is not the implementer. It creates a commit on `bunty/accepted/<WORK-ID>` only; `HEAD` and the current branch never move.
 - The only frozen-file changes are the REM-005 opt-in hook in `services/engineering-executor/src/` (`types.ts`, `test-runner.ts`, `tools.ts`, `executor.ts`, `feature-verifier.ts`) and the REM-009 canonical acceptance contract (`types.ts`, `acceptance.ts`, `executor.ts`), both approved by the human. The seven Phase 3 controls still pass. `LIVE_EXTERNAL_DATA_READY = NO`.
 - Regression results:
-  - `npm run check` passes: 330 tests, 0 failures, after REM-010A (323 after REM-009, 317 after REM-008, 309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
+  - `npm run check` passes: 333 tests, 0 failures, after the REM-010A closure audit (330 after REM-010A, 323 after REM-009, 317 after REM-008, 309 after REM-007, 301 after REM-005, 280 after REM-001 to REM-004, 266 before them).
   - `web:build` passes.
   - `ui:validate` passes all 13 functional and viewport checks. Its final mobile viewport was blocked on this host by Chromium `ERR_INSUFFICIENT_RESOURCES`, which is a low-memory environment failure, not a code defect.
 

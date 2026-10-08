@@ -179,7 +179,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Incident | Final self-build certification attempt 1 (WORK-179DFE6DBCC3695971) |
 | Root-cause evidence | TRUN-6438DB77A321C3BBCD: the focused acceptance run passed 3/3, but named-test matching also searched every full-regression shard, so h2c titles mentioning AC-01 and AC-02 were reported as MULTIPLE_TEST_IDS and MISPLACED_TEST_ID. |
 | Remediation | REM-010A: structured work orders match requirements only against the NAMED_TESTS run over the patch's own test files; the scope is recorded in the verification result. |
-| Verification | h2c REM-010A tests; npm run check 330/330. Attempt 1 remains FAIL. |
+| Verification | h2c REM-010A tests; npm run check 330/330. Closure audit: the pre-fix build reproduces the attempt-1 ledger detail byte for byte and the fixed build passes the same inputs; pipeline boundaries fail closed; a fresh fixture run reaches PROPOSED; npm run check 333/333. Attempt 1 remains FAIL. |
 | Reusable failure pattern | Each kind of evidence proves one thing: acceptance tests prove acceptance IDs, the full regression proves regression safety. Never let one evidence set be searched for the other's identifiers. |
 | Status | VERIFIED |
 | Evidence | WORK-179DFE6DBCC3695971, TRUN-6438DB77A321C3BBCD, REV-37DA0BF7551282F415 |

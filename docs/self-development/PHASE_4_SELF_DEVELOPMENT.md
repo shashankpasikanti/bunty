@@ -1,6 +1,6 @@
 # Phase 4: Controlled Self-Development Bootstrap
 
-Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-012 Run 5 ACCEPTED (first governed self-build, not merged); REM-008 acceptance evidence alignment PASS; REM-009 canonical acceptance contract PASS (`b109c04`, approved frozen change); REM-010 repair feedback PLANNED; final certification attempt 1 FAIL (acceptance-test evidence scope contamination); REM-010A acceptance-test evidence scope isolation PASS; BSD-011 model tiering DESIGN ONLY; `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`
+Status: BSD-001 to BSD-011 IMPLEMENTED / TESTED; BSD-012 Run 1 FAIL; remediation REM-001 to REM-004 IMPLEMENTED / TESTED; BSD-012 Run 2 FAIL (baseline timeout); REM-005 staged validation IMPLEMENTED / HOST-TESTED, Docker evidence `ENVIRONMENT_RESOURCE_BLOCKED`; BSD-012 Run 3 FAIL (test supplied as file path); BSD-012 Run 4 FAIL (exact-title matching); REM-007 named-test identity PASS (`8eb0467`); BSD-012 Run 5 ACCEPTED (first governed self-build, not merged); REM-008 acceptance evidence alignment PASS; REM-009 canonical acceptance contract PASS (`b109c04`, approved frozen change); REM-010 repair feedback PLANNED; final certification attempt 1 FAIL (acceptance-test evidence scope contamination); REM-010A acceptance-test evidence scope isolation PASS (closure audit PASS); BSD-011 model tiering DESIGN ONLY; `SELF_BUILD_READY = HOLD / FINAL SELF-BUILD CERTIFICATION`
 Date: 2026-10-07
 Phase 3 gate: tag `bunty-phase3-safety-gate-v1` on `4bfb5ad`; `LIVE_EXTERNAL_DATA_READY = NO` (unchanged)
 
@@ -339,3 +339,55 @@ The attempt stays FAIL. It is not reinterpreted after REM-010A.
 - **`REGRESSION` criterion.** It is executor-internal verification metadata: `regressionCriterionId` with `verification: "FULL_REGRESSION"`, proven by the full regression. BUNTY's acceptance IDs come only from `ACCEPTANCE_CRITERIA`, and the ID grammar never matches `REGRESSION`, so it needs no named test and no evidence binding. No change.
 
 Evidence: h2c has 49 tests. The new REM-010A tests reproduce attempt 1 (all-runs matching gives AC-01 `MULTIPLE_TEST_IDS`, AC-02 `MISPLACED_TEST_ID`) and prove that, with regression titles carrying AC-01/AC-02, multiple and misplaced IDs, `AC-010` and Run 5 text, the true acceptance file passes `NAMED_TESTS` and `ACCEPTANCE_EVIDENCE` on both the full-suite and staged paths. Duplicate, misplaced, malformed, missing and mis-asserted acceptance tests still fail, a regression failure and a weakened existing test still fail, and legacy orders are unchanged. Host `npm run check` passes 330/330 and security passes. BSD-012 and the certification work order were not rerun and no coding model was called. `READY_FOR_FINAL_SELF_BUILD_CERTIFICATION_ATTEMPT_2 = YES`; attempt 2 has not been started.
+
+### REM-010A closure audit (NO_FALSE_DONE): PASS
+
+**Exact replay of attempt 1.** A temporary worktree of `8aff502` (the pre-fix parent of the REM-010A commit) was built. The same inputs went through `verifyChangePackage` of both builds:
+
+- the order rebuilt from `work-order.json`, which reproduces `WORK-179DFE6DBCC3695971`;
+- both files of `PATCH-A8117B83BB85DA37EE`, byte for byte;
+- the BUNTY profile;
+- a staged regression of every shard in BUNTY's real test manifest, emitting node-style nested TAP of each real test file's titles.
+
+The pre-fix build failed `NAMED_TESTS` and `ACCEPTANCE_EVIDENCE`. Its `NAMED_TESTS` detail was byte-identical to the ledger of `TRUN-6438DB77A321C3BBCD`. The post-fix build passed every check, with AC-01, AC-02 and AC-03 `BOUND` to `tests/file-count-format.test.ts` and 26 regression shards run. The temporary worktree was removed. A committed h2c test repeats the post-fix replay on every run: the exact order and patch, describe/it with quoted titles, every real shard, and source title equal to executed title. It also reproduces the ledger detail byte for byte from the attempt-1 title set.
+
+| Stage | Audited boundary | Result |
+| --- | --- | --- |
+| Work Order and canonical contract | IDs come only from `ACCEPTANCE_CRITERIA`; REM-009 refuses reordered, duplicate and malformed contracts | Sound |
+| Executor handoff and prompt | Criteria verbatim, listed once; `REGRESSION` is `FULL_REGRESSION` metadata | Sound (REM-009 tests) |
+| Generated test identity | One ID per title, leading position; an `AC-04` from another order raises an issue | Sound, fails closed |
+| Targeted execution | `NAMED_TESTS` runs every changed test file in one command | Sound |
+| TAP parsing | `# SKIP` and `# TODO` are never passing; suite titles appear in TAP | Sound; a suite-level ID gives `SOURCE_NOT_FOUND` |
+| Named-test matching | Structured orders read only the `NAMED_TESTS` run; a second changed file with the same ID gives `DUPLICATE_TEST_ID` | Sound, fails closed |
+| Evidence binding | Source must be a test in a changed file; a title renamed at runtime gives `TITLE_MISMATCH` | Sound, fails closed |
+| Scope evidence | Recomputed by the review from the diff | Sound (REM-008 tests) |
+| Full regression | Every attested shard plus new tests, independent of acceptance | Sound |
+| Review and decision | Rejects missing or partial acceptance evidence | Sound |
+| Stale evidence | Every attempt gets a fresh worktree and a fresh verification. BUNTY builds `dist/` inside `FULL_REGRESSION` before `NAMED_TESTS`; if the regression cannot run, the order fails anyway. Historical artifacts are never read by the verifier. | Sound |
+
+Exact acceptance titles that exist only in the regression suite give `MISSING_ID`, not evidence. A fresh `runWorkOrder` on the clean fixture is the end-to-end check. It uses a scripted model, staged validation, three observable criteria, three scope criteria and a describe/it test file with quoted titles. It reaches `PROPOSED` with `FULL_REGRESSION`, `NAMED_TESTS` and `ACCEPTANCE_EVIDENCE` passing, and with the review's `ACCEPTANCE_EVIDENCE`, `FULL_REGRESSION` and `CRITERIA_COVERAGE` passing.
+
+**Definition of done:**
+
+1. Root cause proven.
+2. Exact failure reproduced before the fix.
+3. Exact failure passes after the fix.
+4. Adjacent boundaries audited.
+5. Targeted regression passes: h2a 29, h2b 15, h2c 52, executor-v2 23, executor-security 19.
+6. Full self-development regression passes.
+7. Full repository `npm run check` passes 333/333.
+8. `npm run security` passes.
+9. REM-007, REM-008 and REM-009 are intact.
+10. Historical runs are unchanged.
+11. No unrelated AC or test namespace can affect the current order.
+12. A fresh fixture passes the whole structured path.
+
+All twelve hold.
+
+**Adjacent defects found:** none. No code changed in the audit, and no frozen executor file changed.
+
+**Known risks.** Each of these can only block a correct change, never accept a wrong one:
+
+- The frozen executor's internal acceptance check matches an ID anywhere in any title. It can report a false MET only, and BUNTY's verifier is authoritative.
+- A patch that modifies an existing test file brings all of that file's titles into the acceptance scope.
+- Test titles built at runtime cannot be bound to source.

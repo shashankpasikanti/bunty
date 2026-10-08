@@ -652,6 +652,51 @@ describe("h2c REM-005 staged self-development run", () => {
       await cleanup(reordered);
     }
   });
+
+  it("REM-010A: a fresh structured order runs the whole acceptance path, staged, to PROPOSED with describe/it quoted titles", async () => {
+    const behavioural = ['AC-01 formatFileCount(0) returns "0 files"', 'AC-02 formatFileCount(1) returns "1 file"', 'AC-03 formatFileCount(2) returns "2 files"'];
+    const testPath = "test/file-count-format.test.js";
+    const criteria = [...behavioural, "Modify src/format.js", `Create ${testPath}`, "Do not modify existing test files"];
+    const expected = ["0 files", "1 file", "2 files"];
+    const helperSource = 'export function formatFileCount(count) {\n  return `${count} ${count === 1 ? "file" : "files"}`;\n}\n\n';
+    const content = ['import { describe, it } from "node:test";', 'import assert from "node:assert/strict";', 'import { formatFileCount } from "../src/format.js";', "", 'describe("formatFileCount", () => {', ...behavioural.flatMap((title, index) => [`  it(${JSON.stringify(title)}, () => {`, `    assert.equal(formatFileCount(${index}), ${JSON.stringify(expected[index])});`, "  });"]), "});", ""].join("\n");
+    const response = () =>
+      JSON.stringify({
+        plan: {
+          summary: "Add formatFileCount next to formatPrice with one test per acceptance criterion.",
+          currentBehavior: "src/format.js only exports formatPrice.",
+          gap: "No helper formats a file count with the right plural.",
+          gapKnown: true,
+          tasks: [{ title: "Add helper", files: ["src/format.js"] }, { title: "Add tests", files: [testPath] }],
+          expectedFiles: 2,
+          expectedChangedLines: 20,
+          criteriaCoverage: behavioural.map((title) => ({ id: title.slice(0, 5), test: title })),
+        },
+        edits: [{ file: "src/format.js", search: anchor, replace: `${helperSource}${anchor}`, reason: "Scripted edit." }],
+        newFiles: [{ path: testPath, content, reason: "Scripted test." }],
+      });
+    const attested = await createAttestation({ root: repoRoot, project: fixture(), sandbox: new LocalProcessTestSandbox(), operator: "USR-HUMANREQUESTER" });
+    assert.equal(attested.attestation.status, "PASS");
+    const options = staged(3);
+    const draft = order({ goal: "Add a formatFileCount helper to the format module that formats a file count with the correct plural.", acceptanceCriteria: criteria, allowedScope: ["src/format.js", testPath], testRequirements: behavioural });
+    const result = await runWorkOrder({ ...options, executorDeps: { ...options.executorDeps, model: new ScriptedModelAdapter(Array.from({ length: 3 }, response)) }, order: draft });
+    try {
+      assert.equal(result.order.STATUS, "PROPOSED", `${result.stopReason} ${JSON.stringify(result.verification?.checks.filter((check) => check.status === "FAIL"))} ${JSON.stringify(result.review?.checks.filter((check) => !check.passed))}`);
+      const status = Object.fromEntries(result.verification?.checks.map((check) => [check.name, check.status]) ?? []);
+      assert.equal(status.FULL_REGRESSION, "PASS");
+      assert.equal(status.NAMED_TESTS, "PASS");
+      assert.equal(status.ACCEPTANCE_EVIDENCE, "PASS");
+      assert.deepEqual(result.verification?.fullRegression?.newTests, [testPath]);
+      assert.equal(result.verification?.fullRegression?.shards.length, attested.attestation.shards.length + 1);
+      assert.deepEqual(result.verification?.namedTests.acceptanceScope, { mode: "PATCH_TEST_FILES", files: [testPath] });
+      assert.deepEqual(result.verification?.namedTests.matches?.map((match) => [match.id, match.code, match.test]), behavioural.map((title) => [title.slice(0, 5), "MATCHED", title]));
+      assert.deepEqual(result.verification?.acceptance?.behavioral.map((item) => [item.id, item.code, item.evidenceType, item.testFile, item.testTitle]), behavioural.map((title) => [title.slice(0, 5), "BOUND", "OBSERVABLE_ASSERTION", testPath, title]));
+      assert.deepEqual(result.verification?.acceptance?.scope.map((item) => [item.rule.type, item.met]), [["MODIFY", true], ["CREATE", true], ["KEEP_EXISTING", true]]);
+      for (const id of ["ACCEPTANCE_EVIDENCE", "FULL_REGRESSION", "CRITERIA_COVERAGE"]) assert.ok(result.review?.checks.some((check) => check.id === id && check.passed), id);
+    } finally {
+      await cleanup(result);
+    }
+  });
 });
 
 describe("h2c REM-008 acceptance evidence alignment (BSD-012 Run 5)", () => {
@@ -1066,6 +1111,8 @@ describe("h2c REM-010A acceptance-test evidence scope (final certification attem
   interface Scenario {
     readonly acceptanceCases?: readonly [string, string][];
     readonly acceptanceTitles?: readonly string[];
+    readonly acceptanceContent?: string;
+    readonly regressionTitles?: readonly string[];
     readonly regressionFailing?: readonly string[];
     readonly includeAcceptanceFile?: boolean;
     readonly extraChanged?: readonly { path: string; status: "A" | "M"; content: string }[];
@@ -1079,17 +1126,22 @@ describe("h2c REM-010A acceptance-test evidence scope (final certification attem
     const cases = scenario.acceptanceCases ?? alignedCases;
     const acceptanceTitles = scenario.acceptanceTitles ?? cases.map(([title]) => title);
     writeFileSync(join(repo.root, "src", "file-count.js"), 'export function formatFileCount(count) {\n  return `${count} ${count === 1 ? "file" : "files"}`;\n}\n', "utf8");
-    if (includeAcceptance) writeFileSync(join(repo.root, acceptancePath), testSource(cases), "utf8");
+    if (includeAcceptance) writeFileSync(join(repo.root, acceptancePath), scenario.acceptanceContent ?? testSource(cases), "utf8");
     for (const file of scenario.extraChanged ?? []) writeFileSync(join(repo.root, file.path), file.content, "utf8");
     const commands: string[][] = [];
+    const extraTitles = (path: string) => {
+      const extra = scenario.extraChanged?.find((file) => file.path === path);
+      return extra ? extractTestCases(extra.path, extra.content).flatMap((item) => (item.title ? [item.title] : [])) : undefined;
+    };
     const sandbox: TestSandbox = {
       isolation: "LOCAL_PROCESS",
       run: async (_workspace, command): Promise<SandboxRunResult> => {
         commands.push([...command]);
-        const target = command.at(-1);
         const failing = scenario.regressionFailing ?? [];
-        const regressionPassing = contaminants.filter((title) => !failing.includes(title));
-        const stdout = target === acceptancePath ? tap(acceptanceTitles) : target === regressionPath ? tap(regressionPassing, failing) : tap([...regressionPassing, ...(includeAcceptance ? acceptanceTitles : [])], failing);
+        const regressionPassing = (scenario.regressionTitles ?? contaminants).filter((title) => !failing.includes(title));
+        const targets = command.filter((part) => part.endsWith(".test.js"));
+        const titlesFor = (target: string) => extraTitles(target) ?? (target === acceptancePath ? acceptanceTitles : regressionPassing);
+        const stdout = targets.length > 0 ? tap(targets.flatMap(titlesFor), targets.includes(regressionPath) && !extraTitles(regressionPath) ? failing : []) : tap([...regressionPassing, ...(includeAcceptance ? acceptanceTitles : []), ...(scenario.extraChanged ?? []).flatMap((file) => (file.path === regressionPath ? [] : extraTitles(file.path) ?? []))], failing);
         return { exitCode: stdout.includes("not ok") ? 1 : 0, timedOut: false, stdout, stderr: "", durationMs: 1, isolation: "LOCAL_PROCESS" };
       },
     };
@@ -1199,5 +1251,128 @@ describe("h2c REM-010A acceptance-test evidence scope (final certification attem
     const { result } = await verify();
     assert.deepEqual(result.acceptance?.behavioral.map((item) => item.id), ["AC-01", "AC-02", "AC-03"]);
     assert.ok(!order.TEST_REQUIREMENTS.some((requirement) => requirement.includes("REGRESSION")));
+  });
+
+  it("replays attempt 1 exactly: the BUNTY order and patch, a staged regression of every real shard, describe/it quoted titles", async () => {
+    const helperPath = "packages/ui/src/file-count-format.ts";
+    const certSource = "tests/file-count-format.test.ts";
+    const certRunnable = "dist/tests/file-count-format.test.js";
+    const order = createWorkOrder({
+      goal: "Create a deterministic formatFileCount(count) helper for BUNTY.",
+      requester: "USR-SHASHANK001",
+      projectId: "PRJ-PHASE1000",
+      acceptanceCriteria: [...behavioural, `Create ${helperPath}`, `Create ${certSource}`, "Do not modify existing implementation files"],
+      allowedScope: [helperPath, certSource],
+      prohibitedScope: [".env", "package.json"],
+      maxFiles: 2,
+      maxRepairAttempts: 1,
+      testRequirements: behavioural,
+      createdAt: "2026-10-08T02:45:06.730Z",
+    });
+    assert.equal(order.WORK_ID, "WORK-179DFE6DBCC3695971");
+    const expected = ["0 files", "1 file", "2 files"];
+    const certTest = ['import { describe, it } from "node:test";', 'import assert from "node:assert/strict";', 'import { formatFileCount } from "../packages/ui/src/file-count-format.js";', "", 'describe("formatFileCount", () => {', ...behavioural.flatMap((title, index) => [`  it(${JSON.stringify(title)}, () => {`, `    assert.equal(formatFileCount(${index}), ${JSON.stringify(expected[index])});`, "  });", ...(index < 2 ? [""] : [])]), "});", ""].join("\n");
+    const certHelper = 'export function formatFileCount(count: number): string {\n  return `${count} ${count === 1 ? "file" : "files"}`;\n}\n';
+
+    const packageText = readFileSync(join(repoRoot, "package.json"), "utf8");
+    const manifest = parseBuntyTestManifest(packageText);
+    const titlesOf = (source: string, content = readFileSync(join(repoRoot, source), "utf8")) => extractTestCases(source, content).flatMap((item) => (item.title ? [item.title] : []));
+    const shardTitles = new Map(manifest.shards.map((shard) => [shard.runnable, titlesOf(shard.source)]));
+    const certTitles = titlesOf(certSource, certTest);
+    assert.deepEqual(certTitles, behavioural);
+    const escape = (title: string) => title.replace(/\\/g, "\\\\").replace(/#/g, "\\#");
+    const nestedTap = (suite: string, titles: readonly string[]) => [`# Subtest: ${suite}`, ...titles.flatMap((title, index) => [`    # Subtest: ${escape(title)}`, `    ok ${index + 1} - ${escape(title)}`]), `    1..${titles.length}`, `ok 1 - ${suite}`, "1..1", `# tests ${titles.length}`, `# pass ${titles.length}`, "# fail 0", ""].join("\n");
+    const regressionRuns = [...shardTitles.values()].map((titles) => ({ passing: titles, failing: [] }));
+    assert.ok(regressionRuns.some((run) => certificationContaminants.every((title) => run.passing.includes(title))), "the real h2c shard still carries the titles that contaminated attempt 1");
+
+    const acceptanceRun = { passing: ["formatFileCount", ...certTitles], failing: [] };
+    const allRuns = matchTestRequirements(behavioural, [acceptanceRun, ...regressionRuns]);
+    assert.equal(allRuns.matches[0]?.code, "MULTIPLE_TEST_IDS");
+    assert.notEqual(allRuns.matches[1]?.code, "MATCHED");
+    assert.equal(allRuns.matches[2]?.code, "MATCHED");
+    assert.ok(allRuns.matches[0]!.detail.includes(certificationContaminants[0]!));
+    const ledgerDetail = `required tests not found as passing: ${behavioural[0]} [MULTIPLE_TEST_IDS: test title(s) carry AC-01 together with another acceptance ID: ${certificationContaminants[0]}; never lets a prefix collision such as AC-010 satisfy AC-01]; ${behavioural[1]} [MISPLACED_TEST_ID: test title(s) carry AC-02 but do not begin with it: ${certificationContaminants[1]}]`;
+    const attempt1Titles = [...certificationContaminants, "never lets a prefix collision such as AC-010 satisfy AC-01"];
+    assert.ok(attempt1Titles.every((title) => regressionRuns.some((run) => run.passing.includes(title))));
+    assert.equal(`required tests not found as passing: ${describeUnmatched(matchTestRequirements(behavioural, [acceptanceRun, { passing: attempt1Titles, failing: [] }]))}`, ledgerDetail, "the attempt-1 ledger detail, byte for byte");
+
+    const repo = await tempRepo({ "package.json": packageText });
+    mkdirSync(join(repo.root, "packages", "ui", "src"), { recursive: true });
+    mkdirSync(join(repo.root, "tests"), { recursive: true });
+    writeFileSync(join(repo.root, helperPath), certHelper, "utf8");
+    writeFileSync(join(repo.root, certSource), certTest, "utf8");
+    const commands: string[][] = [];
+    const sandbox: TestSandbox = {
+      isolation: "LOCAL_PROCESS",
+      run: async (_workspace, command): Promise<SandboxRunResult> => {
+        commands.push([...command]);
+        const target = command.at(-1) ?? "";
+        const stdout = target === certRunnable ? nestedTap("formatFileCount", certTitles) : shardTitles.has(target) ? nestedTap(target, shardTitles.get(target)!) : "";
+        return { exitCode: 0, timedOut: false, stdout, stderr: "", durationMs: 1, isolation: "LOCAL_PROCESS" };
+      },
+    };
+    const shards = manifest.shards.map((shard) => ({ source: shard.source, tests: shardTitles.get(shard.runnable)!.length }));
+    const total = shards.reduce((sum, shard) => sum + shard.tests, 0);
+    const attestation = { attestationId: "ATTEST-REPLAYCERT1", bodySha256: "a".repeat(64), revision: repo.base, manifestSha256: manifest.sha256, status: "PASS", shards, totals: { tests: total, pass: total, fail: 0 } } as unknown as BaselineAttestation;
+    const bunty = projects.find((item) => item.id === "PRJ-PHASE1000");
+    assert.ok(bunty);
+    const changePackage = { PATCH_ID: "PATCH-A8117B83BB85DA37EE" as BuntyId<"PATCH">, WORK_ID: order.WORK_ID as BuntyId<"WORK">, BASE_REVISION: repo.base, BRANCH: "replay", FILES_CHANGED: [helperPath, certSource].map((path) => ({ path, status: "A" as const, added: 3, removed: 0 })), LINES_ADDED: 20, LINES_REMOVED: 0, patchSha256: "0".repeat(64) };
+    try {
+      const result = await verifyChangePackage({ worktree: repo.root, project: bunty, order, changePackage, sandbox, staged: { attestation, manifest } });
+      const status = Object.fromEntries(result.checks.map((check) => [check.name, check.status]));
+      assert.deepEqual(status, { TYPECHECK: "PASS", FULL_REGRESSION: "PASS", SECURITY: "PASS", WEB_BUILD: "SKIPPED_NOT_APPLICABLE", LINT: "NOT_CONFIGURED", NAMED_TESTS: "PASS", ACCEPTANCE_EVIDENCE: "PASS" });
+      assert.deepEqual(result.fullRegression?.shards.map((shard) => shard.source), [...manifest.shards.map((shard) => shard.source), certSource], "every attested shard ran, plus the new test file");
+      assert.deepEqual(result.fullRegression?.newTests, [certSource]);
+      assert.ok(commands.some((command) => command.join(" ") === `node --test ${certRunnable}`), "NAMED_TESTS ran only the patch's own test file");
+      assert.deepEqual(result.namedTests.acceptanceScope, { mode: "PATCH_TEST_FILES", files: [certRunnable] });
+      assert.deepEqual(result.namedTests.matches?.map((match) => [match.id, match.code, match.test]), behavioural.map((title) => [title.slice(0, 5), "MATCHED", title]));
+      assert.deepEqual(result.acceptance?.behavioral.map((item) => [item.id, item.code, item.testFile, item.testTitle]), behavioural.map((title) => [title.slice(0, 5), "BOUND", certSource, title]));
+      assert.deepEqual(result.acceptance?.scope.map((item) => item.met), [true, true, true]);
+      assert.equal(result.passed, true);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("fails closed when a second changed test file, another order's ID, a suite-level ID, a skipped or renamed test, or regression-only titles try to supply acceptance evidence", async () => {
+    const extraPath = "test/file-count-extra.test.js";
+    const secondFile = await verify({ extraChanged: [{ path: extraPath, status: "A", content: testSource([alignedCases[0]!]) }] });
+    assert.deepEqual(secondFile.result.namedTests.acceptanceScope, { mode: "PATCH_TEST_FILES", files: [acceptancePath, extraPath] });
+    assert.deepEqual(secondFile.result.namedTests.matches?.map((match) => match.code), ["DUPLICATE_TEST_ID", "MATCHED", "MATCHED"]);
+    assert.equal(secondFile.check("NAMED_TESTS")?.status, "FAIL");
+    assert.equal(secondFile.check("ACCEPTANCE_EVIDENCE")?.status, "FAIL");
+    assert.equal(secondFile.result.passed, false);
+
+    const otherOrderSameId = await verify({ extraChanged: [{ path: extraPath, status: "A", content: testSource([["AC-01 formatPrice formats whole dollars", 'assert.equal(1, 1);']]) }] });
+    assert.deepEqual(otherOrderSameId.result.namedTests.matches?.map((match) => match.code), ["DUPLICATE_TEST_ID", "MATCHED", "MATCHED"]);
+    assert.equal(otherOrderSameId.result.passed, false);
+
+    const otherOrderId = await verify({ extraChanged: [{ path: extraPath, status: "A", content: testSource([["AC-04 formatPrice formats whole dollars", 'assert.equal(1, 1);']]) }] });
+    assert.equal(otherOrderId.check("NAMED_TESTS")?.status, "PASS");
+    assert.equal(otherOrderId.check("ACCEPTANCE_EVIDENCE")?.status, "FAIL");
+    assert.match(otherOrderId.check("ACCEPTANCE_EVIDENCE")?.detail ?? "", /carries AC-04, which is not a behavioural criterion of this work order/);
+    assert.equal(otherOrderId.result.passed, false);
+
+    const suiteContent = ['import assert from "node:assert/strict";', 'import { describe, it } from "node:test";', 'import { formatFileCount } from "../src/file-count.js";', "", 'describe("AC-01 formatFileCount", () => {', '  it("returns \\"0 files\\" for zero", () => {', '    assert.equal(formatFileCount(0), "0 files");', "  });", "});", "", ...alignedCases.slice(1).flatMap(([title, body]) => [`it(${JSON.stringify(title)}, () => {`, `  ${body}`, "});", ""])].join("\n");
+    const suiteLevel = await verify({ acceptanceContent: suiteContent, acceptanceTitles: ['returns "0 files" for zero', "AC-01 formatFileCount", behavioural[1]!, behavioural[2]!] });
+    assert.equal(suiteLevel.check("NAMED_TESTS")?.status, "PASS", "the suite title passes in TAP and carries AC-01");
+    assert.deepEqual(suiteLevel.result.acceptance?.behavioral.map((item) => item.code), ["SOURCE_NOT_FOUND", "BOUND", "BOUND"]);
+    assert.equal(suiteLevel.result.passed, false);
+
+    const skipped = await verify({ acceptanceTitles: [behavioural[0]!, `${behavioural[1]!} # SKIP`, behavioural[2]!] });
+    assert.deepEqual(skipped.result.namedTests.matches?.map((match) => match.code), ["MATCHED", "MISSING_ID", "MATCHED"]);
+    assert.equal(skipped.result.passed, false);
+
+    const renamed = await verify({ acceptanceTitles: [behavioural[0]!, behavioural[1]!, `${behavioural[2]!} (renamed at runtime)`] });
+    assert.equal(renamed.check("NAMED_TESTS")?.status, "PASS");
+    assert.deepEqual(renamed.result.acceptance?.behavioral.map((item) => item.code), ["BOUND", "BOUND", "TITLE_MISMATCH"]);
+    assert.equal(renamed.result.passed, false);
+
+    const regressionOnly = await verify({ includeAcceptanceFile: false, regressionTitles: [...behavioural, ...contaminants] });
+    assert.deepEqual(regressionOnly.result.namedTests.matches?.map((match) => match.code), ["MISSING_ID", "MISSING_ID", "MISSING_ID"], "exact acceptance titles in the regression suite are not evidence for this patch");
+    assert.equal(regressionOnly.result.passed, false);
+    const partial = await verify({ acceptanceCases: [alignedCases[0]!], regressionTitles: [...behavioural, ...contaminants] });
+    assert.deepEqual(partial.result.namedTests.matches?.map((match) => match.code), ["MATCHED", "MISSING_ID", "MISSING_ID"]);
+    assert.equal(partial.result.passed, false);
   });
 });
