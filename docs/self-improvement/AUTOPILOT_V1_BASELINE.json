@@ -1,0 +1,91 @@
+{
+  "BASELINE": "AUTOPILOT_V1",
+  "DECISION": "DEC-038",
+  "STATUS": "FROZEN",
+  "CERTIFIED_COMMIT": "af84f50840ce94fc0ed64b5ad44876cd00cf9595",
+  "CERTIFIED_AT": "2026-10-08T15:52:08.188Z",
+  "CERTIFICATION": {
+    "HARNESS": "scripts/autopilot-certify.mjs",
+    "ENGINE": "scripted at the AutopilotOps boundary ($0, no network); kills are real process terminations",
+    "AUTOPILOT_V1_STABLE": "YES",
+    "RUNS": [
+      {
+        "RUN": "RUN_A",
+        "RESULT": "PASS",
+        "FAULTS": "happy path, no faults",
+        "KILLS_FIRED": [],
+        "SCRIPTED_MODEL_CALLS": 4
+      },
+      {
+        "RUN": "RUN_B",
+        "RESULT": "PASS",
+        "FAULTS": "resources blocked twice; process killed right after PATCH_CREATED",
+        "KILLS_FIRED": [
+          "PATCH_CREATED"
+        ],
+        "SCRIPTED_MODEL_CALLS": 4
+      },
+      {
+        "RUN": "RUN_C",
+        "RESULT": "PASS",
+        "FAULTS": "process killed between plan and link; transient network error in planning; HEAD moves before the decision; stale-base replay killed and resumed",
+        "KILLS_FIRED": [
+          "LINK",
+          "REPLAY"
+        ],
+        "SCRIPTED_MODEL_CALLS": 4
+      }
+    ],
+    "COUNTERS": {
+      "UNEXPECTED_CURSOR_INTERVENTIONS": 0,
+      "UNEXPECTED_MANUAL_STEPS": 0,
+      "BLIND_MODEL_RETRIES": 0,
+      "DUPLICATE_WORK_ORDERS": 0,
+      "LOST_CHECKPOINTS": 0,
+      "STATE_DIVERGENCE": 0,
+      "CROSS_PROJECT_CONTAMINATION": 0,
+      "STALE_APPROVAL_REQUESTS": 0
+    },
+    "REAL_MODEL_CALLS": 0,
+    "LIVE_PRJ_BUNTY_STATE_UNTOUCHED": true
+  },
+  "REGRESSION": {
+    "COMMAND": "npm run check",
+    "TESTS": 478,
+    "PASSED": 478,
+    "FAILED": 0,
+    "SECURITY": "PASS"
+  },
+  "LIMITATIONS": [
+    "The certification engine is scripted at the AutopilotOps boundary and the scripted human bypasses decideWorkOrder; engine-level crash recovery is certified by tests/p5h, tests/p5i and tests/p5j on the real orchestrator.",
+    "A real host sleep and a real Docker restart are not exercised; they are simulated as injected faults."
+  ],
+  "FROZEN_CORE_BLOBS": {
+    "services/self-development/src/orchestrator.ts": "06b901cab420860e0e319a1cd61564b0c41dd6d4",
+    "services/self-development/src/engine-ops.ts": "83d751db83e277a9f2d0b048fc9447d85494914d",
+    "services/self-development/src/run-state.ts": "5e856f175133afa0cedfb00f89d4803707ad91e6",
+    "services/self-development/src/atomic-file.ts": "1c3abfd271a24da4bbd613372fb0520df194fad5",
+    "services/self-development/src/stale-base.ts": "22dc443a6ccce640f3d9a12ead6a4310a3a15053",
+    "services/self-development/src/environment-recovery.ts": "ff95037f38cfa17605d77efca23e51afb4e0be7d",
+    "services/self-development/src/repair-gate.ts": "1d9ecb4e4211a019ad987e65378ed1859ae1d0a4",
+    "services/self-development/src/approval-gate.ts": "a299bbd6e912aef317aaa0dbe29c66f9adefab52",
+    "services/self-development/src/work-order.ts": "b680f729241620598dad9e1bff14f3fc24f3a8fd",
+    "services/self-development/src/protected-boundary.ts": "35031b05974bf41a70a04ce59624e2bdd59273ff",
+    "services/self-development/src/phase5/autopilot/autopilot.ts": "e0632962f695cca4dbf0b89949b3d64f350afe5f",
+    "services/self-development/src/phase5/autopilot/checkpoint.ts": "b26987cef765a7cedb1422ef4720e73779809e12",
+    "services/self-development/src/phase5/autopilot/recovery.ts": "70f0ce8c5b4c38e04c8ac926a70b0c1312d1c8ee",
+    "services/self-development/src/phase5/autopilot/state-consistency.ts": "b222f06f4c46a0d773bae2a294743ba09a9241a0",
+    "services/self-development/src/phase5/autopilot/operator-messages.ts": "0cdd227140a66c085dd6f1c83d4538f32f50b1ab",
+    "services/self-development/src/phase5/mission-store.ts": "ee8d8577795948d90b234b8dd0911bd0665bc8b2",
+    "services/self-development/src/phase5/continue-controller.ts": "739ee488b966954efd1fd5fa951bf4d7fa4cf826",
+    "services/self-development/src/phase5/error-intelligence.ts": "99b10397d77cd16737fc96b8b492a66b85b0dbb3",
+    "scripts/autopilot-certify.mjs": "3dcd42a7e06a789001a68a3aaba66750bc04a601"
+  },
+  "CHANGE_POLICY": [
+    "Every path under services/self-development/ stays inside the protected boundary; the engine cannot change the frozen core.",
+    "A change to a frozen core file requires, in order: a recorded incident, a remediation decision, a regression replay of the historical failures (WORK-DAB291F572E0BAF399, WORK-7B438BEC206BE7AF0F, WORK-43ED9B7229270BE4AA and the stale-base case), npm run check, and a new run of scripts/autopilot-certify.mjs with AUTOPILOT_V1_STABLE YES.",
+    "After recertification this baseline is superseded by a new record; it is never edited in place."
+  ],
+  "NO_AUTO_MERGE": true,
+  "CAP_MSN_002_EXECUTED": false
+}
