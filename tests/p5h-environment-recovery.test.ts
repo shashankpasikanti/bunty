@@ -483,6 +483,9 @@ function fakeOps(root: string, closure: ReadonlyMap<string, string>, options: Fa
       writeOrder(root, readOrder(root, workId), "HUMAN_REVIEW_REQUIRED", options.runLedger(workId));
       return { status: "HUMAN_REVIEW_REQUIRED", stopReason: "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE", modelCalls: 1, environmentBlocked: false };
     },
+    replay: async () => {
+      throw new Error("stale-base replay is not reached in these tests");
+    },
     reverify: async (workId) => {
       calls.push("reverify");
       const entries = readLedger(ledgerPath(root, workId as BuntyId<"WORK">));

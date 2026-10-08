@@ -467,6 +467,9 @@ function fakeOps(root: string, closure: ReadonlyMap<string, string>, runLedger: 
     reverify: async () => {
       throw new Error("re-verification is not reached in these tests");
     },
+    replay: async () => {
+      throw new Error("stale-base replay is not reached in these tests");
+    },
     probeParent: async () => {
       throw new Error("parent verification is not reached in these tests");
     },

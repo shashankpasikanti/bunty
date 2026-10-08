@@ -33,6 +33,7 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | LESSON-015 | A dependency closure that skips already-protected files cannot protect a carved-out folder | VERIFIED | P5-011 design: capability files under the SELF-DEV prefix are protected by rule, so protectedDependencyClosure() skipped them; once a scope grant lifted SELF-DEV, capability code imported by governance would have become writable |
 | LESSON-016 | A retry gate must spend model calls only on concrete repair evidence | VERIFIED | WORK-7B438BEC206BE7AF0F ended BLOCKED / BUDGET_EXHAUSTED (5 model calls, $0.6227) after a candidate that passed the full regression was re-implemented from scratch and truncated replies were charged as repairs |
 | LESSON-017 | An environment interruption is not an implementation defect | VERIFIED | WORK-43ED9B7229270BE4AA halted POLICY_BLOCK and INC-50159637E9F6ACEFD7 was recorded TEST_DEFECT, although the host slept during verification and no test ran |
+| LESSON-018 | Compare the base before asking a human to approve | VERIFIED | The verified proposal of WORK-43ED9B7229270BE4AA was put in front of the human and denied (APP-4365EE88AC7D4BCBBA) because its BASE_REVISION 10c9440f47 was no longer HEAD after the DEC-036 commit |
 
 ## LESSON-001: Shell argument parsing can silently corrupt work-order input
 
@@ -254,3 +255,16 @@ Each lesson follows the cycle: ERROR / INCIDENT → root-cause evidence → reme
 | Status | VERIFIED |
 | Evidence | tests/p5h-environment-recovery.test.ts, DEC-036, WORK-43ED9B7229270BE4AA, INC-50159637E9F6ACEFD7 |
 | Risks | none recorded |
+
+## LESSON-018: Compare the base before asking a human to approve
+
+| Field | Value |
+|---|---|
+| Incident | WORK-43ED9B7229270BE4AA (CAP-MSN-002 SLICE-01): PATCH-6794E49DF8B685F027 was verified and reviewed PASS on 10c9440f47, then the DEC-036 commit moved HEAD to 677cba9cb2. The human was asked to approve and the approval gate denied it (APP-4365EE88AC7D4BCBBA): BASE_REVISION is no longer HEAD; re-run the work order. |
+| Root-cause evidence | The autopilot stopped at WORK_ORDER_DECISION without comparing the proposal's base with HEAD. The 32 files changed between the two revisions include neither candidate file, and no commit carries the work order's trailer, so the same patch applies unchanged. Re-running the work order would have re-planned and spent model calls; the verification budget (3 of 3) was already used. |
+| Remediation | DEC-037: the autopilot compares BASE_REVISION with HEAD before the decision gate; an unrelated HEAD move replays the same patch onto HEAD (identical PATCH_ID) and re-verifies it with 0 model calls under a separate STALE_BASE_REPLAY_COUNT (max 2); an overlap or a commit of the same work order is STALE_BASE_CONFLICT for a human; the denied approval is kept as stale-base evidence and the stale proposal is archived. |
+| Verification | tests/p5i-stale-base-recovery.test.ts: base equal goes to the normal gate; unrelated HEAD replays and re-verifies with 0 model calls and the same PATCH_ID; a candidate-file change is a conflict with no replay; a stale proposal cannot be approved; the replayed proposal records HEAD; work order, criteria and scope unchanged; the denied approval stays in the ledger; the human gate decides; no auto-merge; a killed replay resumes in the same worktree; at most two replays; the live 10c9440f47..HEAD range is REPLAYABLE. |
+| Reusable failure pattern | A human gate is only meaningful on a proposal that can actually be accepted. Check every precondition the gate enforces before asking, and answer a stale base by replaying the same patch, not by regenerating it. |
+| Status | VERIFIED |
+| Evidence | tests/p5i-stale-base-recovery.test.ts, DEC-037, WORK-43ED9B7229270BE4AA, APP-4365EE88AC7D4BCBBA |
+| Risks | A replay that passes on HEAD is re-verified by the full regression, not re-reviewed by a model; a semantic interaction with unrelated files is caught only by tests. |

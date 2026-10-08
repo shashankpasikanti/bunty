@@ -87,6 +87,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
   rule("GATE-SECURITY-TESTS-P5F", "SECURITY_GATE", "tests/p5f-", "Phase 5 project-local state and import governance tests"),
   rule("GATE-SECURITY-TESTS-P5G", "SECURITY_GATE", "tests/p5g-", "executor retry-gate and slice-retry governance tests (DEC-035)"),
   rule("GATE-SECURITY-TESTS-P5H", "SECURITY_GATE", "tests/p5h-", "host-suspend detection and environment-recovery governance tests (DEC-036)"),
+  rule("GATE-SECURITY-TESTS-P5I", "SECURITY_GATE", "tests/p5i-", "stale-base proposal recovery governance tests (DEC-037)"),
   rule("GATE-HARNESS-REMEDIATIONS", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json", "registered harness defects that permit one SLICE_RETRY (DEC-035)"),
   rule("GATE-PROJECT-STATE", "APPROVAL_POLICY", ".bunty/", "project-local operational truth (DEC-034); changed by governed state sync, never by a work order"),
   rule("GATE-P5-ACCEPTANCE-SPECS", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_ACCEPTANCE_SPECS.json", "acceptance criteria compiled into mission work orders"),

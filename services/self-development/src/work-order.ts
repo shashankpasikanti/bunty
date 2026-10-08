@@ -204,6 +204,15 @@ export function transitionWorkOrder(order: WorkOrder, next: WorkOrderStatus): Wo
   return { ...order, STATUS: next };
 }
 
+/**
+ * STALE_BASE_RECOVERY (DEC-037): a PROPOSED order whose base is no longer HEAD may be reopened for one replay of the same
+ * patch. This is the only PROPOSED -> READY path; the general transition table never allows it.
+ */
+export function reopenForStaleBaseReplay(order: WorkOrder): WorkOrder {
+  if (order.STATUS !== "PROPOSED") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only a PROPOSED order is replayed.`);
+  return { ...order, STATUS: "READY" };
+}
+
 /** DRAFT -> READY only when validation passes; invalid orders are never runnable. */
 export function readyWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): WorkOrder {
   const validation = validateWorkOrder(order, closure, grant);

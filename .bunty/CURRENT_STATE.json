@@ -10,27 +10,27 @@
     "Bounded mission slicer (DEC-033)",
     "P5-016 autonomous run controller (DEC-034)",
     "P5-017 executor retry-gate repair (DEC-035)",
-    "P5-018 host suspend and environment recovery (DEC-036)"
+    "P5-018 host suspend and environment recovery (DEC-036)",
+    "P5-019 stale-base proposal recovery (DEC-037)"
   ],
   "PENDING_WORK": [
-    "CAP-MSN-002 SLICE-01 (AC-01..AC-05): the next autopilot run records the environment recovery under REM-HARNESS-002 and re-verifies the preserved PATCH-5BD56EC577745C64E4 of WORK-43ED9B7229270BE4AA with 0 model calls"
+    "CAP-MSN-002 SLICE-01 (AC-01..AC-05): WORK-43ED9B7229270BE4AA is PROPOSED on the stale base 10c9440f47; the next autopilot run replays the same PATCH-6794E49DF8B685F027 onto HEAD, re-verifies it with 0 model calls and then stops for the human WORK_ORDER_DECISION"
   ],
-  "BLOCKERS": [
-    "Mission blocked: INC-50159637E9F6ACEFD7 (host suspended during verification of WORK-43ED9B7229270BE4AA, remediated by DEC-036)"
-  ],
+  "BLOCKERS": [],
   "KNOWN_ERRORS": [
     "WORK-DAB291F572E0BAF399: HUMAN_REVIEW_REQUIRED / ACCEPTANCE_CONTRACT_REFUSED (10 > 6), 0 model calls; historical, never retried",
     "WORK-7B438BEC206BE7AF0F: BLOCKED / HUMAN_REVIEW_REQUIRED after BUDGET_EXHAUSTED, 5 model calls, $0.6227; historical, never re-run, never counted as PASS",
-    "WORK-43ED9B7229270BE4AA: HUMAN_REVIEW_REQUIRED after a host suspend during verification (recorded POLICY_BLOCK / TEST_DEFECT, INC-50159637E9F6ACEFD7); 1 model call, $0.13076; PATCH-5BD56EC577745C64E4 preserved"
+    "WORK-43ED9B7229270BE4AA: host suspend recovered under DEC-036 (INC-50159637E9F6ACEFD7 historical); PATCH-6794E49DF8B685F027 verified and reviewed PASS on 10c9440f47; approval APP-4365EE88AC7D4BCBBA denied because the base was no longer HEAD (stale base, not a failure of the candidate)"
   ],
   "KNOWN_BAD_APPROACHES": [
     "Running a mission with more than 6 behavioural criteria as one work order (DEC-033)",
     "Re-implementing a reviewed candidate from scratch after a review finding, or re-asking a truncated model reply (DEC-035)",
-    "Recording a check that never ran as FAIL, or re-planning or calling the model after an environment interruption (DEC-036)"
+    "Recording a check that never ran as FAIL, or re-planning or calling the model after an environment interruption (DEC-036)",
+    "Asking a human to approve a proposal whose base is no longer HEAD, or regenerating a candidate because HEAD moved (DEC-037)"
   ],
   "LAST_APPROVED_COMMIT": "9966e991cb9706d689342ed3e2b26272faddf78c",
   "DEPLOYMENT_STATE": "LOCAL_CONTROLLED / NOT_PRODUCTION_PROVEN",
   "VERIFICATION_LEVEL": "UNKNOWN",
   "NEXT_RECOMMENDED_ACTION": "node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY",
-  "UPDATED_AT": "2026-10-08T14:00:00.000Z"
+  "UPDATED_AT": "2026-10-08T16:00:00.000Z"
 }

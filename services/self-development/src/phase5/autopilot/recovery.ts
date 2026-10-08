@@ -10,7 +10,7 @@ import type { AutopilotIncidentRef, AutopilotStage, RetryState } from "./checkpo
  * project's incident registry, and allows automatic recovery only for an explicit allow-list. Anti-thrashing: the same
  * failure signature with no new evidence is never retried, and every recovery spends a bounded budget.
  */
-export type RecoveryAction = "ATTEST" | "SLICE" | "SYNC" | "WAIT" | "CHECKPOINT_AND_EXIT" | "REVERIFY" | "HUMAN";
+export type RecoveryAction = "ATTEST" | "SLICE" | "SYNC" | "WAIT" | "CHECKPOINT_AND_EXIT" | "REVERIFY" | "REPLAY" | "HUMAN";
 
 export interface RecoveryRule {
   readonly action: Exclude<RecoveryAction, "HUMAN">;
@@ -30,6 +30,7 @@ export const SAFE_RECOVERY_POLICY: Readonly<Record<string, RecoveryRule>> = {
   HOST_SUSPENDED: { action: "REVERIFY", explanation: "The host was suspended while the candidate was being verified; the same preserved patch is verified again with no model call (DEC-036)." },
   VERIFICATION_INTERRUPTED: { action: "REVERIFY", explanation: "Verification was interrupted before it produced a result; the same preserved patch is verified again with no model call (DEC-036)." },
   VERIFICATION_NOT_RUN: { action: "REVERIFY", explanation: "A required check never started; the same preserved patch is verified again with no model call (DEC-036)." },
+  STALE_BASE: { action: "REPLAY", explanation: "HEAD moved after the proposal was verified, without touching its files; the same patch is replayed onto HEAD and verified again with no model call (DEC-037)." },
 };
 
 export function recoveryFor(code: string): RecoveryAction {
@@ -59,6 +60,10 @@ export const AUTOPILOT_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: Fa
   ENVIRONMENT_RECOVERY_EXHAUSTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   ENVIRONMENT_RECOVERY_REFUSED: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
   VERIFICATION_RUN_LIMIT: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
+  STALE_BASE: { CLASS: "CONFIGURATION", LAYER: "ORCHESTRATOR" },
+  STALE_BASE_CONFLICT: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  STALE_BASE_REFUSED: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  STALE_BASE_REPLAY_FAILED: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
   CHECKPOINT_TAMPERED: { CLASS: "SECURITY_EVENT", LAYER: "STORAGE" },
   CHECKPOINT_MISMATCH: { CLASS: "CONTRACT_DEFECT", LAYER: "STORAGE" },
   CHECKPOINT_NOT_PORTABLE: { CLASS: "CONFIGURATION", LAYER: "STORAGE" },

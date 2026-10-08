@@ -28,7 +28,7 @@ import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "
 import { AuditLedger, readLedger } from "./audit-ledger.js";
 import { MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters, type PreservedCandidate } from "./environment-recovery.js";
 import { loadHarnessRemediations, reverifyRemediations, type HarnessRemediation } from "./phase5/harness-remediations.js";
-import { buildChangePackage, type ChangePackage } from "./change-package.js";
+import { buildChangePackage, verifyPatchIntegrity, type ChangePackage } from "./change-package.js";
 import { reviewChange, type ChangeReview } from "./change-review.js";
 import { buildContextRecord, executorGoalFor, type ContextRecord } from "./context-builder.js";
 import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision } from "./model-router.js";
@@ -38,7 +38,8 @@ import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from ".
 import { sliceRunIssues } from "./phase5/work-order-compiler.js";
 import { ScopeAuthorizationError, resolveScopeGrant, type ScopeGrant } from "./scope-authorization.js";
 import { verifyChangePackage, type StagedVerification, type VerificationResult } from "./verification.js";
-import { readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
+import { readyWorkOrder, reopenForStaleBaseReplay, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
+import { MAX_STALE_BASE_REPLAYS, analyzeStaleBase, replayCandidate, type StaleBaseAnalysis } from "./stale-base.js";
 
 export interface RunWorkOrderOptions {
   readonly root: string;
@@ -57,6 +58,11 @@ export interface RunWorkOrderOptions {
    * at its original base revision, with no new patch and no coding-model call unless the result proves a repairable defect.
    */
   readonly reverify?: boolean;
+  /**
+   * STALE_BASE_RECOVERY (DEC-037): replay the PROPOSED candidate onto the current HEAD and verify it again, with the same
+   * patch and no coding-model call. Any conflict stops for a human.
+   */
+  readonly replayStaleBase?: boolean;
 }
 
 export interface WorkOrderProposal {
@@ -137,7 +143,10 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   const runs: { runId: BuntyId<"RUN">; planId?: BuntyId<"PLAN">; outcome: string; worktree?: string }[] = [];
   const preflights: ResourcePreflight[] = [];
   let attestationId: string | undefined;
+  let stale: { readonly proposal: WorkOrderProposal; readonly analysis: StaleBaseAnalysis; readonly patchPath: string } | undefined;
   const finish = (extra: Partial<WorkOrderRun> & { stopReason: string }): WorkOrderRun => {
+    // A replay that stopped before its own verdict leaves the stale proposal standing; it must never become runnable.
+    if (stale && (order.STATUS === "READY" || order.STATUS === "RUNNING")) order = { ...order, STATUS: "PROPOSED" };
     const usage = recordModelUsage(order, snapshots, routes);
     ledger.append("USAGE_RECORDED", { WORK_ID: order.WORK_ID }, usage);
     if (usage.status === "HUMAN_REVIEW_REQUIRED" && order.STATUS === "PROPOSED") {
@@ -159,7 +168,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   }
 
   let preserved: PreservedCandidate | undefined;
-  const counters = workOrderCounters(options.reverify ? readLedger(ledger.path) : []);
+  const counters = workOrderCounters(options.reverify || options.replayStaleBase ? readLedger(ledger.path) : []);
   if (options.reverify) {
     let remediations: readonly HarnessRemediation[];
     try {
@@ -190,6 +199,38 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     }
     preserved = found;
     attempts = createAttemptLedger(order, { repairs: counters.REPAIR_COUNT, modelCalls: counters.MODEL_CALLS });
+  }
+
+  if (options.replayStaleBase) {
+    const refuse = (reason: string) => {
+      ledger.append("STALE_BASE_REFUSED", { WORK_ID: order.WORK_ID }, { reason, counters, modelCalls: 0 });
+      return finish({ stopReason: `STALE_BASE_REFUSED: ${reason}` });
+    };
+    if (order.STATUS !== "PROPOSED") return refuse(`${order.WORK_ID} is ${order.STATUS}; only a PROPOSED candidate is replayed.`);
+    let proposal: WorkOrderProposal;
+    let patch: string;
+    try {
+      proposal = loadProposal(root, order.WORK_ID);
+      patch = readFileSync(proposal.patchPath, "utf8");
+    } catch (error) {
+      return refuse(`the proposal of ${order.WORK_ID} cannot be read: ${(error as Error).message}`);
+    }
+    const { changePackage, review } = proposal;
+    if (review.verdict !== "PASS" || review.PATCH_ID !== changePackage.PATCH_ID) return refuse(`the proposal review is ${review.verdict} for ${review.PATCH_ID}; only a PASS review of ${changePackage.PATCH_ID} is replayed.`);
+    if (!verifyPatchIntegrity(changePackage, patch)) return refuse(`the stored patch no longer matches ${changePackage.PATCH_ID}.`);
+    if (counters.STALE_BASE_REPLAY_COUNT >= MAX_STALE_BASE_REPLAYS) return refuse(`STALE_BASE_REPLAY_EXHAUSTED: ${counters.STALE_BASE_REPLAY_COUNT} of ${MAX_STALE_BASE_REPLAYS} stale-base replays used.`);
+    const head = (await ensureProjectRepository(project)).headCommit;
+    const analysis = await analyzeStaleBase({ repository: project.repository, head, changePackage, missionRefs: [order.WORK_ID, order.MISSION_ID ?? "", order.SLICE?.SLICE_ID ?? ""] });
+    if (analysis.status === "CURRENT") return refuse(`${changePackage.PATCH_ID} is already based on HEAD ${head.slice(0, 12)}; nothing to replay.`);
+    const denied = readLedger(ledger.path).filter((entry) => entry.event === "DECISION_DENIED" && (entry.data as { PATCH_ID?: string }).PATCH_ID === changePackage.PATCH_ID).at(-1)?.data as { APPROVAL_ID?: string; reason?: string } | undefined;
+    ledger.append("STALE_BASE_DETECTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { status: analysis.status, baseRevision: analysis.base, head: analysis.head, changedFiles: analysis.changedFiles.length, changedSample: analysis.changedFiles.slice(0, 50), overlap: analysis.overlap, relatedCommits: analysis.relatedCommits, reason: analysis.reason, deniedApprovalId: denied?.APPROVAL_ID ?? null, deniedReason: denied?.reason ?? null, modelCalls: 0 });
+    if (analysis.status === "CONFLICT") {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("STALE_BASE_CONFLICT", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { overlap: analysis.overlap, relatedCommits: analysis.relatedCommits, reason: analysis.reason, repairRequired: analysis.overlap.length > 0, modelCalls: 0 });
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `STALE_BASE_CONFLICT: ${analysis.reason}`, disposition: "HUMAN_DECISION", code: "STALE_BASE_CONFLICT", modelCalls: 0 });
+      return finish({ stopReason: `STALE_BASE_CONFLICT: ${analysis.reason}`, disposition: "HUMAN_DECISION" });
+    }
+    stale = { proposal, analysis, patchPath: proposal.patchPath };
   }
 
   const staged = project.id === "PRJ-PHASE1000" || options.stagedValidation === true;
@@ -233,6 +274,12 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   if (preserved) {
     ledger.append("ENVIRONMENT_RECOVERY_STARTED", { WORK_ID: order.WORK_ID, PATCH_ID: preserved.changePackage.PATCH_ID, ...(preserved.priorIncidentId ? { INCIDENT_ID: preserved.priorIncidentId as BuntyId<"INC"> } : {}) }, { code: preserved.code, PATCH_ID: preserved.changePackage.PATCH_ID, baseRevision: preserved.changePackage.BASE_REVISION, priorTestRunId: preserved.priorTestRunId ?? null, remediationId: preserved.remediationId ?? null, interruption: preserved.interruption ?? null, counters, modelCalls: 0 });
     order = transitionWorkOrder(order, "READY");
+  }
+  if (stale) {
+    const archived = join(root, "artifacts", "self-dev", order.WORK_ID, `proposal.${stale.proposal.changePackage.PATCH_ID}.${stale.analysis.base.slice(0, 12)}.json`);
+    if (!existsSync(archived)) writeFileSync(archived, readFileSync(proposalPath(root, order.WORK_ID), "utf8"), "utf8");
+    ledger.append("STALE_BASE_REPLAY_STARTED", { WORK_ID: order.WORK_ID, PATCH_ID: stale.proposal.changePackage.PATCH_ID }, { baseRevision: stale.analysis.base, head: stale.analysis.head, archivedProposal: archived, counters, modelCalls: 0 });
+    order = reopenForStaleBaseReplay(order);
   }
   if (order.STATUS === "DRAFT") order = readyWorkOrder(order, closure, grant);
   if (order.STATUS !== "READY") throw new Error(`Work order ${order.WORK_ID} is ${order.STATUS}; only READY work orders run.`);
@@ -299,17 +346,18 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   const verifyAndReview = async (worktree: string, changePackage: ChangePackage, patch: string, boundary: BoundaryResult, spent: { readonly modelCalls: number; readonly executorRetries: number }): Promise<Reviewed> => {
     const blockedBeforeRegression = await resourcesBlocked("STAGE_4");
     if (blockedBeforeRegression) {
+      if (stale) return { stop: finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}; the stale-base replay resumes later`, environmentBlocked: true }) };
       order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
       ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason: `${ENVIRONMENT_RESOURCE_BLOCKED} before the full regression; the patch is neither passed nor failed`, ...(preserved ? { disposition: "ENVIRONMENT_RECOVERY", code: preserved.code } : {}) });
       return { stop: finish({ boundary, changePackage, revision: index.revision, context, stopReason: `${ENVIRONMENT_RESOURCE_BLOCKED}: ${blockedBeforeRegression.issues.join("; ")}`, environmentBlocked: true, disposition: "ENVIRONMENT_RECOVERY" }) };
     }
-    if (verificationRuns >= order.TOOL_BUDGET.maxVerificationRuns) {
+    if (!stale && verificationRuns >= order.TOOL_BUDGET.maxVerificationRuns) {
       const reason = `VERIFICATION_RUN_LIMIT: ${verificationRuns} of ${order.TOOL_BUDGET.maxVerificationRuns} verification runs used`;
       order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
       ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { reason, disposition: "HUMAN_DECISION", code: "VERIFICATION_RUN_LIMIT" });
       return { stop: finish({ boundary, changePackage, revision: index.revision, context, stopReason: reason, disposition: "HUMAN_DECISION" }) };
     }
-    verificationRuns += 1;
+    if (!stale) verificationRuns += 1;
     const verificationSandbox = options.verificationSandbox ?? sharedSandbox;
     const verification = await verifyChangePackage({ worktree, project, order, changePackage, root, ...(verificationSandbox ? { sandbox: verificationSandbox } : {}), ...(stagedVerification ? { staged: stagedVerification } : {}) });
     ledger.append("VERIFIED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, TEST_RUN_ID: verification.TEST_RUN_ID }, verification);
@@ -331,6 +379,33 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     ...review.checks.filter((check) => !check.passed).map((check) => ({ name: `${check.id}: ${check.detail}` })),
   ];
   const reviewFeedback = (attemptNumber: number, review: ChangeReview) => `Previous attempt ${attemptNumber} was not accepted by BUNTY's review: ${review.checks.filter((check) => !check.passed).map((check) => `${check.id} (${check.detail.slice(0, 200)})`).join("; ")}`;
+
+  if (stale) {
+    const original = stale.proposal.changePackage;
+    const halt = (code: string, reason: string, disposition: AttemptDisposition, extra: Partial<WorkOrderRun> = {}) => {
+      order = transitionWorkOrder(order, "HUMAN_REVIEW_REQUIRED");
+      ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: original.PATCH_ID }, { reason: `${code}: ${reason}`, disposition, code, modelCalls: 0 });
+      return finish({ revision: index.revision, context, ...extra, stopReason: `${code}: ${reason}`, disposition });
+    };
+    const replayed = await replayCandidate({ project, root, workId: order.WORK_ID, head: index.revision, changePackage: original, patchPath: stale.patchPath });
+    if (replayed.status === "CONFLICT") {
+      ledger.append("STALE_BASE_CONFLICT", { WORK_ID: order.WORK_ID, PATCH_ID: original.PATCH_ID }, { overlap: [], relatedCommits: [], reason: replayed.reason, repairRequired: true, runId: replayed.runId, modelCalls: 0 });
+      return halt("STALE_BASE_CONFLICT", replayed.reason, "HUMAN_DECISION");
+    }
+    const changes = await collectWorktreeChanges(replayed.worktree, index.revision);
+    const boundary = checkChangeBoundary(changes.entries, changes.addedLines, closure, grant);
+    ledger.append("BOUNDARY_CHECKED", { WORK_ID: order.WORK_ID }, boundary);
+    const approvedPaths = checkApprovedChangeSet(order, changes.entries, closure, grant);
+    ledger.append("APPROVED_PATHS_CHECKED", { WORK_ID: order.WORK_ID }, approvedPaths);
+    if (boundary.decision === "DENY") return halt("PROTECTED_BOUNDARY", `the replayed ${original.PATCH_ID} crosses the protected boundary at HEAD`, "POLICY_BLOCK", { boundary });
+    if (approvedPaths.decision === "DENY") return halt("UNAPPROVED_PATH", `the replayed ${original.PATCH_ID} changes paths outside the approved scope at HEAD`, "POLICY_BLOCK", { boundary });
+    const changePackage: ChangePackage = { ...replayed.changePackage, ...(original.patchPath ? { patchPath: original.patchPath } : {}) };
+    ledger.append("CANDIDATE_REPLAYED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID }, { PATCH_ID: changePackage.PATCH_ID, patchSha256: changePackage.patchSha256, fromBaseRevision: original.BASE_REVISION, baseRevision: index.revision, branch: changePackage.BRANCH, runId: replayed.runId, reusedWorktree: replayed.reused, newPatch: false, modelCalls: 0 });
+    const outcome = await verifyAndReview(replayed.worktree, changePackage, replayed.patch, boundary, { modelCalls: 0, executorRetries: 0 });
+    if (outcome.stop) return outcome.stop;
+    const gate = classifyReviewedCandidate({ verification: outcome.verification, review: outcome.review });
+    return halt("STALE_BASE_REPLAY_FAILED", `the replayed ${changePackage.PATCH_ID} did not pass at HEAD ${index.revision.slice(0, 12)} (${gate.code}); no model call is made`, gate.disposition, { boundary, changePackage, verification: outcome.verification, review: outcome.review });
+  }
 
   if (preserved) {
     const worktree = worktreePathFor(root, preserved.runId);
@@ -491,6 +566,7 @@ export async function decideWorkOrder(input: { readonly root: string; readonly w
   ledger.append(`DECISION_${approval.outcome}`, { WORK_ID: input.workId, PATCH_ID: approval.PATCH_ID, REVIEW_ID: approval.REVIEW_ID, APPROVAL_ID: approval.APPROVAL_ID, ...(approval.COMMIT_ID ? { COMMIT_ID: approval.COMMIT_ID } : {}) }, approval);
   if (approval.outcome === "DENIED") return { approval, order: proposal.order };
   const order = transitionWorkOrder(proposal.order, approval.outcome === "APPROVED" ? "ACCEPTED" : "REJECTED");
+  writeFileSync(join(input.root, "artifacts", "self-dev", input.workId, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`, "utf8");
   writeFileSync(proposalPath(input.root, input.workId), `${JSON.stringify({ ...proposal, order, approval }, null, 2)}\n`, "utf8");
   return { approval, order };
 }

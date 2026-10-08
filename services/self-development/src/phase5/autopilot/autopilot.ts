@@ -76,6 +76,8 @@ export interface AutopilotOps {
   run(workId: string): Promise<RunResult>;
   /** DEC-036: verifies the preserved candidate of an environment-interrupted work order again; no new patch, no model call. */
   reverify(workId: string): Promise<RunResult>;
+  /** DEC-037: replays the PROPOSED candidate onto the current HEAD and verifies it again; same patch, no model call. */
+  replay(workId: string): Promise<RunResult>;
   probeParent(mission: Mission): Promise<ParentVerificationProbe>;
 }
 
@@ -123,6 +125,8 @@ interface Stop {
 
 type StepResult = Stop | "CONTINUE";
 
+/** Attestation issues a fresh attestation repairs without changing code; anything else stops for a human. */
+const REFRESHABLE_ATTESTATION_CODES: readonly string[] = ["ATTESTATION_MISSING", "REVISION_MISMATCH", "TREE_MISMATCH", "MANIFEST_MISMATCH", "PACKAGE_JSON_MISMATCH", "PACKAGE_LOCK_MISMATCH", "ISOLATION_MISMATCH", "IMAGE_MISMATCH", "NODE_VERSION_MISMATCH"];
 const LIVE_WORK: readonly WorkOrderStatus[] = ["DRAFT", "READY", "RUNNING", "PROPOSED", "ACCEPTED"];
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -146,6 +150,8 @@ class AutopilotRun {
   private stopBeforeRun = false;
   /** Set once this run re-verified a preserved candidate; a second interruption in the same run stops instead of looping. */
   private environmentRecovered = false;
+  /** Set once this run replayed a stale proposal (DEC-037); a proposal still stale afterwards stops for a human. */
+  private staleReplayed = false;
   private lastIncident: AutopilotIncidentRef | undefined;
 
   constructor(
@@ -359,8 +365,71 @@ class AutopilotRun {
     return "outcome" in synced ? synced : "CONTINUE";
   }
 
+  /** The base revision of the work order's current proposal, or null when there is no readable proposal. */
+  private proposalBase(workId: string): string | null {
+    try {
+      const base = (JSON.parse(readFileSync(join(this.root, "artifacts", "self-dev", workId, "proposal.json"), "utf8")) as { changePackage?: { BASE_REVISION?: string } }).changePackage?.BASE_REVISION;
+      return typeof base === "string" && /^[0-9a-f]{40}$/.test(base) ? base : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * DEC-037: a human is never asked to approve a proposal built on an older HEAD. Before the WORK_ORDER_DECISION gate the
+   * proposal's base is compared with HEAD; a stale proposal is replayed onto HEAD (same patch, no model call) and
+   * verified again. Returns undefined when the proposal is current and the human gate may follow.
+   */
+  private async recoverStaleBase(workId: string, sliceId: string | null): Promise<StepResult | undefined> {
+    const base = this.proposalBase(workId);
+    if (!base) return undefined;
+    const head = await this.ops.revision();
+    if (base === head) return undefined;
+    const ids = { sliceId, workId };
+    const evidenceKey = sha([workId, base, head]);
+    this.evidence.push(`STALE_BASE: ${workId} proposal at ${base.slice(0, 12)}, HEAD ${head.slice(0, 12)}`);
+    if (this.staleReplayed) return this.fail({ stage: "RUN", code: "STALE_BASE_REFUSED", detail: `${workId} is still based on ${base.slice(0, 12)} after a replay in this run; HEAD is ${head.slice(0, 12)}.`, evidenceKey, gate: "HUMAN_DECISION", ...ids });
+    const attestation = await this.ops.attestation();
+    if (!attestation.valid) {
+      const codes = attestation.issues.map((issue) => issue.code);
+      const detail = attestation.issues.map((issue) => `${issue.code}: ${issue.detail}`).join(" ");
+      if (codes.every((code) => REFRESHABLE_ATTESTATION_CODES.includes(code))) return this.refreshAttestation(codes.includes("ATTESTATION_MISSING") ? "ATTESTATION_MISSING" : "STALE_ATTESTATION", detail, sha([head, attestation.attestationId ?? null, codes, "STALE_BASE"]), ids);
+      return this.fail({ stage: "RUN", code: "ATTESTATION_FAILED", detail, evidenceKey, gate: "HUMAN_DECISION", ...ids });
+    }
+    this.stage("PREFLIGHT");
+    const resources = await this.ops.resources("AUTOPILOT");
+    if (resources.status !== "OK") {
+      this.evidence.push(`ENVIRONMENT_RESOURCE_BLOCKED: ${resources.issues.join(" ")}`);
+      return this.stop("ENVIRONMENT_BLOCKED", null, "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint.", say.environmentBlocked());
+    }
+    this.say(say.staleBaseReplay());
+    this.staleReplayed = true;
+    this.stage("RUN", { CURRENT_WORK_ID: workId }, "STALE_BASE_REPLAY_STARTED");
+    this.actions.push("REPLAY");
+    const run = await this.ops.replay(workId);
+    this.modelCalls += run.modelCalls;
+    this.stage("RUN", {}, "STALE_BASE_REPLAY_FINISHED");
+    this.evidence.push(`STALE_BASE_REPLAY: ${workId} -> ${run.status} (${run.modelCalls} model calls): ${run.stopReason}`);
+    if (run.environmentBlocked) return this.stop("ENVIRONMENT_BLOCKED", null, "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint.", say.environmentBlocked());
+    const code = ["STALE_BASE_REFUSED", "STALE_BASE_CONFLICT", "STALE_BASE_REPLAY_FAILED"].find((prefix) => run.stopReason.startsWith(prefix));
+    if (code) {
+      if (code !== "STALE_BASE_REFUSED") {
+        const synced = await this.syncNow();
+        if ("outcome" in synced) return synced;
+        this.say(say.staleBaseConflict(run.stopReason));
+      }
+      return this.fail({ stage: "RUN", code, detail: run.stopReason, evidenceKey: sha([workId, head, run.stopReason]), gate: "HUMAN_DECISION", ...ids });
+    }
+    const synced = await this.syncNow();
+    return "outcome" in synced ? synced : "CONTINUE";
+  }
+
   private async unslicedVerifying(mission: Mission, state: MissionState): Promise<StepResult> {
-    if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
+    if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") {
+      const stale = await this.recoverStaleBase(state.PENDING_APPROVAL.REF, null);
+      if (stale) return stale;
+      return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
+    }
     return this.syncThenContinue(mission.STATUS);
   }
 
@@ -580,6 +649,8 @@ class AutopilotRun {
       case "RUNNING":
         return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId} is recorded as RUNNING without a result; re-running it blindly could repeat model calls.`, evidenceKey: sha([workId, "RUNNING"]), workId, sliceId: slice?.slice.SLICE_ID ?? null });
       case "PROPOSED": {
+        const stale = await this.recoverStaleBase(workId, slice?.slice.SLICE_ID ?? null);
+        if (stale) return stale;
         const synced = await this.syncNow();
         if ("outcome" in synced) return synced;
         return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
@@ -606,7 +677,7 @@ class AutopilotRun {
       const codes = attestation.issues.map((issue) => issue.code);
       const evidenceKey = sha([revision, attestation.attestationId ?? null, codes, "PARENT"]);
       const detail = attestation.issues.map((issue) => `${issue.code}: ${issue.detail}`).join(" ");
-      if (codes.every((code) => ["ATTESTATION_MISSING", "REVISION_MISMATCH", "TREE_MISMATCH", "MANIFEST_MISMATCH", "PACKAGE_JSON_MISMATCH", "PACKAGE_LOCK_MISMATCH", "ISOLATION_MISMATCH", "IMAGE_MISMATCH", "NODE_VERSION_MISMATCH"].includes(code))) return this.refreshAttestation(codes.includes("ATTESTATION_MISSING") ? "ATTESTATION_MISSING" : "STALE_ATTESTATION", detail, evidenceKey, { sliceId: null, workId: null });
+      if (codes.every((code) => REFRESHABLE_ATTESTATION_CODES.includes(code))) return this.refreshAttestation(codes.includes("ATTESTATION_MISSING") ? "ATTESTATION_MISSING" : "STALE_ATTESTATION", detail, evidenceKey, { sliceId: null, workId: null });
       return this.fail({ stage: "PARENT_VERIFICATION", code: "ATTESTATION_FAILED", detail, evidenceKey, gate: "HUMAN_DECISION" });
     }
     this.actions.push("PARENT_VERIFY");

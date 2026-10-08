@@ -1312,9 +1312,33 @@
       "tests": { "files": ["tests/p5h-environment-recovery.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5H", "GATE-HARNESS-REMEDIATIONS"] },
       "model_calls": 0
     },
+    "stale_base_recovery": {
+      "backlog_item": "P5-019",
+      "capabilities": ["CAP-ERR-005", "CAP-OPS-AUTO-001"],
+      "status": "IMPLEMENTED",
+      "decision": "DEC-037",
+      "rule": "A human is never asked to approve a proposal against a stale repository base",
+      "detection": "before the WORK_ORDER_DECISION gate the autopilot compares the proposal's BASE_REVISION with HEAD",
+      "replayable_when": "BASE is an ancestor of HEAD, no file changed between BASE and HEAD belongs to the candidate, and no commit in BASE..HEAD carries the governed trailer WORK_ID/MISSION_ID/SLICE_ID of this work",
+      "replay": "the same stored patch is applied to a fresh worktree at HEAD and accepted only if the repackaged patch is byte-identical (same patchSha256 and PATCH_ID); it is verified and reviewed again with 0 coding-model calls",
+      "conflict": "STALE_BASE_CONFLICT: HUMAN_REVIEW_REQUIRED, evidence recorded, no model call, no regeneration; automatic conflict repair is a follow-up",
+      "replay_failure": "STALE_BASE_REPLAY_FAILED: a human decides; the repair loop is never entered",
+      "counters": { "stale_base_replays": "STALE_BASE_REPLAY_COUNT, max 2 per work order, not charged to VERIFICATION_RUN_COUNT" },
+      "preserved": "same WORK_ID, mission, slice, acceptance criteria and scope grant; the stale proposal is archived as proposal.<PATCH_ID>.<base>.json; the denied approval stays in the ledger and is referenced by STALE_BASE_DETECTED",
+      "modules": ["services/self-development/src/stale-base.ts", "services/self-development/src/orchestrator.ts", "services/self-development/src/environment-recovery.ts", "services/self-development/src/work-order.ts", "services/self-development/src/engine-ops.ts", "services/self-development/src/approval-gate.ts", "services/self-development/src/phase5/autopilot/autopilot.ts", "services/self-development/src/phase5/autopilot/recovery.ts", "services/self-development/src/phase5/autopilot/operator-messages.ts", "services/self-development/src/phase5/error-intelligence.ts", "services/self-development/src/phase5/continue-controller.ts"],
+      "root_cause": "WORK-43ED9B7229270BE4AA: PATCH-6794E49DF8B685F027 was verified and reviewed PASS on 10c9440f47; the DEC-036 commit moved HEAD to 677cba9cb2 and the human approval was denied (APP-4365EE88AC7D4BCBBA) because the base was no longer HEAD. The 32 changed files do not include either candidate file.",
+      "decision_state": "a human decision is written to work-order.json as well as the ledger; a work-order.json left PROPOSED after a recorded DECISION_APPROVED or DECISION_REJECTED reads as ACCEPTED or REJECTED from the hash-chained ledger",
+      "replay_model_calls": 0,
+      "human_gate_preserved": true,
+      "auto_merge": false,
+      "limits_raised": false,
+      "cap_msn_002_executed": false,
+      "tests": { "files": ["tests/p5i-stale-base-recovery.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5I"] },
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is BLOCKED by INC-50159637E9F6ACEFD7: WORK-43ED9B7229270BE4AA was interrupted by a host suspend, remediated by DEC-036 (REM-HARNESS-002). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: it records the environment recovery with a new ENVIRONMENT incident linked to INC-50159637E9F6ACEFD7, resumes the same work order and re-verifies the preserved PATCH-5BD56EC577745C64E4 with 0 model calls; review findings (DUPLICATE_ARCHITECTURE) then go to the normal repair gate, and it stops at the human work-order decision. Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is RUNNING with WORK-43ED9B7229270BE4AA PROPOSED on the stale base 10c9440f47 (approval APP-4365EE88AC7D4BCBBA denied for the stale base). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: under DEC-037 it replays the same PATCH-6794E49DF8B685F027 onto HEAD, re-verifies it with 0 model calls and stops at the human work-order decision; a conflict stops for a human instead. Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

@@ -67,6 +67,8 @@ export const operatorMessages = {
   reverifying: () => REVERIFY_AFTER_SUSPEND,
   reverifyingAfter: (code: string) => (code === "HOST_SUSPENDED" ? REVERIFY_AFTER_SUSPEND : "The previous verification did not run to completion. The candidate patch is preserved. I am verifying the same patch again; no model call is needed."),
   environmentRepeated: () => "Your machine is repeatedly interrupting verification. Work is saved.",
+  staleBaseReplay: () => "The proposal was built on an older version of BUNTY. I am applying the same patch to the current version and verifying it again; no model call is needed.",
+  staleBaseConflict: (reason: string) => `The proposal was built on an older version of BUNTY and cannot be replayed safely: ${reason} You decide how to continue; no model call was made.`,
   disposition: (disposition: string) => DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`,
 };
 

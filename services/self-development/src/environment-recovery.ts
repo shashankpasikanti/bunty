@@ -20,27 +20,41 @@ interface Entry {
 export interface WorkOrderCounters {
   /** Coding-model repair calls actually authorized, plus the executor's in-run repair retries. */
   readonly REPAIR_COUNT: number;
-  /** BUNTY verification runs that started (VERIFIED entries). */
+  /** BUNTY verification runs that started (VERIFIED entries), excluding stale-base replay verifications. */
   readonly VERIFICATION_RUN_COUNT: number;
   /** Environment recoveries whose re-verification actually started; preflight-blocked ones do not count. */
   readonly ENVIRONMENT_RECOVERY_COUNT: number;
+  /** Stale-base replays (DEC-037) whose verification actually started; counted apart from verification runs. */
+  readonly STALE_BASE_REPLAY_COUNT: number;
   readonly MODEL_CALLS: number;
 }
 
 export function workOrderCounters(entries: readonly Entry[]): WorkOrderCounters {
   let recoveries = 0;
+  let replays = 0;
+  let verified = 0;
   let open = false;
+  let replaying = false;
   for (const entry of entries) {
     if (entry.event === "ENVIRONMENT_RECOVERY_STARTED") open = true;
-    if (entry.event === "VERIFIED" && open) {
+    if (entry.event === "STALE_BASE_REPLAY_STARTED") replaying = true;
+    if (entry.event !== "VERIFIED") continue;
+    if (open) {
       recoveries += 1;
       open = false;
+    }
+    if (replaying) {
+      replays += 1;
+      replaying = false;
+    } else {
+      verified += 1;
     }
   }
   return {
     REPAIR_COUNT: entries.filter((entry) => entry.event === "REPAIR_AUTHORIZED").length + entries.filter((entry) => entry.event === "EXECUTOR_RUN").reduce((sum, entry) => sum + ((entry.data as { budget?: { retries?: number } }).budget?.retries ?? 0), 0),
-    VERIFICATION_RUN_COUNT: entries.filter((entry) => entry.event === "VERIFIED").length,
+    VERIFICATION_RUN_COUNT: verified,
     ENVIRONMENT_RECOVERY_COUNT: recoveries,
+    STALE_BASE_REPLAY_COUNT: replays,
     MODEL_CALLS: entries.filter((entry) => entry.event === "USAGE_RECORDED").reduce((sum, entry) => sum + ((entry.data as { modelCalls?: number }).modelCalls ?? 0), 0),
   };
 }

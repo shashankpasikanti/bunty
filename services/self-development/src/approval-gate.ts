@@ -127,7 +127,7 @@ export async function decideChangePackage(input: DecisionInput): Promise<Approva
   if (review.verdict !== "PASS") return deny(`Review verdict is ${review.verdict}; only PASS can be approved.`, audit);
   if (!verifyPatchIntegrity(changePackage, input.patch)) return deny("PATCH_ID or patchSha256 does not match the patch.", audit);
   const head = await gitOut(input.repository, ["rev-parse", "HEAD"]);
-  if (head !== changePackage.BASE_REVISION) return deny(`BASE_REVISION ${changePackage.BASE_REVISION.slice(0, 10)} is no longer the repository HEAD (${head.slice(0, 10)}); re-run the work order.`, audit);
+  if (head !== changePackage.BASE_REVISION) return deny(`BASE_REVISION ${changePackage.BASE_REVISION.slice(0, 10)} is no longer the repository HEAD (${head.slice(0, 10)}); stale base: run the autopilot, it replays and re-verifies the same patch on HEAD.`, audit);
   const current = await buildChangePackage({ worktree: input.worktree, baseRevision: changePackage.BASE_REVISION, branch: changePackage.BRANCH, workId: order.WORK_ID });
   if (current.status !== "PACKAGED" || current.changePackage.patchSha256 !== changePackage.patchSha256) return deny("The worktree no longer matches the reviewed patch.", audit);
   const branch = acceptedBranchFor(order.WORK_ID);
