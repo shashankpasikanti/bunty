@@ -158,7 +158,7 @@ const tempRoot = () => {
 describe("DEC-042 A: a protected dependency is readable as context and never writable", () => {
   it("1. WORK-EC5's referenced mission contract is a required read-only dependency and reaches the model prompt", async () => {
     const order = fixtureOrderEc5();
-    const index = await buildRepositoryIndex(repoRoot);
+    const index = await buildRepositoryIndex(repoRoot, "HEAD", { allowWorkingTreeFallback: true });
     assert.deepEqual(requiredDependencies(order, index).map((item) => item.path), [CONTRACT]);
     const context = buildContextRecord(index, order, readRepoFile);
     const required = context.REQUIRED_DEPENDENCIES ?? [];
@@ -203,7 +203,7 @@ describe("DEC-042 A: a protected dependency is readable as context and never wri
     for (const path of [".env", ".env.local", "secrets/key.pem", "packages/security/src/auth.ts"]) assert.equal(readAuthority(path).authority, "READ_DENIED", path);
     assert.equal(readAuthority("services/x/src/a.ts", `const key = "sk-or-v1-${"0123456789abcdef".repeat(3)}0123";`).authority, "READ_DENIED", "credential-like content");
     const order = { ...fixtureOrderEc5(), GOAL: "Implement services/self-development/src/phase5/capabilities/mission-lifecycle.ts building on packages/security/src/auth.ts and compatible with config/.env.json." };
-    const index = await buildRepositoryIndex(repoRoot);
+    const index = await buildRepositoryIndex(repoRoot, "HEAD", { allowWorkingTreeFallback: true });
     const context = buildContextRecord(index, order, readRepoFile);
     const auth = (context.REQUIRED_DEPENDENCIES ?? []).find((item) => item.PATH === "packages/security/src/auth.ts");
     assert.equal(auth?.STATUS, "MISSING");
