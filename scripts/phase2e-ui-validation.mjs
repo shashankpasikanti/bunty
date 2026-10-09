@@ -12,7 +12,7 @@ const screenshotDir = join(root, "artifacts", "mission-ux-v2-1", "screenshots");
 const nextBin = join(root, "node_modules", "next", "dist", "bin", "next");
 const goldenCommand =
   "Inspect the selected authorized project. Find one real failing test or reproducible code defect, fix it, run the tests and verify the result. Do not deploy. Do not send external messages. No other project access. No security-policy changes.";
-const opsRoutes = ["/ops", "/ops/runs", "/ops/context", "/ops/rag", "/ops/memory", "/ops/evidence", "/ops/decisions", "/ops/tools", "/ops/approvals", "/ops/backups", "/ops/health", "/ops/settings"];
+const opsRoutes = ["/ops", "/ops/runs", "/ops/context", "/ops/rag", "/ops/memory", "/ops/evidence", "/ops/self-dev", "/ops/decisions", "/ops/tools", "/ops/approvals", "/ops/backups", "/ops/health", "/ops/settings"];
 const checks = [];
 const matrix = [];
 const audit = { surfaces: [], inertFound: [], linksChecked: 0, brokenLinks: [] };

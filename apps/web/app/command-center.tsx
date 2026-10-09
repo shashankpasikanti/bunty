@@ -20,6 +20,8 @@ import {
   MissionTimeline,
   type MissionApiResponse,
 } from "./mission-view";
+import type { SelfDevStatus } from "./api/self-dev-status";
+import { SelfDevPanel } from "./self-dev-view";
 import { statusText, toneForStatus } from "./ui-format";
 
 const sections = [
@@ -29,6 +31,7 @@ const sections = [
   ["knowledge", "Knowledge / RAG", "/ops/rag"],
   ["memory", "Memory", "/ops/memory"],
   ["evidence", "Evidence", "/ops/evidence"],
+  ["self-dev", "Self-Development", "/ops/self-dev"],
   ["decisions", "Decision Intelligence", "/ops/decisions"],
   ["tools", "Tools / MCP", "/ops/tools"],
   ["approvals", "Approvals", "/ops/approvals"],
@@ -40,7 +43,7 @@ const sections = [
 const defaultCommand =
   "Inspect the selected authorized project. Find one real failing test or reproducible code defect, fix it, run the tests and verify the result. Do not deploy. Do not send external messages. No other project access. No security-policy changes.";
 
-export function CommandCenter({ model, initialView = "focus", initialOpsSection }: Readonly<{ model: CommandCenterModel; initialView?: "focus" | "ops"; initialOpsSection?: string }>) {
+export function CommandCenter({ model, initialView = "focus", initialOpsSection, selfDev }: Readonly<{ model: CommandCenterModel; initialView?: "focus" | "ops"; initialOpsSection?: string; selfDev?: SelfDevStatus }>) {
   const [missionResponse, setMissionResponse] = useState<MissionApiResponse | undefined>();
 
   useEffect(() => {
@@ -57,7 +60,7 @@ export function CommandCenter({ model, initialView = "focus", initialOpsSection 
   if (initialView === "focus") {
     return <FocusMode model={model} live={live} records={records} onMissionUpdated={handleMissionUpdated} />;
   }
-  return <OpsView model={model} live={live} records={records} section={initialOpsSection ?? "command"} onMissionUpdated={handleMissionUpdated} />;
+  return <OpsView model={model} live={live} records={records} section={initialOpsSection ?? "command"} onMissionUpdated={handleMissionUpdated} {...(selfDev ? { selfDev } : {})} />;
 }
 
 function OpsView({
@@ -66,12 +69,14 @@ function OpsView({
   records,
   section,
   onMissionUpdated,
+  selfDev,
 }: Readonly<{
   model: CommandCenterModel;
   live: MissionApiResponse | undefined;
   records: readonly RecordDetail[];
   section: string;
   onMissionUpdated: (response: MissionApiResponse) => void;
+  selfDev?: SelfDevStatus;
 }>) {
   const [selectedNodeId, setSelectedNodeId] = useState(model.graph.nodes[0]?.id ?? "");
   const [eventFilter, setEventFilter] = useState("");
@@ -192,6 +197,7 @@ function OpsView({
         {show("knowledge") ? <DashboardTable id="knowledge" title="Knowledge / RAG" table={model.pages.knowledge} records={records} /> : null}
         {show("memory") ? <DashboardTable id="memory" title="Memory" table={model.pages.memory} records={records} /> : null}
         {show("evidence") ? <DashboardTable id="evidence" title="Evidence" table={model.pages.evidence} records={records} initialLimit={8} /> : null}
+        {show("self-dev") && selfDev ? <SelfDevPanel status={selfDev} /> : null}
         {show("decisions") ? <DashboardTable id="decisions" title="Decision Intelligence" table={model.pages.decisions} records={records} /> : null}
         {show("tools") ? <DashboardTable id="tools" title="Tools / MCP" table={model.pages.tools} records={records} /> : null}
         {show("approvals") ? <DashboardTable id="approvals" title="Approval records" table={model.pages.approvals} records={records} /> : null}
