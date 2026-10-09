@@ -509,7 +509,7 @@ describe("p5j DEC-038 checkpoints survive a kill inside commit()", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The recorded history on this machine (read-only): DEC-038 never re-interprets a historical work order.
 // ---------------------------------------------------------------------------------------------------------------------
-const HISTORICAL: Readonly<Record<string, string>> = { "WORK-DAB291F572E0BAF399": "HUMAN_REVIEW_REQUIRED", "WORK-7B438BEC206BE7AF0F": "HUMAN_REVIEW_REQUIRED", "WORK-43ED9B7229270BE4AA": "PROPOSED" };
+const HISTORICAL: Readonly<Record<string, string>> = { "WORK-DAB291F572E0BAF399": "HUMAN_REVIEW_REQUIRED", "WORK-7B438BEC206BE7AF0F": "HUMAN_REVIEW_REQUIRED", "WORK-43ED9B7229270BE4AA": "HUMAN_REVIEW_REQUIRED" };
 const historyPresent = Object.keys(HISTORICAL).every((workId) => existsSync(join(repoRoot, "artifacts", "self-dev", workId, "work-order.json")));
 
 describe("p5j historical work orders", { skip: historyPresent ? false : "the recorded PRJ-BUNTY history is not on this machine" }, () => {
@@ -524,6 +524,7 @@ describe("p5j historical work orders", { skip: historyPresent ? false : "the rec
     const counters = workOrderCounters(readLedger(ledgerPath(repoRoot, "WORK-43ED9B7229270BE4AA" as BuntyId<"WORK">)));
     assert.equal(counters.REPAIR_COUNT, 1, "WORK-43ED: no fake repair count");
     assert.equal(counters.ENVIRONMENT_RECOVERY_COUNT, 1, "WORK-43ED: one host-suspend recovery, 0 model calls");
+    assert.equal((readWorkOrderEvidence(repoRoot, "WORK-43ED9B7229270BE4AA") as { haltCode: string | null }).haltCode, "STALE_BASE_REPLAY_FAILED", "WORK-43ED: the DEC-037 replay at the moved HEAD failed; the stop is recorded, never re-run");
     assert.notEqual((readWorkOrderEvidence(repoRoot, "WORK-7B438BEC206BE7AF0F") as { haltCode: string | null }).haltCode, "TEST_FAILED", "WORK-7B43 is a harness stop, never a code defect");
   });
 });

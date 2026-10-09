@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectTestSandbox, engineeringProjects } from "../dist/services/engineering-executor/src/index.js";
+import { detectTestSandbox, engineeringProjects, runGit } from "../dist/services/engineering-executor/src/index.js";
 import { buildRepositoryIndex, parseFlags, protectedDependencyClosure } from "../dist/services/self-development/src/index.js";
 import {
   FailurePatternStore,
@@ -21,6 +21,7 @@ import {
   prepareMissionWorkOrder,
   probeParentVerification,
   refuse,
+  replanMission,
   sliceIntegration,
   syncMission,
   verifyParentMission,
@@ -60,10 +61,14 @@ function usage() {
   node scripts/bunty.mjs verify --mission MSN-...                  parent-level verification of a sliced mission (DEC-033) at HEAD
   node scripts/bunty.mjs complete --as USR-... --mission MSN-...   human completion (every work order ACCEPTED)
   node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]
+  node scripts/bunty.mjs replan --as USR-... --mission MSN-... --reason "..."
+      re-plan a BLOCKED sliced mission whose slice work order halted IMPLEMENTATION_REPAIR_REQUIRED (DEC-040): the work order
+      is superseded as history, the slice is unlinked for a fresh work order at the current HEAD; mission, slice, acceptance
+      criteria, scope grant and approval are kept; nothing is run, approved or merged. Then run autopilot again.
   node scripts/bunty.mjs incidents backfill    load the committed incident seed and failure patterns (idempotent)
   node scripts/bunty.mjs incidents list
 
-Approve, complete and cancel require BUNTY_AUTH_MODE=development and a human --as USR-<ID>.`);
+Approve, complete, cancel and replan require BUNTY_AUTH_MODE=development and a human --as USR-<ID>.`);
 }
 
 function capabilityOf(id) {
@@ -258,6 +263,14 @@ async function verify() {
   print(verifyParentMission(context, flags.mission, await probeParentVerification({ root, project, sandbox, mission: current.mission })));
 }
 
+async function replan() {
+  const current = missionStatus(context);
+  const runtimeId = current.kind === "RESUMED" ? current.mission.RUNTIME_PROJECT_ID : undefined;
+  const project = engineeringProjects(root).find((item) => item.id === runtimeId);
+  const head = project ? await runGit(["rev-parse", "--verify", "HEAD^{commit}"], project.repository) : undefined;
+  print(replanMission(context, flags.mission, actor(), flags.reason ?? "", { head: head?.exitCode === 0 ? head.stdout.trim() : "", ...(process.env.BUNTY_ENVIRONMENT_ID ? { environmentId: process.env.BUNTY_ENVIRONMENT_ID } : {}) }));
+}
+
 const commands = {
   continue: () => print(continueMission(context)),
   status: () => print(missionStatus(context)),
@@ -268,6 +281,7 @@ const commands = {
   link: async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) })),
   complete: () => print(completeMission(context, currentMissionId(), actor())),
   cancel: () => print(cancelMission(context, flags.mission, actor(), flags.reason ?? "")),
+  replan,
   incidents,
   autopilot,
   decide,

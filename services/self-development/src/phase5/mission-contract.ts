@@ -76,7 +76,26 @@ export interface HarnessRetriedWork {
   readonly DECISION: "DEC-035";
 }
 
-export type SupersededWork = ContractSupersededWork | HarnessRetriedWork;
+/**
+ * DEC-040: a slice work order whose candidate failed a concrete check (IMPLEMENTATION_REPAIR_REQUIRED), replaced after a
+ * human REPLAN decision by a fresh work order for the same slice at the current HEAD. It stays a historical failure.
+ */
+export interface ImplementationReplannedWork {
+  readonly WORK_ID: BuntyId<"WORK">;
+  readonly STATUS: "HUMAN_REVIEW_REQUIRED";
+  readonly HALT: string;
+  readonly DISPOSITION: "IMPLEMENTATION_REPAIR_REQUIRED";
+  readonly REASON: string;
+  readonly MODEL_CALLS: number;
+  readonly COST_USD: number;
+  readonly SLICE_ID: BuntyId<"SLC">;
+  readonly INCIDENT_ID: BuntyId<"INC">;
+  readonly REPLANNED_BY: BuntyId<"USR">;
+  readonly REPLANNED_AT_HEAD: string;
+  readonly DECISION: "DEC-040";
+}
+
+export type SupersededWork = ContractSupersededWork | HarnessRetriedWork | ImplementationReplannedWork;
 
 /** Environment recoveries allowed per work order before a human must decide (DEC-036). */
 export const MAX_MISSION_ENVIRONMENT_RECOVERIES = 2;
@@ -353,6 +372,10 @@ export function slicePlanIssues(mission: Mission): string[] {
       if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || !/^[A-Z][A-Z_]+$/.test(item.HALT ?? "") || !Number.isInteger(item.MODEL_CALLS) || item.MODEL_CALLS < 0 || !(item.COST_USD >= 0)) issues.push(`Retried ${item.WORK_ID} must stay a historical HUMAN_REVIEW_REQUIRED failure with its recorded halt, model calls and cost.`);
       if (!slices.some((slice) => slice.SLICE_ID === item.SLICE_ID)) issues.push(`Retried ${item.WORK_ID} names a slice outside the plan.`);
       if (!idOf(item.INCIDENT_ID, "INC") || !/^REM-HARNESS-\d{3}$/.test(item.REMEDIATION_ID ?? "") || !idOf(item.RETRIED_BY, "USR")) issues.push(`Retried ${item.WORK_ID} needs its incident, a registered harness remediation and the human who decided the retry.`);
+    } else if (item.DECISION === "DEC-040") {
+      if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.DISPOSITION !== "IMPLEMENTATION_REPAIR_REQUIRED" || !/^[A-Z][A-Z_]+$/.test(item.HALT ?? "") || !Number.isInteger(item.MODEL_CALLS) || item.MODEL_CALLS < 0 || !(item.COST_USD >= 0)) issues.push(`Replanned ${item.WORK_ID} must stay a historical IMPLEMENTATION_REPAIR_REQUIRED failure with its recorded halt, model calls and cost.`);
+      if (!slices.some((slice) => slice.SLICE_ID === item.SLICE_ID)) issues.push(`Replanned ${item.WORK_ID} names a slice outside the plan.`);
+      if (!idOf(item.INCIDENT_ID, "INC") || !idOf(item.REPLANNED_BY, "USR") || !/^[0-9a-f]{40}$/.test(item.REPLANNED_AT_HEAD ?? "") || !(item.REASON ?? "").trim()) issues.push(`Replanned ${item.WORK_ID} needs its incident, the deciding human, a reason and the HEAD it was replanned at.`);
     } else if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.HALT !== "ACCEPTANCE_CONTRACT_REFUSED" || item.MODEL_CALLS !== 0 || item.DECISION !== "DEC-033") issues.push(`Superseded ${item.WORK_ID} must stay a historical ACCEPTANCE_CONTRACT_REFUSED failure with 0 model calls.`);
   }
   const retried = (plan.SUPERSEDED_WORK ?? []).filter((item): item is HarnessRetriedWork => item.DECISION === "DEC-035");
@@ -445,6 +468,35 @@ export function retrySliceAfterHarnessDefect(mission: Mission, retried: HarnessR
     STATUS: context.anySliceAccepted ? "PARTIALLY_VERIFIED" : "APPROVED",
     INCIDENT_IDS: mission.INCIDENT_IDS.includes(retried.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, retried.INCIDENT_ID],
     SLICE_PLAN: { ...plan, SLICES: slices, SUPERSEDED_WORK: [...plan.SUPERSEDED_WORK, retried] },
+    NEXT_ACTION: context.nextAction,
+  };
+}
+
+/**
+ * DEC-040 REPLAN: an exit from BLOCKED that keeps the approval when the blocked slice work order failed a concrete check
+ * (IMPLEMENTATION_REPAIR_REQUIRED). Human approval, SCOPE_HASH, SCOPE_GRANT, acceptance criteria and the slice plan are
+ * kept; the work order is superseded, never rewritten, and the slice is unlinked so a fresh work order is planned at HEAD.
+ */
+export function replanSliceAfterImplementationFailure(mission: Mission, replanned: ImplementationReplannedWork, context: { readonly actor: string | undefined; readonly anySliceAccepted: boolean; readonly nextAction: string }): Mission {
+  if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can be replanned (mission is ${mission.STATUS}).`);
+  if (!idOf(context.actor, "USR") || replanned.REPLANNED_BY !== context.actor) throw new Error("A replan requires the deciding human USR identity.");
+  if (!replanned.REASON.trim()) throw new Error("A replan requires a reason.");
+  const plan = mission.SLICE_PLAN;
+  if (!plan) throw new Error(`Mission ${mission.MISSION_ID} has no slice plan; only a sliced mission can replan a slice.`);
+  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it cannot keep its approval.`);
+  const slice = plan.SLICES.find((item) => item.SLICE_ID === replanned.SLICE_ID);
+  if (!slice || slice.WORK_ID !== replanned.WORK_ID) throw new Error(`${replanned.WORK_ID} is not the work order of slice ${replanned.SLICE_ID}.`);
+  if (plan.SLICES.some((item) => item.INDEX > slice.INDEX && item.WORK_ID !== undefined)) throw new Error(`A later slice is already linked; ${replanned.SLICE_ID} cannot be replanned.`);
+  const slices = plan.SLICES.map((item) => {
+    if (item.SLICE_ID !== slice.SLICE_ID) return item;
+    const { WORK_ID: _replaced, ...unlinked } = item;
+    return unlinked;
+  });
+  return {
+    ...mission,
+    STATUS: context.anySliceAccepted ? "PARTIALLY_VERIFIED" : "APPROVED",
+    INCIDENT_IDS: mission.INCIDENT_IDS.includes(replanned.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, replanned.INCIDENT_ID],
+    SLICE_PLAN: { ...plan, SLICES: slices, SUPERSEDED_WORK: [...plan.SUPERSEDED_WORK, replanned] },
     NEXT_ACTION: context.nextAction,
   };
 }
