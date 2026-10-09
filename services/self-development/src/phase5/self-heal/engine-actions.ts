@@ -123,6 +123,7 @@ export function createSelfHealEnvironment(options: SelfHealEnvironmentOptions): 
         const entries = readLedger(ledgerPath(root, workId as BuntyId<"WORK">));
         const halted = entries.filter((entry) => entry.event === "HALTED").at(-1)?.data as { code?: string; disposition?: string; reason?: string } | undefined;
         const focused = entries.filter((entry) => entry.event === "FOCUSED_TEST_RUN").at(-1)?.data as { failures?: FocusedFailure[] } | undefined;
+        const resourceBlock = entries.filter((entry) => entry.event === "ENVIRONMENT_RESOURCE_BLOCKED").at(-1)?.data as { stage?: unknown; issues?: unknown } | undefined;
         work = {
           workId,
           sliceId: evidence.order.SLICE?.SLICE_ID ?? null,
@@ -133,6 +134,7 @@ export function createSelfHealEnvironment(options: SelfHealEnvironmentOptions): 
           focusedFailures: (focused?.failures ?? []).map((item) => ({ kind: item.kind, title: item.title, ...(item.expected !== undefined ? { expected: item.expected } : {}), ...(item.actual !== undefined ? { actual: item.actual } : {}) })),
           scope: [...evidence.order.ALLOWED_SCOPE],
           pendingModelCalls: pendingModelCalls(entries).length,
+          resourceBlock: typeof resourceBlock?.stage === "string" && Array.isArray(resourceBlock.issues) ? { stage: resourceBlock.stage, issues: resourceBlock.issues.map(String) } : null,
         };
       }
     }
@@ -142,7 +144,7 @@ export function createSelfHealEnvironment(options: SelfHealEnvironmentOptions): 
       replan = "reason" in eligible ? { eligible: false, reason: eligible.reason } : { eligible: true, reason: null };
     }
     let resources: GatheredEvidence["resources"];
-    if (result.outcome === "ENVIRONMENT_BLOCKED") {
+    if (result.outcome === "ENVIRONMENT_BLOCKED" || work?.haltCode === "ENVIRONMENT_RESOURCE_BLOCKED") {
       const preflight = evaluateResources(await readResources(root), resourceThresholds(process.env), "SELF_HEAL");
       resources = { ok: preflight.status === "OK", issues: preflight.issues };
     }

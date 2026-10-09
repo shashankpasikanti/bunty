@@ -14,6 +14,7 @@ export const MAX_ENVIRONMENT_RECOVERIES = MAX_MISSION_ENVIRONMENT_RECOVERIES;
 
 interface Entry {
   readonly event: string;
+  readonly ids?: Readonly<Record<string, unknown>>;
   readonly data: unknown;
 }
 
@@ -69,6 +70,36 @@ export function environmentHaltCode(entries: readonly Entry[]): string | null {
   return ["ENVIRONMENT_RECOVERY_EXHAUSTED", "VERIFICATION_RUN_LIMIT"].includes(halted.code) ? halted.code : null;
 }
 
+const STAGE_4_RESOURCE_HALT = "ENVIRONMENT_RESOURCE_BLOCKED before the full regression";
+/** Any of these after the patch means verification did run or the candidate moved on, so the halt is not a clean resource stop. */
+const AFTER_PATCH_CONFLICTS = ["VERIFIED", "REVIEWED", "PROPOSED", "PATCH_REFUSED", "PATCH_CREATED", "CANDIDATE_PRESERVED", "ENVIRONMENT_RECOVERY_STARTED", "STALE_BASE_REPLAY_STARTED", "REVERIFY_REFUSED", "REPAIR_AUTHORIZED", "REPAIR_REFUSED"];
+
+/**
+ * DEC-043 R1. The engine's first verification of a packaged patch stopped at the STAGE_4 resource preflight writes a
+ * HALTED entry without a code (orchestrator, frozen), so the full regression never ran. This reads that stop from the
+ * ledger alone: true when, after the last PATCH_CREATED, a measured STAGE_4 preflight was blocked, the engine recorded
+ * ENVIRONMENT_RESOURCE_BLOCKED at STAGE_4 and then halted that same patch, in that order, with nothing else recorded for
+ * the patch. false when the ledger does not describe a STAGE_4 resource halt at all; a reason when it claims one but the
+ * evidence conflicts (fail closed).
+ */
+function stage4ResourceHalt(entries: readonly Entry[], patchIndex: number, patchId: string): boolean | string {
+  const after = entries.slice(patchIndex + 1).map((entry, offset) => ({ entry, index: patchIndex + 1 + offset }));
+  const haltedAt = entries.map((entry) => entry.event).lastIndexOf("HALTED");
+  const halted = haltedAt > patchIndex ? (entries[haltedAt]!.data as { reason?: unknown; code?: unknown; disposition?: unknown }) : undefined;
+  if (typeof halted?.reason !== "string" || !halted.reason.startsWith(STAGE_4_RESOURCE_HALT)) return false;
+  if (halted.code !== undefined || halted.disposition !== undefined) return `the STAGE_4 resource halt carries an unexpected code or disposition; it is not re-verified.`;
+  if (entries[haltedAt]!.ids?.PATCH_ID !== patchId) return `the STAGE_4 resource halt names ${String(entries[haltedAt]!.ids?.PATCH_ID ?? "no patch")}, not ${patchId}; the evidence conflicts.`;
+  const conflict = after.find(({ entry }) => AFTER_PATCH_CONFLICTS.includes(entry.event));
+  if (conflict) return `${conflict.entry.event} is recorded after ${patchId}, so its STAGE_4 resource halt is not a clean stop; the evidence conflicts.`;
+  const stage4 = (event: string, status?: string) =>
+    after.find(({ entry }) => entry.event === event && (entry.data as { stage?: unknown }).stage === "STAGE_4" && (status === undefined || (entry.data as { status?: unknown }).status === status))?.index ?? -1;
+  const preflightAt = stage4("RESOURCE_PREFLIGHT", "ENVIRONMENT_RESOURCE_BLOCKED");
+  const blockedAt = stage4("ENVIRONMENT_RESOURCE_BLOCKED");
+  if (preflightAt === -1 || blockedAt === -1) return `the STAGE_4 resource halt of ${patchId} has no measured blocked STAGE_4 preflight in the ledger; the evidence is insufficient.`;
+  if (!(preflightAt < blockedAt && blockedAt < haltedAt)) return `the STAGE_4 preflight, block and halt of ${patchId} are out of order; the evidence conflicts.`;
+  return true;
+}
+
 export interface PreservedCandidate {
   readonly changePackage: ChangePackage;
   readonly runId: BuntyId<"RUN">;
@@ -101,6 +132,9 @@ export function preservedCandidateFor(input: { readonly workId: string; readonly
   const engineCode = environmentHaltCode(entries);
   if (engineCode && isEnvironmentInterruption(engineCode)) return { ...base, code: engineCode };
   if (engineCode) return { reason: `${workId} stopped at ${engineCode}; a human decides how to continue.` };
+  const resourceHalt = stage4ResourceHalt(entries, patchIndex, changePackage.PATCH_ID);
+  if (resourceHalt === true) return { ...base, code: "VERIFICATION_NOT_RUN" };
+  if (resourceHalt !== false) return { reason: `${workId}: ${resourceHalt}` };
   const remediation = input.remediations.find((item) => item.ACTION === "REVERIFY_PRESERVED_CANDIDATE" && item.WORK_IDS.includes(workId));
   if (!remediation) return { reason: `${workId} did not stop on an environment interruption, and no registered remediation names it.` };
   if (remediation.PATCH_ID !== changePackage.PATCH_ID) return { reason: `${remediation.REMEDIATION_ID} names ${remediation.PATCH_ID ?? "no patch"}, not ${changePackage.PATCH_ID}.` };

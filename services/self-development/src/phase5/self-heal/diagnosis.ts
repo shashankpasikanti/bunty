@@ -28,6 +28,8 @@ export interface WorkFacts {
   readonly scope: readonly string[];
   /** Model requests with no recorded response (MODEL_CALL_OUTCOME_UNKNOWN). */
   readonly pendingModelCalls: number;
+  /** The engine's own ENVIRONMENT_RESOURCE_BLOCKED ledger entry for this work order: a recorded measurement. */
+  readonly resourceBlock?: { readonly stage: string; readonly issues: readonly string[] } | null;
 }
 
 export interface MissionFacts {
@@ -211,6 +213,18 @@ export function diagnose(input: DiagnosisInput): Diagnosis {
   if (incidentClass === "PROVIDER_FAILURE") {
     const credential = input.incident?.CLASS === "AUTH_FAILURE";
     return result({ ROOT_CAUSE_CLASS: "PROVIDER_FAILURE", ROOT_CAUSE_STATUS: "PROVEN", ROOT_CAUSE: credential ? "The model provider refused the credential; a new credential is a human decision." : `The model provider failed (${code}); the candidate code is not at fault.`, SAFE_AUTO_FIX: credential ? "NONE" : "WAIT_FOR_PROVIDER" });
+  }
+
+  // Durable work failure evidence (DEC-043 R1): a work order the engine halted on its own measured resource block is a
+  // RESOURCE_BLOCK whether or not an incident record exists. A human decision the autopilot recorded is never overridden,
+  // and an incident of another class keeps the remaining precedence.
+  if (haltCode === "ENVIRONMENT_RESOURCE_BLOCKED" && work && input.gate !== "HUMAN_DECISION" && (incidentClass === null || incidentClass === "RESOURCE_BLOCK")) {
+    const recorded = work.resourceBlock ? `${work.workId} was halted by its own measured resource preflight (${work.resourceBlock.stage}: ${work.resourceBlock.issues.join("; ")})` : null;
+    if (recorded) evidence.push(`RESOURCE_HALT: ${work.resourceBlock!.stage} ${work.resourceBlock!.issues.join("; ")}`);
+    if (input.resources && !input.resources.ok) return result({ ROOT_CAUSE_CLASS: "RESOURCE_BLOCK", ROOT_CAUSE_STATUS: recorded ? "PROVEN" : "LIKELY", ROOT_CAUSE: `${recorded ?? `${work.workId} halted with ENVIRONMENT_RESOURCE_BLOCKED`}; resources are still below the thresholds: ${input.resources.issues.join("; ")}.`, SAFE_AUTO_FIX: "WAIT_FOR_RESOURCES" });
+    if (input.resources?.ok && recorded) return result({ ROOT_CAUSE_CLASS: "RESOURCE_BLOCK", ROOT_CAUSE_STATUS: "PROVEN", ROOT_CAUSE: `${recorded}; resources are sufficient again, so the engine re-verifies the same preserved patch (ENVIRONMENT_RECOVERY) with no model call.`, SAFE_AUTO_FIX: "ENGINE_RECOVERY" });
+    if (!recorded) return result({ ROOT_CAUSE_CLASS: "RESOURCE_BLOCK", ROOT_CAUSE_STATUS: "LIKELY", ROOT_CAUSE: `${work.workId} halted with ENVIRONMENT_RESOURCE_BLOCKED but its ledger holds no resource measurement; nothing is resumed on that alone.`, SAFE_AUTO_FIX: input.resources ? "NONE" : "WAIT_FOR_RESOURCES" });
+    return result({ ROOT_CAUSE_CLASS: "RESOURCE_BLOCK", ROOT_CAUSE_STATUS: "PROVEN", ROOT_CAUSE: `${recorded}; current resources were not measured.`, SAFE_AUTO_FIX: "WAIT_FOR_RESOURCES" });
   }
 
   const applicable = input.patterns.find(
