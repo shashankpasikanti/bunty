@@ -19,3 +19,5 @@ export * from "./baseline-attestation.js";
 export * from "./validation-plan.js";
 export * from "./test-identity.js";
 export * from "./acceptance-evidence.js";
+export * from "./workspace-janitor.js";
+export * from "./certification.js";

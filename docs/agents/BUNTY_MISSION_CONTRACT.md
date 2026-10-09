@@ -55,7 +55,13 @@ stateDiagram-v2
   REVIEW --> BLOCKED
   HUMAN_APPROVAL --> BLOCKED
   BLOCKED --> PLANNED
+  BLOCKED --> APPROVED
+  BLOCKED --> VERIFYING
   BLOCKED --> CANCELLED
+  RUNNING --> CANCELLED
+  VERIFYING --> CANCELLED
+  REVIEW --> CANCELLED
+  HUMAN_APPROVAL --> CANCELLED
   RUNNING --> FAILED
   VERIFYING --> FAILED
   REVIEW --> FAILED
@@ -73,7 +79,11 @@ stateDiagram-v2
 - `VERIFYING`: staged verification of every Work Order (TARGETED, SUBSYSTEM, FULL_REGRESSION).
 - `REVIEW`: independent review and security gates pass.
 - `HUMAN_APPROVAL` to `COMPLETE`: a human approval record exists, and NO_FALSE_DONE holds (DEC-025): every acceptance criterion has evidence at the required verification level.
-- `BLOCKED`: a gate cannot pass without outside input. Always records the blocker and `NEXT_ACTION`. Returns to `PLANNED`, never directly to `RUNNING`.
+- `BLOCKED`: a gate cannot pass without outside input. Always records the blocker and `NEXT_ACTION`. Returns to `PLANNED`, never directly to `RUNNING`. The `NEXT_ACTION` names a real command (DEC-041), and these human commands are the dedicated exits:
+  - `node scripts/bunty.mjs replan --as USR-... --mission MSN-... --reason "..."` when the stopped work order recorded why it stopped (a halt, a refusal, an invalid proposal or a human REJECT) and was not a security event. The work order is superseded as history, a fresh one is planned at the current HEAD, and the mission returns to `APPROVED` (or `PARTIALLY_VERIFIED` for a later slice) with its approval, scope and criteria kept (DEC-040, DEC-041).
+  - `node scripts/bunty.mjs verify --as USR-... --mission MSN-...` after a FAILED parent verification: re-verification at the current HEAD (back to `VERIFYING`).
+  - `node scripts/bunty.mjs cancel --as USR-... --mission MSN-...`, the only exit after secret content or a protected-boundary stop.
+- `CANCELLED` is also reachable from `RUNNING`, `PARTIALLY_VERIFIED`, `VERIFYING`, `REVIEW` and `HUMAN_APPROVAL`, but not while a live run lock or the project lease is held by another process.
 - `FAILED`: a budget is exhausted or anti-thrashing stops it. An incident is mandatory.
 - `CANCELLED`: by a human, with a reason.
 - Terminal states are final. Retrying failed work creates a new mission that references the old one; history is never rewritten.
@@ -101,7 +111,7 @@ A work order holds at most 6 behavioural acceptance criteria, the bounded-missio
 
 - **Shape.** The mission becomes k = ceil(n / 6) ordered slices, at most 4, of contiguous, balanced criteria in canonical AC order. Earlier slices take the remainder, so 10 criteria give 5 and 5. Wording and IDs are copied verbatim, and each criterion appears in exactly one slice.
 - **Identity.** Each slice has a stable `SLC-...` ID derived from the mission, its scope hash, the acceptance spec and its criteria. It is shown as `SLICE-01`, `SLICE-02`.
-- **Files and dependencies.** Every slice owns the same deliverable files: slice 1 creates them and later slices modify them. Each later slice depends on the previous slice being ACCEPTED, and on that slice's accepted commit being merged into HEAD by a human. BUNTY never merges.
+- **Files and dependencies.** Every slice owns the same deliverable files: slice 1 creates them and later slices modify them. Each later slice depends on the previous slice being ACCEPTED, and on that slice's accepted commit being merged into HEAD by a human with `node scripts/bunty.mjs merge --as USR-... --work WORK-...`. BUNTY never merges on its own; a human-requested merge is executed deterministically (fast-forward when possible, otherwise one `--no-ff` merge commit; a conflict is aborted and handed back; DEC-041).
 - **Provenance and scope.** A slice work order carries MISSION_ID, CAPABILITY_ID, BACKLOG_ID, SCOPE_HASH and a `SLICE` block (SLICE_ID, PARENT_MISSION_ID, INDEX, COUNT, DEPENDS_ON, INHERITED_ACCEPTANCE_IDS). Slicing never widens the approved scope.
 - **Inherited evidence.** A later slice declares the IDs accepted by earlier slices. Tests carrying those IDs are allowed in its changed test file only if they are byte-identical to the base revision. The slice's own IDs still need new, passing, bound tests.
 - **Gates.** The dependency is checked at prepare, at `self-dev plan`, at link and at run, before any model call.
@@ -118,3 +128,18 @@ A work order holds at most 6 behavioural acceptance criteria, the bounded-missio
 - A FAIL blocks the mission with an incident. NO_FALSE_DONE is unchanged.
 
 A linked work order refused for exceeding the limit before any model call is recorded as superseded in the slice plan, with an incident linked to DEC-033. It stays a historical failure: never retried, never counted as ACCEPTED.
+
+## Recovery sources and their priority (DEC-041)
+
+After a crash, a restart or a disagreement, BUNTY reconstructs state from these sources, in this order:
+
+1. **Hash-chained ledgers**: the work-order `ledger.jsonl`, `missions.jsonl`, `autopilot.jsonl`, the incident ledger and the attestation ledger. An entry is committed once its line is complete and flushed. A torn final line left by a crash is not part of the ledger: its owner moves it to `<ledger>.torn-<seq>` (never deleted) and a `STATE_CORRUPTION_RECOVERED` incident is recorded. Any other unreadable line or a broken chain is `STATE_CORRUPTION`, a stop for a human, never a crash.
+2. **Git objects and refs**: accepted commits, `bunty/accepted/<WORK_ID>` branches and the history of HEAD. A recorded accepted commit must exist and its branch must point at it; a recorded human merge must be in the history of HEAD.
+3. **Derived JSON**: `mission-state.json`, `checkpoint.json`, `work-order.json`, `proposal.json`. Each is written atomically (unique temp file, fsync, rename) and must match its ledger head; a file exactly one entry behind is restored from the ledger.
+4. **Views**: `.bunty/` in the project and `artifacts/portfolio/`. They are rewritten from the ledgers when a run ends and are never trusted over them; a stale view is reported as `DERIVED_STATE_STALE`.
+
+A disagreement between sources of ranks 1 to 3 is `STATE_DIVERGENCE`: the autopilot stops before any action and names the evidence. Nothing is guessed.
+
+**Concurrency.** One controller per project holds `artifacts/phase5/<PRJ>/autopilot/controller.lease` (the autopilot and every mutating `bunty` command). A second process gets `WAITING` and changes nothing. A lease is taken over only when its holder is provably gone on this host (dead pid, or a pid reused by another process); a lease from another host or an unreadable lease is `LEASE_UNVERIFIABLE`, released only by a human with `node scripts/bunty.mjs maintenance --apply --break-lease --as USR-...`. The run lock of a work order follows the same rule.
+
+**Model calls.** `MODEL_REQUEST_SENT` is flushed before a request leaves the process and `MODEL_RESPONSE_RECEIVED` after the provider answers or fails. A sent request without a response is `MODEL_CALL_OUTCOME_UNKNOWN`: a human decides (replan or cancel), and the request is never re-sent automatically.

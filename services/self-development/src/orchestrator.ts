@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
@@ -32,6 +33,7 @@ import { buildChangePackage, verifyPatchIntegrity, type ChangePackage } from "./
 import { reviewChange, type ChangeReview } from "./change-review.js";
 import { buildContextRecord, executorGoalFor, type ContextRecord } from "./context-builder.js";
 import { recordModelUsage, routeTask, type ModelUsageRecord, type RouteDecision } from "./model-router.js";
+import { LedgerMarkedModelAdapter } from "./model-call-ledger.js";
 import { PathEnforcingModelAdapter, checkApprovedChangeSet, type PathViolation, type RejectedProposal } from "./path-enforcement.js";
 import { checkChangeBoundary, collectWorktreeChanges, protectedDependencyClosure, type BoundaryResult } from "./protected-boundary.js";
 import { buildRepositoryIndex, readRevisionFiles, writeRepositoryIndex } from "./repo-index.js";
@@ -40,6 +42,7 @@ import { ScopeAuthorizationError, resolveScopeGrant, type ScopeGrant } from "./s
 import { verifyChangePackage, type StagedVerification, type VerificationResult } from "./verification.js";
 import { readyWorkOrder, reopenForStaleBaseReplay, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
 import { MAX_STALE_BASE_REPLAYS, analyzeStaleBase, replayCandidate, type StaleBaseAnalysis } from "./stale-base.js";
+import { writeFileAtomicSync } from "./atomic-file.js";
 
 export interface RunWorkOrderOptions {
   readonly root: string;
@@ -278,7 +281,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   }
   if (stale) {
     const archived = join(root, "artifacts", "self-dev", order.WORK_ID, `proposal.${stale.proposal.changePackage.PATCH_ID}.${stale.analysis.base.slice(0, 12)}.json`);
-    if (!existsSync(archived)) writeFileSync(archived, readFileSync(proposalPath(root, order.WORK_ID), "utf8"), "utf8");
+    if (!existsSync(archived)) writeFileAtomicSync(archived, readFileSync(proposalPath(root, order.WORK_ID), "utf8"));
     ledger.append("STALE_BASE_REPLAY_STARTED", { WORK_ID: order.WORK_ID, PATCH_ID: stale.proposal.changePackage.PATCH_ID }, { baseRevision: stale.analysis.base, head: stale.analysis.head, archivedProposal: archived, counters, modelCalls: 0 });
     order = reopenForStaleBaseReplay(order);
   }
@@ -370,8 +373,9 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const proposal: WorkOrderProposal = { order, projectRepository: project.repository, worktree, implementer, tenantId, changePackage, review, verification, patchPath: changePackage.patchPath ?? "" };
     const path = proposalPath(root, order.WORK_ID);
     mkdirSync(join(root, "artifacts", "self-dev", order.WORK_ID), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`, "utf8");
-    ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path });
+    const proposalJson = `${JSON.stringify(proposal, null, 2)}\n`;
+    writeFileAtomicSync(path, proposalJson);
+    ledger.append("PROPOSED", { WORK_ID: order.WORK_ID, PATCH_ID: changePackage.PATCH_ID, REVIEW_ID: review.REVIEW_ID }, { awaiting: "human APPROVE or REJECT", proposal: path, proposalSha256: createHash("sha256").update(proposalJson).digest("hex") });
     attempts = recordAttempt(attempts, { executorOutcome: "VERIFIED", patchSha256: changePackage.patchSha256, changedLines: changedLinesOf(patch), failureSignatures: [], rootCause: "review PASS", boundaryDenied: false, modelCalls: spent.modelCalls, executorRetries: spent.executorRetries });
     return { stop: finish({ ...latest, revision: index.revision, context, proposalPath: path, stopReason: "PROPOSED: awaiting a human decision" }) };
   };
@@ -464,7 +468,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const repairOf = repairCandidate;
     repairCandidate = undefined;
     const model = modelForAttempt();
-    const guard = model ? new PathEnforcingModelAdapter(model, order, closure, grant) : undefined;
+    const guard = model ? new PathEnforcingModelAdapter(new LedgerMarkedModelAdapter(model, ledger, { WORK_ID: order.WORK_ID }, { runId, attempt: attemptNumber }), order, closure, grant) : undefined;
     ledger.append("EXECUTOR_STARTED", { WORK_ID: order.WORK_ID }, { runId, attempt: attemptNumber, maxModelCalls: Math.max(1, limits.maxModelCalls - usedCalls) });
     const result = await runEngineeringMission(
       {
@@ -497,8 +501,10 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       continue;
     }
 
+    const lastResponse = readLedger(ledger.path).filter((entry) => entry.event === "MODEL_RESPONSE_RECEIVED" && (entry.data as { runId?: string }).runId === runId).at(-1)?.data as { outcome?: string; error?: string } | undefined;
+    const providerError = lastResponse?.outcome === "ERROR" ? (lastResponse.error ?? "") : undefined;
     if (!worktree || !result.workspace || result.workspace.sourceCommit !== index.revision) {
-      attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result)) });
+      attempts = recordAttempt(attempts, { executorOutcome: "REQUIRES_REVIEW", changedLines: "", failureSignatures: signaturesOf([{ name: `no isolated change: ${result.outcome}` }]), rootCause: `${result.outcome}: ${result.problemFound}`, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result, undefined, providerError)) });
       continue;
     }
 
@@ -522,7 +528,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     const packaged = await buildChangePackage({ worktree, baseRevision: index.revision, branch: result.workspace.branch, workId: order.WORK_ID, artifactDir: join(root, "artifacts", "self-dev", order.WORK_ID) });
     if (packaged.status !== "PACKAGED") {
       ledger.append("PATCH_REFUSED", { WORK_ID: order.WORK_ID }, { status: packaged.status, reason: packaged.reason, redactions: packaged.redactions });
-      attempts = recordAttempt(attempts, { executorOutcome: packaged.status === "REJECTED_SECRET_CONTENT" ? "REQUIRES_REVIEW" : result.outcome, changedLines: "", failureSignatures: signaturesOf([{ name: packaged.status }]), rootCause: packaged.reason, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result, packaged)) });
+      attempts = recordAttempt(attempts, { executorOutcome: packaged.status === "REJECTED_SECRET_CONTENT" ? "REQUIRES_REVIEW" : result.outcome, changedLines: "", failureSignatures: signaturesOf([{ name: packaged.status }]), rootCause: packaged.reason, boundaryDenied: false, modelCalls: result.budget.modelCalls, executorRetries: result.budget.retries, ...classified(classifyNoCandidate(result, packaged, providerError)) });
       continue;
     }
     const { changePackage, patch } = packaged;
@@ -568,7 +574,7 @@ export async function decideWorkOrder(input: { readonly root: string; readonly w
   ledger.append(`DECISION_${approval.outcome}`, { WORK_ID: input.workId, PATCH_ID: approval.PATCH_ID, REVIEW_ID: approval.REVIEW_ID, APPROVAL_ID: approval.APPROVAL_ID, ...(approval.COMMIT_ID ? { COMMIT_ID: approval.COMMIT_ID } : {}) }, approval);
   if (approval.outcome === "DENIED") return { approval, order: proposal.order };
   const order = transitionWorkOrder(proposal.order, approval.outcome === "APPROVED" ? "ACCEPTED" : "REJECTED");
-  writeFileSync(join(input.root, "artifacts", "self-dev", input.workId, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`, "utf8");
-  writeFileSync(proposalPath(input.root, input.workId), `${JSON.stringify({ ...proposal, order, approval }, null, 2)}\n`, "utf8");
+  writeFileAtomicSync(join(input.root, "artifacts", "self-dev", input.workId, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
+  writeFileAtomicSync(proposalPath(input.root, input.workId), `${JSON.stringify({ ...proposal, order, approval }, null, 2)}\n`);
   return { approval, order };
 }

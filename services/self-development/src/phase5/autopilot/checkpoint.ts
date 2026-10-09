@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { replaceFileSync } from "../../atomic-file.js";
+import { writeFileAtomicSync } from "../../atomic-file.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { BuntyId } from "../../../../../packages/contracts/src/ids.js";
 import { sanitizeEvidenceContent } from "../../../../../packages/evidence/src/index.js";
-import { AuditLedger, verifyLedger } from "../../audit-ledger.js";
+import { AuditLedger, LedgerCorruptionError, verifyLedger, type LedgerEntry } from "../../audit-ledger.js";
 import { isProjectId } from "../error-intelligence.js";
 import { phase5Dir } from "../incident-registry.js";
 
@@ -197,7 +197,13 @@ export class CheckpointStore {
 
   /** Throws CheckpointError when the ledger is tampered or the checkpoint disagrees with it. */
   load(): AutopilotCheckpoint {
-    const entries = this.ledger.entries();
+    let entries: LedgerEntry[];
+    try {
+      entries = this.ledger.entries();
+    } catch (error) {
+      if (error instanceof LedgerCorruptionError) throw new CheckpointError("CHECKPOINT_TAMPERED", error.message);
+      throw error;
+    }
     const verification = verifyLedger(entries);
     if (!verification.valid) throw new CheckpointError("CHECKPOINT_TAMPERED", `Autopilot ledger failed verification at entry ${verification.brokenAt}: ${verification.reason}.`);
     const last = entries.at(-1);
@@ -236,10 +242,7 @@ export class CheckpointStore {
     assertPortable(next, "The autopilot checkpoint");
     const entry = this.ledger.append(event, next.CURRENT_MISSION ? { MISSION_ID: next.CURRENT_MISSION } : {}, { checkpoint: next, hash: snapshotHash(next) });
     const stored: StoredCheckpoint = { ...next, LEDGER: { entries: entry.seq, head: entry.hash } };
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
-    replaceFileSync(temporary, this.path);
+    writeFileAtomicSync(this.path, `${JSON.stringify(stored, null, 2)}\n`);
     return next;
   }
 }

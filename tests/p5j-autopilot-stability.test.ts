@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname as osHostname, tmpdir } from "node:os";
+import type { ProcessProbe } from "../services/self-development/src/process-identity.js";
 import { join } from "node:path";
 import { draftFromInput, type SelfDevInput } from "../services/self-development/src/cli-input.js";
 import { protectedDependencyClosure, protectedMatch } from "../services/self-development/src/protected-boundary.js";
@@ -355,6 +356,9 @@ function fakeOps(root: string, closure: ReadonlyMap<string, string>, options: { 
 }
 
 const autopilot = (root: string, ops: AutopilotOps) => runAutopilot({ root, projectId: "PRJ-BUNTY", now: () => AT }, ops, { actor: human });
+/** The next process after a crash: the dead process's pid is gone, so its controller lease is provably stale. */
+const PREDECESSOR_DEAD: ProcessProbe = { hostname: osHostname, alive: () => false, startedAt: () => null };
+const restarted = (root: string, ops: AutopilotOps) => runAutopilot({ root, projectId: "PRJ-BUNTY", now: () => AT }, ops, { actor: human, leaseProbe: PREDECESSOR_DEAD });
 /** A process that dies inside ops.run: its autopilot never returns; the test moves on as a fresh process would. */
 const dies = async (root: string, ops: AutopilotOps) => {
   void autopilot(root, ops);
@@ -369,8 +373,9 @@ describe("p5j DEC-038 autopilot: restart, resources, model transport and state c
     await dies(root, ops);
     const workId = workOf(current(root));
     assert.equal(readOrder(root, workId).STATUS, "READY", "the crash left work-order.json behind the ledger");
-    const result = await autopilot(root, ops);
+    const result = await restarted(root, ops);
     assert.equal(result.outcome, "HUMAN_GATE", `${result.messages.join("\n")}\n${result.evidence.join("\n")}`);
+    assert.ok(result.evidence.some((line) => line.startsWith("LEASE_TAKEOVER:")), "the dead controller's lease is taken over, not ignored");
     assert.equal(result.gate, "WORK_ORDER_DECISION", "the human gate stays mandatory");
     assert.deepEqual(calls, ["plan", "run", "reverify"], "no second run, no new work order");
     assert.equal(result.modelCalls, 0, "no model call after the restart");
@@ -387,7 +392,7 @@ describe("p5j DEC-038 autopilot: restart, resources, model transport and state c
     const { root, closure } = await liveLikeRoot();
     const { ops, calls } = fakeOps(root, closure, { firstRun: "DIES_IN_MODEL_CALL" });
     await dies(root, ops);
-    const result = await autopilot(root, ops);
+    const result = await restarted(root, ops);
     assert.equal(result.outcome, "BLOCKED", result.messages.join("\n"));
     assert.ok(result.evidence.includes("FAILURE_CODE: RUN_INTERRUPTED"), result.evidence.join("\n"));
     assert.deepEqual(calls, ["plan", "run"], "no blind model retry");
@@ -431,8 +436,9 @@ describe("p5j DEC-038 autopilot: restart, resources, model transport and state c
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
     try {
       writeFileSync(join(root, "artifacts", "self-dev", workId, "run.lock"), JSON.stringify({ pid: child.pid, startedAt: AT }));
-      const result = await autopilot(root, ops);
+      const result = await restarted(root, ops);
       assert.equal(result.outcome, "WAITING", result.messages.join("\n"));
+      assert.ok(result.messages.some((message) => message.includes(`running in another process (${child.pid})`)), `the wait is for the live run lock: ${result.messages.join("\n")}`);
       assert.deepEqual(calls, ["plan", "run"]);
       assert.equal(readOrder(root, workId).STATUS, "READY", "nothing is recorded against a live run");
     } finally {

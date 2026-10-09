@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { replaceFileSync } from "../../atomic-file.js";
+import { writeFileAtomicSync } from "../../atomic-file.js";
 import { dirname, join, resolve } from "node:path";
 import { isProjectId } from "../error-intelligence.js";
+import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "../human-actions.js";
 import type { AutopilotResult } from "./autopilot.js";
 import { assertPortable, relativizePaths } from "./checkpoint.js";
 import type { FeasibilityVerdict } from "./feasibility.js";
@@ -32,8 +33,7 @@ export interface PortfolioState {
 
 const writeJson = (path: string, value: unknown) => {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
-  replaceFileSync(`${path}.tmp`, path);
+  writeFileAtomicSync(path, `${JSON.stringify(value, null, 2)}\n`);
 };
 
 export class PortfolioStore {
@@ -109,7 +109,7 @@ export function continueExternalProject(input: { buntyRoot: string; projectId: s
   const portfolio = new PortfolioStore(buntyRoot);
   const location = portfolio.locationOf(projectId);
   if (!location) {
-    return { projectId, verdict: "HUMAN_DECISION_REQUIRED", messages: [`I don't know where ${projectId} lives on this machine. Import it first: node scripts/bunty.mjs project import <repo-path>.`], state: null, nextAction: "Human: import the project", exitCode: 2 };
+    return { projectId, verdict: "HUMAN_DECISION_REQUIRED", messages: [`I don't know where ${projectId} lives on this machine. Import it first: node scripts/bunty.mjs project import <repo-path>.`], state: null, nextAction: "Human: node scripts/bunty.mjs project import <repo-path>", exitCode: 2 };
   }
   const store = new ProjectStateStore(location, projectId);
   if (!store.exists()) {
@@ -124,10 +124,10 @@ export function continueExternalProject(input: { buntyRoot: string; projectId: s
     `Deployment: ${state.DEPLOYMENT_STATE}. Verification level: ${state.VERIFICATION_LEVEL}. Completion: ${UNKNOWN} until evidence says otherwise.`,
   ];
   let verdict: FeasibilityVerdict = "POLICY_BLOCKED";
-  let nextAction = `Human: governed execution is enabled only for PRJ-BUNTY. Enabling ${projectId} needs a scope policy and a decision record first.`;
+  let nextAction = `Governed execution is enabled only for PRJ-BUNTY. ${docsDecision("PROJECT_ENABLEMENT", `record a scope policy and a decision enabling ${projectId}`)}`;
   if (!record.IMPORT_CONFIRMED_BY) {
     verdict = "HUMAN_DECISION_REQUIRED";
-    nextAction = `Human: confirm the import of ${projectId} before BUNTY may modify it.`;
+    nextAction = `Human: confirm the import of ${projectId} before BUNTY may modify it: ${humanCommand("PROJECT_IMPORT", { project: projectId, confirm: "", as: HUMAN_PLACEHOLDER })}`;
   }
   messages.push(verdict === "POLICY_BLOCKED" ? `I can't build in ${projectId} yet: governed execution is enabled only for PRJ-BUNTY. Nothing was changed.` : `${projectId} has state but no confirmed import, so nothing runs.`);
   if (state.NEXT_RECOMMENDED_ACTION !== UNKNOWN) messages.push(`The project's own next step: ${state.NEXT_RECOMMENDED_ACTION}`);

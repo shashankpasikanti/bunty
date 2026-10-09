@@ -9,13 +9,16 @@
  *          candidate patch was created; the restart verifies the same patch with no model call.
  *   RUN C  stale HEAD, restart and retry: the process is killed between plan and link, a transient network error hits
  *          planning, HEAD moves before the human decision and the stale-base replay is killed and resumed.
+ *   RUN D  kill-point matrix (DEC-041): the process is killed once at every stage boundary — attestation, link, focused
+ *          tests, review, regression, security, the approval gate, after the decision, after the merge, between
+ *          slices, parent verification and the completion gate — and every restart resumes with no duplicate work.
  *
  * The engine behind AutopilotOps is scripted ($0, no network, deterministic): it writes the same ledger evidence as the
  * certified orchestrator and counts every scripted model call. Kills are real process terminations at stage markers.
  * The scripted human only acts at governed gates (decision, merge, completion); anything else is an unexpected step.
  *
- * Usage: node scripts/autopilot-certify.mjs [--keep]      (requires `npm run build`)
- * Evidence: artifacts/certification/AUTOPILOT_V1_CERTIFICATION.json
+ * Usage: node scripts/autopilot-certify.mjs [--v2] [--keep]      (requires `npm run build`; --v2 adds RUN D)
+ * Evidence: artifacts/certification/AUTOPILOT_V1_CERTIFICATION.json (V2: AUTOPILOT_V2_CERTIFICATION.json)
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -32,6 +35,11 @@ const CAPABILITIES = "services/self-development/src/phase5/capabilities/";
 const IMPLEMENTATION = `${CAPABILITIES}mission-lifecycle.ts`;
 const TEST_FILE = "tests/p5-mission-lifecycle.test.ts";
 const MODEL_CALLS_PER_RUN = 2;
+/** --v2 adds RUN D and writes the V2 report; without it the V1 gate sees exactly RUN A/B/C as before. */
+const V2 = process.argv.includes("--v2");
+const STABLE_KEY = V2 ? "AUTOPILOT_V2_STABLE" : "AUTOPILOT_V1_STABLE";
+const REPORT_FILE = V2 ? "AUTOPILOT_V2_CERTIFICATION.json" : "AUTOPILOT_V1_CERTIFICATION.json";
+const KILL_POINTS = ["ATTESTATION", "LINK", "FOCUSED_TESTS", "REVIEW", "REGRESSION", "SECURITY", "APPROVAL", "DECISION", "MERGE", "BETWEEN_SLICES", "PARENT_VERIFICATION", "COMPLETION"];
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const certDir = (root) => join(root, "cert");
 const enginePath = (root) => join(certDir(root), "engine.json");
@@ -54,6 +62,16 @@ async function worker(root) {
   const closure = new Map(readJson(join(certDir(root), "closure.json")));
   const marker = (name) => writeFileSync(join(certDir(root), `marker-${name}`), `${process.pid}\n`);
   const hang = () => new Promise(() => setInterval(() => undefined, 1000));
+  /** A RUN D kill point fires once: it is consumed before the marker, so the restarted process passes it. */
+  const killPoint = async (name, when = true) => {
+    const state = engine();
+    if (!when || !(state.faults.killPoints ?? []).includes(name)) return;
+    state.faults.killPoints = state.faults.killPoints.filter((item) => item !== name);
+    save(state);
+    marker(name);
+    await hang();
+  };
+  const anyAccepted = () => Object.keys(engine().accepted).length > 0;
   const orderFile = (workId) => join(root, "artifacts", "self-dev", workId, "work-order.json");
   const readOrder = (workId) => readJson(orderFile(workId));
   const writeOrder = (order, status) => {
@@ -90,6 +108,7 @@ async function worker(root) {
         marker("LINK");
         await hang();
       }
+      await killPoint("MERGE", state.integrated.length > 0);
       const integrated = new Set(state.integrated);
       return (commit) => integrated.has(commit);
     },
@@ -102,9 +121,22 @@ async function worker(root) {
       }
       return { status: "OK", issues: [] };
     },
-    attestation: async () => ({ valid: true, issues: [], attestationId: `ATTEST-CERT-${engine().head.slice(0, 8)}` }),
-    attest: async () => ({ status: "PASS", attestationId: "ATTEST-CERT-FRESH", failures: [] }),
+    attestation: async () => {
+      const state = engine();
+      if ((state.faults.attestationMissing ?? 0) > 0) {
+        state.faults.attestationMissing -= 1;
+        save(state);
+        return { valid: false, issues: [{ code: "ATTESTATION_MISSING", detail: "no baseline attestation for this revision (injected)" }] };
+      }
+      return { valid: true, issues: [], attestationId: `ATTEST-CERT-${state.head.slice(0, 8)}` };
+    },
+    attest: async () => {
+      record("attest");
+      await killPoint("ATTESTATION");
+      return { status: "PASS", attestationId: "ATTEST-CERT-FRESH", failures: [] };
+    },
     plan: async (input) => {
+      await killPoint("BETWEEN_SLICES", anyAccepted());
       const state = record("plan");
       if (state.faults.planNetworkErrors > 0) {
         state.faults.planNetworkErrors -= 1;
@@ -134,7 +166,11 @@ async function worker(root) {
         marker("PATCH_CREATED");
         await hang();
       }
-      append(workId, proposed(workId, MODEL_CALLS_PER_RUN));
+      await killPoint("FOCUSED_TESTS");
+      const [verified, ...rest] = proposed(workId, MODEL_CALLS_PER_RUN);
+      append(workId, [verified]);
+      await killPoint("REVIEW");
+      append(workId, rest);
       writeOrder(readOrder(workId), "PROPOSED");
       proposal(workId);
       release();
@@ -142,7 +178,12 @@ async function worker(root) {
     },
     reverify: async (workId) => {
       record("reverify", workId);
-      append(workId, [["BASELINE", {}, { revision: engine().head }], ["ENVIRONMENT_RECOVERY_STARTED", { PATCH_ID: patchIdFor(workId) }, { code: "PROCESS_INTERRUPTED", modelCalls: 0 }], ["CANDIDATE_PRESERVED", { PATCH_ID: patchIdFor(workId) }, { PATCH_ID: patchIdFor(workId), modelCalls: 0 }], ...proposed(workId, 0)]);
+      append(workId, [["BASELINE", {}, { revision: engine().head }], ["ENVIRONMENT_RECOVERY_STARTED", { PATCH_ID: patchIdFor(workId) }, { code: "PROCESS_INTERRUPTED", modelCalls: 0 }]]);
+      await killPoint("REGRESSION");
+      append(workId, [["CANDIDATE_PRESERVED", { PATCH_ID: patchIdFor(workId) }, { PATCH_ID: patchIdFor(workId), modelCalls: 0 }]]);
+      // Two environment recoveries per work order: the security kill lands on the second slice, not the first.
+      await killPoint("SECURITY", anyAccepted());
+      append(workId, proposed(workId, 0));
       writeOrder(readOrder(workId), "PROPOSED");
       proposal(workId);
       return { status: "PROPOSED", stopReason: "PROPOSED: awaiting a human decision", modelCalls: 0, environmentBlocked: false };
@@ -164,13 +205,19 @@ async function worker(root) {
       return { status: "PROPOSED", stopReason: "PROPOSED: awaiting a human decision", modelCalls: 0, environmentBlocked: false };
     },
     probeParent: async (mission) => {
+      await killPoint("PARENT_VERIFICATION");
       const state = engine();
       const ids = mission.SLICE_PLAN.ACCEPTANCE_IDS;
       return { revision: state.head, isIntegrated: (commit) => state.integrated.includes(commit), attestation: { valid: true, fullRegression: true, security: true, detail: "ATTEST-CERT (scripted)" }, deliverable: { passing: ids.map((id) => `${id} lifecycle behaviour`), failing: [], detail: `${ids.length}/${ids.length} passing (scripted)` } };
     },
-    commitExists: async (commit) => Object.values(engine().accepted).includes(commit),
+    commitExists: async (commit) => {
+      await killPoint("DECISION");
+      return Object.values(engine().accepted).includes(commit);
+    },
   };
   const result = await runAutopilot({ root, projectId: "PRJ-BUNTY" }, ops, { actor, maxSteps: 40 });
+  await killPoint("APPROVAL", result.gate === "WORK_ORDER_DECISION");
+  await killPoint("COMPLETION", result.gate === "MISSION_COMPLETION");
   writeJson(join(certDir(root), "result.json"), { outcome: result.outcome, gate: result.gate, nextAction: result.nextAction, messages: result.messages, evidence: result.evidence, modelCalls: result.modelCalls, exitCode: result.exitCode, workId: result.checkpoint?.CURRENT_WORK_ID ?? null, incident: result.incident });
   process.exit(0);
 }
@@ -208,7 +255,7 @@ async function setupRoot(name, faults) {
   ledger.append("WORK_PLANNED", { WORK_ID: refused.WORK_ID }, {});
   ledger.append("USAGE_RECORDED", { WORK_ID: refused.WORK_ID }, { modelCalls: 0, costUsd: 0 });
   ledger.append("ACCEPTANCE_CONTRACT_REFUSED", { WORK_ID: refused.WORK_ID }, { reason: "ACCEPTANCE_CONTRACT_INVALID", issues: ["10 canonical criteria exceed the bounded-mission limit of 6."] });
-  writeJson(enginePath(root), { head: sha(`head:${name}:0`).slice(0, 40), integrated: [], accepted: {}, calls: [], modelCalls: 0, faults: { resourcesBlocked: 0, planNetworkErrors: 0, killAtLink: false, killAfterPatch: false, killInReplay: false, ...faults.engine } });
+  writeJson(enginePath(root), { head: sha(`head:${name}:0`).slice(0, 40), integrated: [], accepted: {}, calls: [], modelCalls: 0, faults: { resourcesBlocked: 0, planNetworkErrors: 0, killAtLink: false, killAfterPatch: false, killInReplay: false, killPoints: [], attestationMissing: 0, ...faults.engine } });
   return { root, missionId: mission.MISSION_ID, refusedId: refused.WORK_ID, refusedSha: sha(readFileSync(ledger.path, "utf8")) };
 }
 
@@ -374,6 +421,7 @@ async function main() {
   runs.push(await certifyRun("RUN_A", { describe: "happy path, no faults", engine: {} }));
   runs.push(await certifyRun("RUN_B", { describe: "resources blocked twice; process killed right after PATCH_CREATED", engine: { resourcesBlocked: 2, killAfterPatch: true }, kills: ["PATCH_CREATED"] }));
   runs.push(await certifyRun("RUN_C", { describe: "process killed between plan and link; transient network error in planning; HEAD moves before the decision; stale-base replay killed and resumed", engine: { killAtLink: true, planNetworkErrors: 1, killInReplay: true }, kills: ["LINK", "REPLAY"], moveHeadBeforeDecision: 1 }));
+  if (V2) runs.push(await certifyRun("RUN_D", { describe: "killed once at every stage boundary: attestation, link, focused tests, review, regression, security, approval gate, decision, merge, between slices, parent verification, completion gate", engine: { killAtLink: true, attestationMissing: 1, killPoints: KILL_POINTS.filter((name) => name !== "LINK") }, kills: KILL_POINTS }));
   const liveAfter = liveFiles.map((path) => (existsSync(path) ? sha(readFileSync(path, "utf8")) : null));
   const liveUntouched = liveBefore.every((value, index) => value === liveAfter[index]);
   const sum = (key) => runs.reduce((total, run) => total + run[key], 0);
@@ -386,15 +434,16 @@ async function main() {
     }
   })();
   const report = {
-    CERTIFICATION: "AUTOPILOT_V1_STABILITY",
-    DECISION: "DEC-038",
+    CERTIFICATION: V2 ? "AUTOPILOT_V2_STABILITY" : "AUTOPILOT_V1_STABILITY",
+    DECISION: V2 ? "DEC-041" : "DEC-038",
     AT: new Date().toISOString(),
     GIT_HEAD_REF: head,
     ENGINE: "scripted at the AutopilotOps boundary ($0, no network); kills are real process terminations",
-    AUTOPILOT_V1_STABLE: stable ? "YES" : "NO",
+    [STABLE_KEY]: stable ? "YES" : "NO",
     E2E_RUN_1: runs[0].RESULT,
     E2E_RUN_2: runs[1].RESULT,
     E2E_RUN_3: runs[2].RESULT,
+    ...(V2 ? { E2E_RUN_4: runs[3].RESULT, KILL_POINTS_PLANNED: KILL_POINTS, KILL_POINTS_FIRED: runs[3].KILLS_FIRED } : {}),
     UNEXPECTED_CURSOR_INTERVENTIONS: sum("UNEXPECTED_CURSOR_INTERVENTIONS"),
     UNEXPECTED_MANUAL_STEPS: sum("UNEXPECTED_MANUAL_STEPS"),
     BLIND_MODEL_RETRIES: sum("BLIND_MODEL_RETRIES"),
@@ -410,14 +459,14 @@ async function main() {
   };
   const out = join(repoRoot, "artifacts", "certification");
   mkdirSync(out, { recursive: true });
-  writeJson(join(out, "AUTOPILOT_V1_CERTIFICATION.json"), report);
+  writeJson(join(out, REPORT_FILE), report);
   for (const run of runs) {
     console.log(`${run.RUN}: ${run.RESULT} — ${run.PLANNED_FAULTS}; kills ${run.KILLS_FIRED.join(", ") || "none"}; engine ${run.ENGINE_CALLS.length} calls; scripted model calls ${run.SCRIPTED_MODEL_CALLS}`);
     if (run.RESULT !== "PASS") console.log(JSON.stringify(run.TIMELINE.slice(-6), null, 2));
     if (!process.argv.includes("--keep")) rmSync(run.ROOT, { recursive: true, force: true });
   }
-  for (const key of ["AUTOPILOT_V1_STABLE", "UNEXPECTED_CURSOR_INTERVENTIONS", "UNEXPECTED_MANUAL_STEPS", "BLIND_MODEL_RETRIES", "DUPLICATE_WORK_ORDERS", "LOST_CHECKPOINTS", "STATE_DIVERGENCE", "CROSS_PROJECT_CONTAMINATION", "STALE_APPROVAL_REQUESTS", "LIVE_PRJ_BUNTY_STATE_UNTOUCHED"]) console.log(`${key}: ${report[key]}`);
-  console.log(`Evidence: ${join(out, "AUTOPILOT_V1_CERTIFICATION.json")}`);
+  for (const key of [STABLE_KEY, "UNEXPECTED_CURSOR_INTERVENTIONS", "UNEXPECTED_MANUAL_STEPS", "BLIND_MODEL_RETRIES", "DUPLICATE_WORK_ORDERS", "LOST_CHECKPOINTS", "STATE_DIVERGENCE", "CROSS_PROJECT_CONTAMINATION", "STALE_APPROVAL_REQUESTS", "LIVE_PRJ_BUNTY_STATE_UNTOUCHED"]) console.log(`${key}: ${report[key]}`);
+  console.log(`Evidence: ${join(out, REPORT_FILE)}`);
   process.exit(stable ? 0 : 1);
 }
 

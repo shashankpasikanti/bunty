@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../../../packages/contracts/src/ids.js";
-import { ledgerPath, readLedger } from "../../audit-ledger.js";
+import { ledgerPath, onTornTailRecovered, readLedger } from "../../audit-ledger.js";
 import type { SelfDevInput } from "../../cli-input.js";
 import type { AttemptDisposition } from "../../repair-gate.js";
 import { recordInterruptedRun, runInterruption } from "../../run-state.js";
@@ -26,14 +26,21 @@ import {
   type ParentVerificationProbe,
 } from "../continue-controller.js";
 import { activeWorkIds, parentVerified, type Mission } from "../mission-contract.js";
+import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "../human-actions.js";
+import { blockedMissionAction } from "../mission-replan.js";
+import { refuseProposalAtGate, type ProposalGateResult } from "../proposal-gate.js";
+import type { ProcessProbe } from "../../process-identity.js";
+import { acquireProjectLease, type LeaseRecord, type ProjectLease } from "./project-lease.js";
 import { sliceLabel, sliceProgress, type SliceProgress } from "../mission-slicer.js";
 import type { MissionState } from "../mission-store.js";
 import { prepareMissionWorkOrder } from "../work-order-compiler.js";
 import { CheckpointError, CheckpointStore, type AutopilotCheckpoint, type AutopilotIncidentRef, type AutopilotStage } from "./checkpoint.js";
 import { assessFeasibility, candidateFromInput, gatherFeasibilityFacts, type AttestationFact, type FeasibilityCandidate, type FeasibilityResult, type ResourceFact } from "./feasibility.js";
 import { operatorMessages as say } from "./operator-messages.js";
-import { stateDivergences } from "./state-consistency.js";
+import { derivedStaleness, stateDivergences } from "./state-consistency.js";
 import { DEFAULT_RETRY_BUDGET, codeForError, decideRetry, knownIdenticalFailure, recordAutopilotFailure, recoveryFor, type RetryBudget } from "./recovery.js";
+
+const mergeAction = (workId: string) => `Merge the accepted ${workId} with ${humanCommand("MERGE", { as: HUMAN_PLACEHOLDER, work: workId })}, then ${humanCommand("AUTOPILOT", { as: HUMAN_PLACEHOLDER })}`;
 
 /**
  * Autonomous run controller (CAP-OPS-AUTO-001, DEC-034). One command drives the certified Phase 4/5 components:
@@ -83,6 +90,14 @@ export interface AutopilotOps {
   probeParent(mission: Mission): Promise<ParentVerificationProbe>;
   /** DEC-038: whether an accepted commit exists in the runtime repository (STATE_CONSISTENCY). */
   commitExists?(commit: string): Promise<boolean>;
+  /** DEC-041: validates a PROPOSED candidate against its ledger, HEAD and scope before a human sees it. */
+  validateProposal?(workId: string, head: string): Promise<ProposalGateResult>;
+  /** DEC-041: removes orphaned worktrees, run branches and temp files while the lease is held; returns a one-line summary. */
+  sweep?(): Promise<string>;
+  /** DEC-041 STATE_CONSISTENCY: the commit a local branch points at (null when absent), in the runtime repository. */
+  branchHead?(branch: string): Promise<string | null>;
+  /** DEC-041 STATE_CONSISTENCY: whether a commit is in the history of the runtime repository's HEAD. */
+  inHistory?(commit: string): Promise<boolean>;
 }
 
 export interface AutopilotContext {
@@ -97,6 +112,8 @@ export interface AutopilotOptions {
   readonly actor: HumanActor;
   readonly maxSteps?: number;
   readonly budget?: RetryBudget;
+  /** Process identity used for the project lease (tests inject one); defaults to the operating system. */
+  readonly leaseProbe?: ProcessProbe;
 }
 
 export type AutopilotOutcome = "HUMAN_GATE" | "WAITING" | "BLOCKED" | "ENVIRONMENT_BLOCKED" | "IDLE";
@@ -210,7 +227,9 @@ class AutopilotRun {
       runId: this.checkpoint.RUN_ID,
       retryCount: input.retryCount ?? 0,
       humanRequired: true,
-      nextAction: input.repeated || known ? "NO_MORE_BLIND_RETRY: a human must diagnose the root cause (or open a deeper diagnosis mission) before the autopilot continues." : "Human review required: inspect the evidence, resolve the cause, then run the autopilot again.",
+      nextAction: input.repeated || known
+        ? `NO_MORE_BLIND_RETRY: a human must diagnose the root cause (${humanCommand("INCIDENTS")}) before the autopilot continues; then ${humanCommand("AUTOPILOT", { as: HUMAN_PLACEHOLDER })}, or ${humanCommand("CANCEL", { as: HUMAN_PLACEHOLDER, mission: this.checkpoint.CURRENT_MISSION ?? "MSN-<ID>", reason: "..." })}.`
+        : `Human review required: inspect the evidence (${humanCommand("INCIDENTS")}), resolve the cause, then ${humanCommand("AUTOPILOT", { as: HUMAN_PLACEHOLDER })}.`,
       ...(input.evidence ? { evidence: input.evidence } : {}),
       now: this.now,
     });
@@ -245,17 +264,26 @@ class AutopilotRun {
     if (!("mission" in outcome)) {
       if (outcome.kind === "NONE") {
         this.stage("SELECT", { ...this.syncFromState(outcome.state), CURRENT_MISSION: null, CURRENT_CAPABILITY: null, CURRENT_SLICE: null, CURRENT_WORK_ID: null });
-        return this.stop("IDLE", null, "Nothing eligible; update the roadmap or backlog through the governed docs cycle.", say.idle(outcome.message));
+        return this.stop("IDLE", null, docsDecision("REGISTRY_UPDATE", "nothing is eligible; record the next capability or backlog item"), say.idle(outcome.message));
       }
       this.stage("SELECT", this.syncFromState(outcome.state));
       return this.stop("HUMAN_GATE", "HUMAN_DECISION", outcome.message, say.humanDecision(outcome.message));
     }
     const mission = outcome.mission;
-    const divergences = await stateDivergences({ root: this.root, projectId: this.projectId, state: outcome.state, checkpoint: this.checkpoint, ...(this.ops.commitExists ? { commitExists: (commit: string) => this.ops.commitExists!(commit) } : {}) });
+    const divergences = await stateDivergences({
+      root: this.root,
+      projectId: this.projectId,
+      state: outcome.state,
+      checkpoint: this.checkpoint,
+      ...(this.ops.commitExists ? { commitExists: (commit: string) => this.ops.commitExists!(commit) } : {}),
+      ...(this.ops.branchHead ? { branchHead: (branch: string) => this.ops.branchHead!(branch) } : {}),
+      ...(this.ops.inHistory ? { inHistory: (commit: string) => this.ops.inHistory!(commit) } : {}),
+    });
     if (divergences.length > 0) {
       for (const item of divergences) this.evidence.push(`STATE_DIVERGENCE: ${item.CODE} ${item.DETAIL}`);
       return this.fail({ stage: "SELECT", code: "STATE_DIVERGENCE", detail: `The governed records disagree; nothing is guessed. ${divergences.map((item) => item.DETAIL).join(" ")}`, evidenceKey: sha(divergences), gate: "HUMAN_DECISION" });
     }
+    for (const note of derivedStaleness({ root: this.root, projectRoot: this.root, projectId: this.projectId, state: outcome.state })) this.evidence.push(`DERIVED_STATE_STALE: ${note}; the ledgers win and the view is rewritten when this run ends`);
     const firstSight = this.checkpoint.CURRENT_MISSION !== mission.MISSION_ID;
     this.stage("SELECT", { ...this.syncFromState(outcome.state), CURRENT_MISSION: mission.MISSION_ID, CURRENT_CAPABILITY: mission.CAPABILITY_ID, ...(firstSight ? { CURRENT_SLICE: null, CURRENT_WORK_ID: null } : {}) });
     this.evidence.push(`MISSION_ID: ${mission.MISSION_ID}`);
@@ -269,17 +297,18 @@ class AutopilotRun {
       case "PLANNED":
         if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") return this.stop("HUMAN_GATE", "PROTECTED_SCOPE", mission.NEXT_ACTION, say.policyStop(`${mission.CAPABILITY_ID} targets paths the certified engine may not change (${mission.EXPECTED_SCOPE.join(", ")}).`));
         return this.stop("HUMAN_GATE", "MISSION_APPROVAL", say.approvalGate(mission.MISSION_ID), say.approvalGate(mission.MISSION_ID));
-      case "BLOCKED":
-      case "CHECKPOINTED":
-        if (mission.STATUS === "BLOCKED") {
-          const recovered = this.recoverEnvironment(mission);
-          if (recovered) return recovered;
-        }
-        if (mission.STATUS === "BLOCKED" && mission.SLICE_PLAN) {
+      case "BLOCKED": {
+        const recovered = this.recoverEnvironment(mission);
+        if (recovered) return recovered;
+        if (mission.SLICE_PLAN) {
           const retried = this.retryHarnessBlockedSlice(mission);
           if (retried) return retried;
         }
-        return this.stop("BLOCKED", "FAILURE_REVIEW", outcome.state.PENDING_APPROVAL?.ACTION ?? mission.NEXT_ACTION, say.blockedMission(outcome.state.PENDING_APPROVAL?.ACTION ?? mission.NEXT_ACTION), "BLOCKED");
+        const action = blockedMissionAction(this.root, mission);
+        return this.stop("BLOCKED", "FAILURE_REVIEW", action, say.blockedMission(action), "BLOCKED");
+      }
+      case "CHECKPOINTED":
+        return mission.SLICE_PLAN ? this.executeSliced(mission) : this.executeUnsliced(mission);
       case "REVIEW":
       case "HUMAN_APPROVAL":
         return this.stop("HUMAN_GATE", "MISSION_COMPLETION", say.completionGate(), say.completionGate());
@@ -431,10 +460,35 @@ class AutopilotRun {
     return "outcome" in synced ? synced : "CONTINUE";
   }
 
+  /**
+   * DEC-041: a human is asked to decide only on a proposal that is exactly what the governed run verified and reviewed.
+   * An invalid proposal stops the work order (HUMAN_REVIEW_REQUIRED, replan-eligible); corrupt evidence stops for review.
+   */
+  private async proposalGate(workId: string, sliceId: string | null): Promise<StepResult | undefined> {
+    if (!this.ops.validateProposal) return undefined;
+    const head = await this.ops.revision();
+    const checked = await this.ops.validateProposal(workId, head);
+    if (checked.valid) {
+      this.evidence.push(`PROPOSAL_GATE: ${workId} ${checked.patchId} valid at ${head.slice(0, 12)}`);
+      return undefined;
+    }
+    const detail = `${workId}: ${checked.issues.join(" ")}`;
+    this.evidence.push(`PROPOSAL_GATE: ${checked.kind} ${detail}`);
+    if (checked.kind === "PROPOSAL_INVALID") {
+      refuseProposalAtGate(this.root, workId, checked.issues, this.now);
+      const synced = await this.syncNow();
+      if ("outcome" in synced) return synced;
+    }
+    const code = checked.kind === "STALE" ? "STALE_BASE_REFUSED" : checked.kind;
+    return this.fail({ stage: "RUN", code, detail, evidenceKey: sha([workId, head, checked.kind, checked.issues]), gate: "HUMAN_DECISION", workId, sliceId });
+  }
+
   private async unslicedVerifying(mission: Mission, state: MissionState): Promise<StepResult> {
     if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") {
       const stale = await this.recoverStaleBase(state.PENDING_APPROVAL.REF, null);
       if (stale) return stale;
+      const invalid = await this.proposalGate(state.PENDING_APPROVAL.REF, null);
+      if (invalid) return invalid;
       return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
     }
     return this.syncThenContinue(mission.STATUS);
@@ -480,7 +534,7 @@ class AutopilotRun {
       const order = this.readOrder(workId);
       return order !== undefined && order.SLICE === undefined && (order.STATUS === "DRAFT" || order.STATUS === "READY");
     });
-    if (planned.length > 1) return this.fail({ stage: "LINK", code: "LINK_REFUSED", detail: `Several planned work orders exist for ${mission.MISSION_ID}; a human must choose one.`, evidenceKey: sha(planned), gate: "HUMAN_DECISION" });
+    if (planned.length > 1) return this.fail({ stage: "LINK", code: "LINK_REFUSED", detail: `Several planned work orders exist for ${mission.MISSION_ID}; a human chooses one with ${humanCommand("LINK", { mission: mission.MISSION_ID, work: "WORK-<ID>" })}.`, evidenceKey: sha(planned), gate: "HUMAN_DECISION" });
     if (planned.length === 1) return this.link(mission, planned[0]!, null, true);
     const prepared = await this.prepare(mission);
     if ("outcome" in prepared) return prepared;
@@ -513,12 +567,12 @@ class AutopilotRun {
     if (next.status === "IN_PROGRESS") return this.handleWork(current, next.slice.WORK_ID!, next);
     if (next.status === "WAITING_FOR_INTEGRATION") {
       const previous = progress[progress.indexOf(next) - 1]!;
-      return this.stop("HUMAN_GATE", "MERGE", `Merge bunty/accepted/${previous.slice.WORK_ID} into the main branch, then run: node scripts/bunty.mjs autopilot --as USR-<YOU>`, say.mergeGate(previous.label, `bunty/accepted/${previous.slice.WORK_ID}`));
+      return this.stop("HUMAN_GATE", "MERGE", mergeAction(previous.slice.WORK_ID!), say.mergeGate(previous.label, `bunty/accepted/${previous.slice.WORK_ID}`, previous.slice.WORK_ID!));
     }
     if (next.status !== "READY") return this.stop("WAITING", null, current.NEXT_ACTION, say.waiting(`${next.label} waits for the previous slice.`));
     this.say(say.sliceReady(next.label, next.slice.ACCEPTANCE_IDS[0]!, next.slice.ACCEPTANCE_IDS.at(-1)!));
     const planned = findMissionWorkOrders(this.root, current).filter((workId) => this.sliceOf(workId) === next.slice.SLICE_ID);
-    if (planned.length > 1) return this.fail({ stage: "LINK", code: "LINK_REFUSED", detail: `Several planned work orders exist for ${next.label}; a human must choose one.`, evidenceKey: sha(planned), gate: "HUMAN_DECISION", sliceId: next.slice.SLICE_ID });
+    if (planned.length > 1) return this.fail({ stage: "LINK", code: "LINK_REFUSED", detail: `Several planned work orders exist for ${next.label}; a human chooses one with ${humanCommand("LINK", { mission: mission.MISSION_ID, work: "WORK-<ID>" })}.`, evidenceKey: sha(planned), gate: "HUMAN_DECISION", sliceId: next.slice.SLICE_ID });
     if (planned.length === 1) return this.link(current, planned[0]!, next, true);
     const prepared = await this.prepare(current);
     if ("outcome" in prepared) return prepared;
@@ -650,7 +704,7 @@ class AutopilotRun {
       return undefined;
     }
     this.evidence.push(`RUN_INTERRUPTED: ${workId} ${recorded.kind}${recorded.kind === "CANDIDATE_PRESERVED" ? ` ${recorded.patchId}` : ""}`);
-    if (recorded.kind === "MODEL_CALLS_UNKNOWN") return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId}: ${recorded.reason}.`, evidenceKey: sha([workId, "INTERRUPTED"]), workId, sliceId });
+    if (recorded.kind === "MODEL_CALLS_UNKNOWN") return this.fail({ stage: "RUN", code: recorded.code, detail: `${workId}: ${recorded.reason}.`, evidenceKey: sha([workId, "INTERRUPTED"]), workId, sliceId });
     this.say(say.processInterrupted(recorded.patchId));
     return undefined;
   }
@@ -689,6 +743,8 @@ class AutopilotRun {
       case "PROPOSED": {
         const stale = await this.recoverStaleBase(workId, slice?.slice.SLICE_ID ?? null);
         if (stale) return stale;
+        const invalid = await this.proposalGate(workId, slice?.slice.SLICE_ID ?? null);
+        if (invalid) return invalid;
         const synced = await this.syncNow();
         if ("outcome" in synced) return synced;
         return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
@@ -708,7 +764,7 @@ class AutopilotRun {
     const integrated = await this.ops.isIntegrated();
     const progress = sliceProgress(mission.SLICE_PLAN!, workStateOf(this.root), integrated);
     const unmerged = progress.find((item) => item.status === "ACCEPTED" && !item.integrated);
-    if (unmerged) return this.stop("HUMAN_GATE", "MERGE", `Merge bunty/accepted/${unmerged.slice.WORK_ID} into the main branch, then run: node scripts/bunty.mjs autopilot --as USR-<YOU>`, say.mergeGate(unmerged.label, `bunty/accepted/${unmerged.slice.WORK_ID}`));
+    if (unmerged) return this.stop("HUMAN_GATE", "MERGE", mergeAction(unmerged.slice.WORK_ID!), say.mergeGate(unmerged.label, `bunty/accepted/${unmerged.slice.WORK_ID}`, unmerged.slice.WORK_ID!));
     this.stage("PARENT_VERIFICATION", { CURRENT_SLICE: null });
     const [revision, attestation] = await Promise.all([this.ops.revision(), this.ops.attestation()]);
     if (!attestation.valid) {
@@ -772,13 +828,70 @@ export async function runAutopilot(context: AutopilotContext, ops: AutopilotOps,
     const refused = refuse({ root: context.root, projectId, now }, "APPROVER_NOT_HUMAN", "The autopilot runs only for a named human: set BUNTY_AUTH_MODE=development and pass --as USR-<ID>. Production identity is fail-closed.");
     return bareResult("BLOCKED", "POLICY", say.policyStop("The autopilot runs only for a named human (BUNTY_AUTH_MODE=development and --as USR-<ID>)."), "Set BUNTY_AUTH_MODE=development and pass --as USR-<ID>.", refused.kind === "REFUSED" ? [`ERROR_ID: ${refused.failure.ERROR_ID}`, `INCIDENT_ID: ${refused.failure.INCIDENT_ID}`] : []);
   }
+  const acquired = acquireProjectLease(context.root, projectId, { command: "autopilot", now, ...(options.leaseProbe ? { probe: options.leaseProbe } : {}) });
+  if (acquired.kind === "WAITING") return bareResult("WAITING", null, say.waiting(acquired.message), `Another controller is running; run ${humanCommand("STATUS")} to watch it, and ${humanCommand("AUTOPILOT", { as: actor.actor })} again after it stops.`, [`LEASE_HELD: ${acquired.message}`]);
+  if (acquired.kind === "LEASE_UNVERIFIABLE") return bareResult("BLOCKED", "HUMAN_DECISION", say.humanDecision(acquired.message), `Human decision: confirm that no BUNTY process holds ${acquired.path}, then ${humanCommand("MAINTENANCE", { apply: "", "break-lease": "", as: actor.actor })}.`, [`LEASE_UNVERIFIABLE: ${acquired.message}`]);
+  const lease = acquired.lease;
+  const recovered: string[] = [];
+  const unsubscribe = onTornTailRecovered((recovery) => recovered.push(recovery.quarantinedTo));
+  try {
+    const before = recordTornTails(context.root, projectId, now, quarantinedTails(context.root, projectId));
+    const result = await runAutopilotHeld(context, ops, options, projectId, now, lease, acquired.tookOver);
+    const during = recordTornTails(context.root, projectId, now, recovered);
+    return before.length + during.length === 0 ? result : { ...result, evidence: [...before, ...result.evidence, ...during] };
+  } finally {
+    unsubscribe();
+    lease.release();
+  }
+}
+
+/** Torn ledger tails quarantined by any process (`<ledger>.torn-<seq>`) for this project's governed ledgers. */
+function quarantinedTails(root: string, projectId: string): string[] {
+  const found: string[] = [];
+  const scan = (dir: string, depth: number) => {
+    if (!existsSync(dir) || depth < 0) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) scan(full, depth - 1);
+      else if (/\.jsonl\.torn-\d+(?:-\d+)?$/.test(entry.name)) found.push(full);
+    }
+  };
+  scan(join(root, "artifacts", "self-dev"), 1);
+  scan(join(root, "artifacts", "phase5", projectId), 2);
+  return found;
+}
+
+/** One STATE_CORRUPTION_RECOVERED incident per quarantined tail (idempotent: the quarantine path is the evidence key). */
+function recordTornTails(root: string, projectId: BuntyId<"PRJ">, now: () => string, paths: readonly string[]): string[] {
+  const lines: string[] = [];
+  for (const path of [...new Set(paths)]) {
+    const relativePath = relative(root, path).replace(/\\/g, "/");
+    const recorded = recordAutopilotFailure({
+      root,
+      projectId,
+      stage: "IDLE",
+      code: "STATE_CORRUPTION_RECOVERED",
+      detail: `A write that never finished left a torn final line; it was moved to ${relativePath} and every earlier entry verified, so nothing was lost or guessed.`,
+      evidenceKey: relativePath,
+      evidence: [relativePath],
+      humanRequired: false,
+      now,
+      nextAction: `No action is needed; the quarantined bytes stay as evidence. Review with ${humanCommand("INCIDENTS")}.`,
+    });
+    if (!recorded.known) lines.push(`STATE_CORRUPTION_RECOVERED: ${relativePath} (INCIDENT_ID ${recorded.ref.INCIDENT_ID})`);
+  }
+  return lines;
+}
+
+async function runAutopilotHeld(context: AutopilotContext, ops: AutopilotOps, options: AutopilotOptions, projectId: BuntyId<"PRJ">, now: () => string, lease: ProjectLease, tookOver: LeaseRecord | null): Promise<AutopilotResult> {
+  const { actor } = options;
   const store = new CheckpointStore(context.root, projectId, context.environmentId ?? "ENV-LOCAL", now);
   let checkpoint: AutopilotCheckpoint;
   try {
     checkpoint = store.load();
   } catch (error) {
     if (!(error instanceof CheckpointError)) throw error;
-    const recorded = recordAutopilotFailure({ root: context.root, projectId, stage: "IDLE", code: error.code, detail: error.message, evidenceKey: error.message, humanRequired: true, now, nextAction: "Human review required: the autopilot checkpoint cannot be trusted; inspect autopilot.jsonl before continuing." });
+    const recorded = recordAutopilotFailure({ root: context.root, projectId, stage: "IDLE", code: error.code, detail: error.message, evidenceKey: error.message, humanRequired: true, now, nextAction: `Human review required: the autopilot checkpoint cannot be trusted (${error.code}); nothing was guessed. Inspect it with ${humanCommand("STATUS")} and ${humanCommand("INCIDENTS")}; the recovery source order is in docs/agents/BUNTY_MISSION_CONTRACT.md.` });
     const security = recorded.ref.CLASS === "SECURITY_EVENT";
     return { ...bareResult("BLOCKED", security ? "SECURITY_REVIEW" : "FAILURE_REVIEW", security ? say.securityStop(error.message) : say.failure(recorded.ref.CLASS, error.message), recorded.ref.NEXT_ACTION, [`ERROR_ID: ${recorded.ref.ERROR_ID}`, `INCIDENT_ID: ${recorded.ref.INCIDENT_ID}`, `ERROR_CLASS: ${recorded.ref.CLASS}`]), incident: recorded.ref };
   }
@@ -786,6 +899,14 @@ export async function runAutopilot(context: AutopilotContext, ops: AutopilotOps,
   const runId = createBuntyId("RUN", sha(["AUTOPILOT", projectId, now(), checkpoint.UPDATED_AT, checkpoint.RUN_ID]));
   checkpoint = store.commit("AUTOPILOT_STARTED", { ...checkpoint, RUN_ID: runId, ENVIRONMENT_ID: context.environmentId ?? checkpoint.ENVIRONMENT_ID, RETRY_STATE: { ...checkpoint.RETRY_STATE, RUN_RECOVERIES: 0 } });
   const run = new AutopilotRun(context.root, projectId, ops, actor, store, checkpoint, options.budget ?? DEFAULT_RETRY_BUDGET, now);
+  if (tookOver) run.evidence.push(`LEASE_TAKEOVER: the lease of dead controller pid ${tookOver.pid} (${tookOver.command}, ${tookOver.acquiredAt}) was moved aside`);
+  if (ops.sweep) {
+    try {
+      run.evidence.push(await ops.sweep());
+    } catch (error) {
+      run.evidence.push(`JANITOR_FAILED: ${error instanceof Error ? error.message : String(error)} (nothing else depends on it; the run continues)`);
+    }
+  }
   if (!["IDLE", "HUMAN_GATE", "WAITING", "BLOCKED", "ENVIRONMENT_BLOCKED", "SELECT"].includes(resumedFrom)) run.say(say.resumedFrom(resumedFrom));
   if (checkpoint.CURRENT_WORK_ID) {
     const interrupted = run.recoverInterrupted(checkpoint.CURRENT_WORK_ID, checkpoint.CURRENT_SLICE);
@@ -794,6 +915,8 @@ export async function runAutopilot(context: AutopilotContext, ops: AutopilotOps,
   const maxSteps = options.maxSteps ?? 40;
   for (let step = 0; step < maxSteps; step += 1) {
     let result: StepResult;
+    if (!lease.held()) return run.finish(run.fail({ stage: run.checkpoint.CURRENT_STAGE, code: "LEASE_LOST", detail: "The controller lease was taken from this process; it stops without changing anything further.", evidenceKey: sha([lease.record.nonce, step]) }));
+    lease.heartbeat();
     try {
       result = await run.step();
     } catch (error) {

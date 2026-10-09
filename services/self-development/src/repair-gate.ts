@@ -70,11 +70,28 @@ const EXECUTOR_STOPS = ["BUDGET_EXHAUSTED", "FAILED", "REQUIRES_REVIEW", "INTERR
 const repair = (code: string, evidence: RepairEvidence): AttemptClassification => ({ disposition: "IMPLEMENTATION_REPAIR_REQUIRED", code, reason: evidence.REPAIR_REASON, evidence });
 const stop = (disposition: Exclude<AttemptDisposition, "IMPLEMENTATION_REPAIR_REQUIRED">, code: string, reason: string): AttemptClassification => ({ disposition, code, reason });
 
-/** The executor ended without a usable candidate in the worktree (no worktree, or an EMPTY change package). */
-export function classifyNoCandidate(result: ExecutorResult, packaged?: ChangePackageResult): AttemptClassification {
+/**
+ * DEC-041: the model request itself failed at the provider (recorded as MODEL_RESPONSE_RECEIVED with outcome ERROR). It
+ * says nothing about the code or the harness, and the request is never re-sent automatically: a human decides.
+ */
+export function providerFailureCode(error: string): string {
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|api.?key|credential/i.test(error)) return "PROVIDER_AUTH_FAILED";
+  if (/\b429\b|rate.?limit|too many requests|quota/i.test(error)) return "PROVIDER_RATE_LIMITED";
+  if (/ETIMEDOUT|timed? ?out|timeout|AbortError/i.test(error)) return "PROVIDER_TIMEOUT";
+  if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network/i.test(error)) return "PROVIDER_NETWORK_FAILURE";
+  if (/\b5\d\d\b|unavailable|bad gateway|overloaded/i.test(error)) return "PROVIDER_UNAVAILABLE";
+  return "PROVIDER_ERROR";
+}
+
+/**
+ * The executor ended without a usable candidate in the worktree (no worktree, or an EMPTY change package). `providerError`
+ * is the error of the run's last model request when the provider failed it.
+ */
+export function classifyNoCandidate(result: ExecutorResult, packaged?: ChangePackageResult, providerError?: string): AttemptClassification {
   if (packaged && packaged.status === "REJECTED_SECRET_CONTENT") return stop("POLICY_BLOCK", "REJECTED_SECRET_CONTENT", packaged.reason);
   if (packaged && packaged.status !== "PACKAGED" && packaged.redactions.length > 0) return stop("POLICY_BLOCK", "PATCH_REDACTED", packaged.reason);
   if (result.stop) return stop(result.stop.class === "ENVIRONMENT" ? "ENVIRONMENT_RECOVERY" : result.stop.class === "POLICY" ? "POLICY_BLOCK" : "HARNESS_RECOVERY", result.stop.code, result.stop.detail);
+  if (providerError !== undefined && result.outcome === "FAILED") return stop("HUMAN_DECISION", providerFailureCode(providerError), `The model provider failed the request (${providerError.slice(0, 200)}); no candidate exists, nothing is blamed on the code, and the request is not re-sent automatically.`);
   if (result.outcome === "BUDGET_EXHAUSTED") return stop("HARNESS_RECOVERY", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE", `The executor used its budget without producing a candidate (${result.budget.exhausted ?? "limit reached"}); another model call has no new evidence to act on.`);
   if (result.outcome === "INCONCLUSIVE") return stop("HARNESS_RECOVERY", "EXECUTOR_INCONCLUSIVE", result.error ?? result.problemFound);
   if (result.outcome === "NEEDS_CLARIFICATION" || result.outcome === "DUPLICATE") return stop("HUMAN_DECISION", result.outcome, result.problemFound);

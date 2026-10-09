@@ -48,7 +48,7 @@ export const operatorMessages = {
   runFinished: (status: string, modelCalls: number) => `The governed run finished at ${status} (${modelCalls} model call${modelCalls === 1 ? "" : "s"}).`,
   synced: () => "Mission state is synchronised with the engine's evidence.",
   decisionGate: () => `The change is ready for your review. Approve or reject it with: ${DECIDE_COMMAND}`,
-  mergeGate: (label: string, branch: string) => `${humanSlice(label)} is accepted on ${branch}. Merging it into the main branch is your call (BUNTY never merges). After merging, run the autopilot again.`,
+  mergeGate: (label: string, branch: string, workId: string) => `${humanSlice(label)} is accepted on ${branch}. Merging it is your call (BUNTY never merges on its own): node scripts/bunty.mjs merge --as USR-<YOU> --work ${workId}. Then run the autopilot again.`,
   parentPassed: () => "Parent verification passed: every slice together satisfies the full acceptance contract.",
   completionGate: () => "The mission is ready for your completion decision: node scripts/bunty.mjs complete --as USR-<YOU>",
   approvalGate: (missionId: string) => `Approve it with: node scripts/bunty.mjs approve --as USR-<YOU> --mission ${missionId}`,
@@ -69,7 +69,7 @@ export const operatorMessages = {
   processInterrupted: (patchId: string) => `BUNTY stopped after the candidate patch ${patchId} was created and before it was verified. The patch is preserved; I will verify the same patch again. No model call is needed.`,
   environmentRepeated: () => "Your machine is repeatedly interrupting verification. Work is saved.",
   staleBaseReplay: () => "The proposal was built on an older version of BUNTY. I am applying the same patch to the current version and verifying it again; no model call is needed.",
-  staleBaseConflict: (reason: string) => `The proposal was built on an older version of BUNTY and cannot be replayed safely: ${reason} You decide how to continue; no model call was made.`,
+  staleBaseConflict: (reason: string) => `The proposal was built on an older version of BUNTY and cannot be replayed safely: ${reason} No model call was made. You decide: plan a fresh work order with node scripts/bunty.mjs replan --as USR-<YOU> --mission <MISSION_ID> --reason "...", or node scripts/bunty.mjs cancel --as USR-<YOU> --mission <MISSION_ID>.`,
   disposition: (disposition: string) => DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`,
 };
 

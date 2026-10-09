@@ -104,7 +104,7 @@ async function decide() {
   if (!flags.work || !["APPROVE", "REJECT"].includes(flags.decision)) fail("--work WORK-<ID> and --decision APPROVE|REJECT are required.");
   const { approval, order } = await decidePendingWorkOrder({ root, workId: flags.work, principal, decision: flags.decision, ...(flags.reason ? { reason: flags.reason } : {}) });
   console.log(`APPROVAL_ID: ${approval.APPROVAL_ID} — ${approval.outcome}: ${approval.reason}`);
-  if (approval.COMMIT_ID) console.log(`COMMIT_ID: ${approval.COMMIT_ID} on ${approval.acceptedBranch} (not merged; HEAD unchanged; merging stays a human action)`);
+  if (approval.COMMIT_ID) console.log(`COMMIT_ID: ${approval.COMMIT_ID} on ${approval.acceptedBranch} (not merged; HEAD unchanged). A human merges it with: node scripts/bunty.mjs merge --as USR-<YOU> --work ${order.WORK_ID}`);
   console.log(`STATUS: ${order.STATUS}`);
   if (approval.outcome === "DENIED") process.exitCode = 1;
 }

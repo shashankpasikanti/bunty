@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { replaceFileSync } from "../atomic-file.js";
+import { writeFileAtomicSync } from "../atomic-file.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
@@ -91,9 +91,6 @@ export class AgentRegistryStore {
     const agents = [...this.list(), agent];
     const issues = validateAgentRegistry(agents, this.roles);
     if (issues.length > 0) throw new Error(`Agent registry refused ${agent.AGENT_ID}: ${issues.join(" ")}`);
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ projectId: this.projectId, agents }, null, 2)}\n`);
-    replaceFileSync(temporary, this.path);
+    writeFileAtomicSync(this.path, `${JSON.stringify({ projectId: this.projectId, agents }, null, 2)}\n`);
   }
 }

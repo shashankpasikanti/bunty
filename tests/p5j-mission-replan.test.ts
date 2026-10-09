@@ -66,11 +66,16 @@ const replayFailedLedger = (workId: string): LedgerEvent[] => [
   ["HALTED", { WORK_ID: workId }, { reason: `STALE_BASE_REPLAY_FAILED: the replayed ${patchIdFor(workId)} did not pass at HEAD (REGRESSION_INDUCED); no model call is made`, disposition: "IMPLEMENTATION_REPAIR_REQUIRED", code: "STALE_BASE_REPLAY_FAILED", modelCalls: 0 }],
   ["USAGE_RECORDED", { WORK_ID: workId }, { modelCalls: 3, costUsd: 0.21, status: "HUMAN_REVIEW_REQUIRED" }],
 ];
-/** A harness stop: no IMPLEMENTATION_REPAIR_REQUIRED evidence. */
-const harnessLedger = (workId: string): LedgerEvent[] => [
-  ["EXECUTOR_RUN", { WORK_ID: workId }, { runId: "RUN-P5JFAKERUN00002", attempt: 1, executorOutcome: "BUDGET_EXHAUSTED" }],
-  ["HALTED", { WORK_ID: workId }, { reason: "executor reported BUDGET_EXHAUSTED", disposition: "HARNESS_RECOVERY", code: "MODEL_OUTPUT_TRUNCATED" }],
+/** A security stop (DEC-041): never replanned, whatever else the ledger says. */
+const securityLedger = (workId: string): LedgerEvent[] => [
+  ["EXECUTOR_RUN", { WORK_ID: workId }, { runId: "RUN-P5JFAKERUN00002", attempt: 1, executorOutcome: "VERIFIED" }],
+  ["HALTED", { WORK_ID: workId }, { reason: "the security gate failed", disposition: "POLICY_BLOCK", code: "SECURITY_CHECK_FAILED" }],
   ["USAGE_RECORDED", { WORK_ID: workId }, { modelCalls: 2, costUsd: 0.1, status: "HUMAN_REVIEW_REQUIRED" }],
+];
+/** A stop with no recorded halt or refusal: there is no evidence that a fresh implementation is required. */
+const noEvidenceLedger = (workId: string): LedgerEvent[] => [
+  ["EXECUTOR_RUN", { WORK_ID: workId }, { runId: "RUN-P5JFAKERUN00004", attempt: 1, executorOutcome: "VERIFIED" }],
+  ["USAGE_RECORDED", { WORK_ID: workId }, { modelCalls: 1, costUsd: 0.05, status: "HUMAN_REVIEW_REQUIRED" }],
 ];
 const proposedLedger = (workId: string): LedgerEvent[] => [
   ["EXECUTOR_RUN", { WORK_ID: workId }, { runId: "RUN-P5JFAKERUN00003", attempt: 1, executorOutcome: "VERIFIED", budget: { retries: 0 } }],
@@ -237,15 +242,17 @@ describe("DEC-040 REPLAN: a blocked slice with IMPLEMENTATION_REPAIR_REQUIRED ev
     assert.equal(fileSha(stateFile(root)), before, "nothing is written");
   });
 
-  it("3. a blocked mission without IMPLEMENTATION_REPAIR_REQUIRED evidence is refused", async () => {
-    const { root, blocked } = await blockedRoot(harnessLedger);
-    assert.ok("reason" in replanEligibility(root, blocked));
-    const before = fileSha(stateFile(root));
-    const refused = replanMission({ root, now: () => AT }, blocked.MISSION_ID, human, REASON, { head: HEAD });
-    assert.equal(refused.kind, "REFUSED");
-    assert.match(refused.kind === "REFUSED" ? refused.message : "", /IMPLEMENTATION_REPAIR_REQUIRED/);
-    assert.equal(fileSha(stateFile(root)), before);
-    assert.equal(current(root).STATUS, "BLOCKED");
+  it("3. a blocked mission without repair evidence (no recorded halt) or with a security stop is refused", async () => {
+    for (const [ledger, pattern] of [[noEvidenceLedger, /recorded no halt or refusal/], [securityLedger, /security event \(SECURITY_CHECK_FAILED\)/]] as const) {
+      const { root, blocked } = await blockedRoot(ledger);
+      assert.ok("reason" in replanEligibility(root, blocked));
+      const before = fileSha(stateFile(root));
+      const refused = replanMission({ root, now: () => AT }, blocked.MISSION_ID, human, REASON, { head: HEAD });
+      assert.equal(refused.kind, "REFUSED");
+      assert.match(refused.kind === "REFUSED" ? refused.message : "", pattern);
+      assert.equal(fileSha(stateFile(root)), before);
+      assert.equal(current(root).STATUS, "BLOCKED");
+    }
   });
 
   it("4, 5. a human identity, development auth and a reason are required; a missing HEAD is refused", async () => {

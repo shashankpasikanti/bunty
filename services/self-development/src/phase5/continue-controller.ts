@@ -9,13 +9,15 @@ import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorizat
 import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
 import { environmentHaltCode, preservedCandidateFor, workOrderCounters } from "../environment-recovery.js";
-import { governedWorkOrder } from "../run-state.js";
+import { activeRunHolder, governedWorkOrder } from "../run-state.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
+import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.js";
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
 import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, reverifyRemediations, type HarnessRemediation } from "./harness-remediations.js";
 import { MAX_MISSION_ENVIRONMENT_RECOVERIES, MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, resumeAfterEnvironmentInterruption, retrySliceAfterHarnessDefect, transitionMission, validateMission, type EnvironmentRecovery, type ExecutionPath, type HarnessRetriedWork, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
+import { writeFileAtomicSync } from "../atomic-file.js";
 
 export const CANONICAL_REGISTRY_PATHS = {
   currentState: "docs/status/BUNTY_CURRENT_STATE.json",
@@ -347,7 +349,7 @@ export function refuse(context: ControllerContext, code: string, message: string
   return { kind: "REFUSED", failure: toReport(record), message };
 }
 
-function loadPolicyProject(root: string): BuntyId<"PRJ"> {
+export function loadPolicyProject(root: string): BuntyId<"PRJ"> {
   try {
     const policy = JSON.parse(readFileSync(join(root, CANONICAL_REGISTRY_PATHS.policy), "utf8")) as { project_id?: string };
     if (isProjectId(policy.project_id)) return policy.project_id;
@@ -419,7 +421,7 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   if (selection.kind === "REFUSED") return refuse(context, selection.code, selection.reason);
   if (selection.kind === "AMBIGUOUS") {
     const message = `AMBIGUOUS: ${selection.tied.map((candidate) => `${candidate.capability.CAPABILITY_ID} (${candidate.backlog.ID})`).join(", ")} rank equally. A human must choose; CONTINUE stops.`;
-    const next = store.commit("SELECTION_AMBIGUOUS", { ...state, NEXT_RECOMMENDED_MISSION: null, PENDING_APPROVAL: { GATE: "MISSION_APPROVAL", REF: "AMBIGUOUS", ACTION: "Human decision: choose between the tied candidates by updating the recorded priorities." }, BLOCKERS: [message] });
+    const next = store.commit("SELECTION_AMBIGUOUS", { ...state, NEXT_RECOMMENDED_MISSION: null, PENDING_APPROVAL: { GATE: "MISSION_APPROVAL", REF: "AMBIGUOUS", ACTION: docsDecision("REGISTRY_UPDATE", "choose between the tied candidates by updating their recorded priorities") }, BLOCKERS: [message] });
     return { kind: "AMBIGUOUS", state: next, selection, message };
   }
   if (selection.kind === "NONE") {
@@ -428,7 +430,7 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   }
   const mission = missionFromCandidate(selection.candidate, selection.whySelected, registries, (context.now ?? (() => new Date().toISOString()))());
   if (state.CLOSED_MISSIONS.includes(mission.MISSION_ID)) {
-    const message = `Mission ${mission.MISSION_ID} for ${mission.CAPABILITY_ID} was already closed and the canonical registries have not changed since. Update the capability, backlog and evidence records through the governed docs cycle before continuing.`;
+    const message = `Mission ${mission.MISSION_ID} for ${mission.CAPABILITY_ID} was already closed and the canonical registries have not changed since. ${docsDecision("CAPABILITY_STATE", "update the capability, backlog and evidence records before continuing")}`;
     return { kind: "REQUIRES_REGISTRY_UPDATE", state, selection, message };
   }
   const issues = validateMission(mission);
@@ -501,7 +503,7 @@ export function approveMission(context: ControllerContext, missionId: string | u
     ...(approved.SCOPE_GRANT ? { mission: mission.MISSION_ID } : {}),
   };
   mkdirSync(join(phase5Dir(context.root, mission.PROJECT_ID), "drafts"), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(draft, null, 2)}\n`);
+  writeFileAtomicSync(path, `${JSON.stringify(draft, null, 2)}\n`);
   const next = store.commit("MISSION_APPROVED", { ...state, CURRENT_MISSION: approved, PENDING_APPROVAL: { GATE: "WORK_ORDER_DRAFT", REF: path, ACTION: approved.NEXT_ACTION }, BLOCKERS: [] }, {}, { approvedBy: actor.actor, draft: path, scopeHash: approved.SCOPE_HASH, scopeGrant: approved.SCOPE_GRANT ?? null });
   return { kind: "RESUMED", mission: approved, state: next };
 }
@@ -540,7 +542,7 @@ export function harnessHaltCode(entries: readonly { readonly event: string; read
  */
 export function staleBaseHaltCode(entries: readonly { readonly event: string; readonly data: unknown }[]): string | null {
   const code = (entries.filter((entry) => entry.event === "HALTED").at(-1)?.data as { code?: string } | undefined)?.code;
-  return code === "STALE_BASE_CONFLICT" || code === "STALE_BASE_REPLAY_FAILED" || code === "RUN_INTERRUPTED" ? code : null;
+  return code === "STALE_BASE_CONFLICT" || code === "STALE_BASE_REPLAY_FAILED" || code === "RUN_INTERRUPTED" || code === "MODEL_CALL_OUTCOME_UNKNOWN" ? code : null;
 }
 
 /** Reads a self-dev work order and its verified ledger. Read-only: the engine's artifacts are never modified. */
@@ -691,7 +693,7 @@ export function syncMission(context: ControllerContext, gate: SliceGate = {}): C
   const recovering = pendingEnvironmentRecovery(context.root, mission);
   const stopped = evidence.find((item) => (item.order.STATUS === "REJECTED" || item.order.STATUS === "HUMAN_REVIEW_REQUIRED") && item.order.WORK_ID !== recovering?.WORK_ID);
   if (recovering && !stopped) {
-    const action = `Re-verify the preserved candidate ${recovering.PATCH_ID} of ${recovering.WORK_ID} (no model call): node scripts/bunty.mjs autopilot --as USR-<HUMAN> --project PRJ-BUNTY`;
+    const action = `Re-verify the preserved candidate ${recovering.PATCH_ID} of ${recovering.WORK_ID} (no model call): ${humanCommand("AUTOPILOT", { as: "USR-<HUMAN>", project: mission.PROJECT_ID })}`;
     updated = { ...updated, NEXT_ACTION: action };
     pending = { GATE: "WORK_ORDER_RUN", REF: recovering.WORK_ID, ACTION: action };
   } else if (stopped && ["RUNNING", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(updated.STATUS)) {
@@ -706,7 +708,7 @@ export function syncMission(context: ControllerContext, gate: SliceGate = {}): C
       missionId: mission.MISSION_ID,
       workId: stopped.order.WORK_ID,
       ...(stopped.runIds[0] ? { runId: stopped.runIds[0] } : {}),
-      nextAction: "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED).",
+      nextAction: blockedDecision(mission.MISSION_ID),
     });
     new IncidentRegistry(context.root, mission.PROJECT_ID, context.now).record(incidentEntry(record, record.SUMMARY));
     if (!incidents.includes(record.INCIDENT_ID)) incidents.push(record.INCIDENT_ID);
@@ -739,7 +741,12 @@ export function syncMission(context: ControllerContext, gate: SliceGate = {}): C
   return { kind: "RESUMED", mission: updated, state: next };
 }
 
-const CAPABILITY_UNCHANGED = "Capability state is unchanged: update STATUS, VERIFICATION_LEVEL and evidence through the governed docs cycle (NO_FALSE_DONE).";
+/** NEXT_ACTION of a mission blocked by a stopped work order: only supported commands (DEC-041). */
+export function blockedDecision(missionId: string): string {
+  return `Human decision: inspect the evidence (${humanCommand("INCIDENTS")}), then plan a fresh work order at HEAD with ${humanCommand("REPLAN", { as: HUMAN_PLACEHOLDER, mission: missionId, reason: "..." })}; or ${humanCommand("CANCEL", { as: HUMAN_PLACEHOLDER, mission: missionId, reason: "..." })}.`;
+}
+
+const CAPABILITY_UNCHANGED = `Capability state is unchanged (NO_FALSE_DONE). ${docsDecision("CAPABILITY_STATE", "update STATUS, VERIFICATION_LEVEL and evidence")}`;
 
 /** Human completion. Requires every linked work order to be ACCEPTED by the engine's own human decision. */
 export function completeMission(context: ControllerContext, missionId: string | undefined, actor: HumanActor): ControllerOutcome {
@@ -846,7 +853,7 @@ export function verifyParentMission(context: ControllerContext, missionId: strin
       summary: `Parent verification of ${mission.MISSION_ID} failed at ${probe.revision}: ${failed.map((item) => `${item.NAME} (${item.DETAIL})`).join("; ")}`,
       evidence: [`artifacts/phase5/${mission.PROJECT_ID}/missions.jsonl`],
       missionId: mission.MISSION_ID,
-      nextAction: "Human decision: inspect the failed parent checks, then cancel the mission or re-plan it (BLOCKED -> PLANNED). Accepted slices do not make the parent COMPLETE.",
+      nextAction: `Human decision: inspect the failed parent checks (${humanCommand("STATUS")}), fix the cause, then re-run parent verification at HEAD with ${humanCommand("VERIFY", { as: HUMAN_PLACEHOLDER, mission: mission.MISSION_ID })}; or ${humanCommand("CANCEL", { as: HUMAN_PLACEHOLDER, mission: mission.MISSION_ID, reason: "..." })}. Accepted slices do not make the parent COMPLETE.`,
     });
     new IncidentRegistry(context.root, mission.PROJECT_ID, context.now).record(incidentEntry(record, record.SUMMARY));
     updated = stepTo({ ...updated, INCIDENT_IDS: mission.INCIDENT_IDS.includes(record.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, record.INCIDENT_ID] }, ["BLOCKED"], record.NEXT_ACTION);
@@ -864,6 +871,11 @@ export function cancelMission(context: ControllerContext, missionId: string | un
   const { store, state, mission } = loaded;
   const denied = humanCheck(context, actor, mission.MISSION_ID);
   if (denied) return denied;
+  const running = activeWorkIds(mission).flatMap((workId) => {
+    const pid = activeRunHolder(context.root, workId);
+    return pid === null ? [] : [`${workId} (process ${pid})`];
+  });
+  if (running.length > 0) return refuse(context, "MISSION_STATE_MISMATCH", `Cancel refused while a work order is running: ${running.join(", ")}. Wait for the run to stop, then cancel.`, { missionId: mission.MISSION_ID });
   let cancelled: Mission;
   try {
     cancelled = transitionMission(mission, "CANCELLED", { actor: actor.actor, nextAction: `${CAPABILITY_UNCHANGED} Cancelled: ${reason || "no reason given"}` });
@@ -886,7 +898,7 @@ export function cancelMission(context: ControllerContext, missionId: string | un
 export function sliceRetryEligibility(root: string, mission: Mission): { readonly workId: BuntyId<"WORK">; readonly sliceId: BuntyId<"SLC">; readonly haltCode: string; readonly remediation: HarnessRemediation; readonly modelCalls: number; readonly costUsd: number; readonly anySliceAccepted: boolean } | { readonly reason: string } {
   if (mission.STATUS !== "BLOCKED") return { reason: `Mission ${mission.MISSION_ID} is ${mission.STATUS}, not BLOCKED.` };
   const plan = mission.SLICE_PLAN;
-  if (!plan) return { reason: `Mission ${mission.MISSION_ID} is not sliced; a human re-plans it (BLOCKED -> PLANNED) or cancels it.` };
+  if (!plan) return { reason: `Mission ${mission.MISSION_ID} is not sliced; a slice retry does not apply (${humanCommand("REPLAN")} or ${humanCommand("CANCEL")}).` };
   const stateOf = workStateOf(root);
   const slice = plan.SLICES.find((item) => item.WORK_ID !== undefined && stateOf(item.WORK_ID)?.status !== "ACCEPTED");
   if (!slice?.WORK_ID) return { reason: "No linked slice work order stopped the mission." };
@@ -1072,7 +1084,7 @@ export function recordEnvironmentRecovery(context: ControllerContext, missionId:
     RECOVERED_BY: actor.actor as BuntyId<"USR">,
     DECISION: "DEC-036",
   };
-  const nextAction = `Re-verify the preserved candidate ${eligible.patchId} of ${eligible.workId} (no model call): node scripts/bunty.mjs autopilot --as USR-<HUMAN> --project PRJ-BUNTY`;
+  const nextAction = `Re-verify the preserved candidate ${eligible.patchId} of ${eligible.workId} (no model call): ${humanCommand("AUTOPILOT", { as: "USR-<HUMAN>", project: mission.PROJECT_ID })}`;
   let resumed: Mission;
   try {
     resumed = resumeAfterEnvironmentInterruption(mission, recovery, { actor: actor.actor, anySliceAccepted: eligible.anySliceAccepted, nextAction });

@@ -14,10 +14,14 @@ import { formatPreflight, systemResourceProbe } from "./resource-preflight.js";
 import { acquireRunLock, recordInterruptedRun } from "./run-state.js";
 import { resolveScopeGrant, ScopeAuthorizationError } from "./scope-authorization.js";
 import { createWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
+import { summarizeSweep, sweepWorkspace } from "./workspace-janitor.js";
 import type { AttestResult, AutopilotOps, PlanResult, RunResult } from "./phase5/autopilot/autopilot.js";
+import { loadPolicyProject } from "./phase5/continue-controller.js";
 import { MissionStore } from "./phase5/mission-store.js";
 import { probeParentVerification } from "./phase5/parent-verification.js";
+import { validateProposalForDecision } from "./phase5/proposal-gate.js";
 import { draftProvenanceIssues, sliceIntegration } from "./phase5/work-order-compiler.js";
+import { writeFileAtomicSync } from "./atomic-file.js";
 
 /**
  * Engine composition shared by `self-dev` and the autopilot (DEC-034): the same certified plan, run, attest and decide
@@ -73,8 +77,8 @@ export async function planWorkOrderFromInput(options: { root: string; requester:
   const valid = checked.valid && grantIssues.length === 0;
   const dir = workDir(root, order.WORK_ID);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
-  writeFileSync(join(dir, "input.json"), `${JSON.stringify({ INPUT_SHA256: inputSha256, input }, null, 2)}\n`);
+  writeFileAtomicSync(join(dir, "work-order.json"), `${JSON.stringify(order, null, 2)}\n`);
+  writeFileAtomicSync(join(dir, "input.json"), `${JSON.stringify({ INPUT_SHA256: inputSha256, input }, null, 2)}\n`);
   log(`WORK_ID: ${order.WORK_ID}`);
   log(`INPUT_SHA256: ${inputSha256} (exact input received; see input.json)`);
   log(`Revision: ${index.revision.slice(0, 10)} (${index.files.length} files indexed, ${closure.size} protected dependencies) -> ${indexFile}`);
@@ -87,7 +91,7 @@ export async function planWorkOrderFromInput(options: { root: string; requester:
   }
   const contents = await readRevisionFiles(project.repository, index.revision, index.files.filter((file) => file.kind !== "OTHER" && file.bytes <= 200_000).map((file) => file.path));
   const context = buildContextRecord(index, order, (path) => contents.get(path), undefined, closure, grant);
-  writeFileSync(join(dir, "context.json"), `${JSON.stringify(context, null, 2)}\n`);
+  writeFileAtomicSync(join(dir, "context.json"), `${JSON.stringify(context, null, 2)}\n`);
   log(`CONTEXT_ID: ${context.CONTEXT_ID} (~${context.TOKEN_ESTIMATE} tokens)`);
   for (const file of context.FILES_SELECTED) log(`  + ${file.role} ${file.path} — ${file.why}`);
   log(`  ${context.FILES_REJECTED.length} candidate file(s) rejected (see context.json for reasons).`);
@@ -105,7 +109,17 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
   const log = options.log ?? silent;
   const file = join(workDir(root, workId), "work-order.json");
   if (!/^WORK-[A-Z0-9]{10,}$/.test(workId) || !existsSync(file)) throw new Error("--work WORK-<ID> must name a planned work order.");
-  const interrupted = recordInterruptedRun(root, workId);
+  const release = acquireRunLock(root, workId);
+  try {
+    return await runPlannedWorkOrderLocked(options, file, log);
+  } finally {
+    release();
+  }
+}
+
+async function runPlannedWorkOrderLocked(options: { root: string; requester: AuthenticatedPrincipal; workId: string; reverify?: boolean; replayStaleBase?: boolean; modelFactory?: CodingModelFactory }, file: string, log: Log): Promise<RanWorkOrder> {
+  const { root, requester, workId } = options;
+  const interrupted = recordInterruptedRun(root, workId, undefined, { lockHeld: true });
   if (interrupted.kind !== "NONE") log(`Recovered the interrupted run of ${workId}: ${interrupted.kind}${"reason" in interrupted ? ` — ${interrupted.reason}` : ""}`);
   const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
   const project = engineeringProject(root, order.PROJECT_ID);
@@ -116,7 +130,6 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
     : `Running ${order.WORK_ID} on ${order.PROJECT_ID} (${sandbox.isolation}); stops at PROPOSED or HUMAN_REVIEW_REQUIRED.`,
   );
   const env = loadModelEnv(root);
-  const release = acquireRunLock(root, workId);
   const result = await runWorkOrder({
     root,
     order,
@@ -130,8 +143,8 @@ export async function runPlannedWorkOrder(options: { root: string; requester: Au
     verificationSandbox: sandbox,
     ...(options.reverify ? { reverify: true } : {}),
     ...(options.replayStaleBase ? { replayStaleBase: true } : {}),
-  }).finally(release);
-  writeFileSync(file, `${JSON.stringify(result.order, null, 2)}\n`);
+  });
+  writeFileAtomicSync(file, `${JSON.stringify(result.order, null, 2)}\n`);
   log(`STATUS: ${result.order.STATUS} — ${result.stopReason}`);
   if (result.changePackage) log(`PATCH_ID: ${result.changePackage.PATCH_ID} (${result.changePackage.FILES_CHANGED.length} files, +${result.changePackage.LINES_ADDED}/-${result.changePackage.LINES_REMOVED}) ${result.changePackage.patchPath ?? ""}`);
   if (result.verification) log(`TEST_RUN_ID: ${result.verification.TEST_RUN_ID} — ${result.verification.checks.map((check) => `${check.name}=${check.status}`).join(", ")}`);
@@ -172,7 +185,7 @@ export async function decidePendingWorkOrder(options: { root: string; principal:
 /** The runtime project the current PRJ-BUNTY mission executes against (PRJ-PHASE1000 is BUNTY's own repository). */
 function runtimeProjectId(root: string): string {
   try {
-    return new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION?.RUNTIME_PROJECT_ID ?? "PRJ-PHASE1000";
+    return new MissionStore(root, loadPolicyProject(root)).load().CURRENT_MISSION?.RUNTIME_PROJECT_ID ?? "PRJ-PHASE1000";
   } catch {
     return "PRJ-PHASE1000";
   }
@@ -226,5 +239,16 @@ export function createEngineOps(options: { root: string; actor: string; log?: Lo
       if (!/^[0-9a-f]{40}$/.test(commit)) return false;
       return (await runGit(["cat-file", "-e", `${commit}^{commit}`], project().repository)).exitCode === 0;
     },
+    async branchHead(branch) {
+      if (!/^bunty\/accepted\/WORK-[A-Z0-9]{10,}$/.test(branch)) return null;
+      const resolved = await runGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], project().repository);
+      return resolved.exitCode === 0 ? resolved.stdout.trim() : null;
+    },
+    async inHistory(commit) {
+      if (!/^[0-9a-f]{40}$/.test(commit)) return false;
+      return (await runGit(["merge-base", "--is-ancestor", commit, "HEAD"], project().repository)).exitCode === 0;
+    },
+    validateProposal: async (workId, head) => validateProposalForDecision(root, workId, head),
+    sweep: async () => summarizeSweep(await sweepWorkspace({ root, projectId: loadPolicyProject(root), apply: true })),
   };
 }

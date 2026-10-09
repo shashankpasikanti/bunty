@@ -271,7 +271,7 @@ describe("P5 bounded mission slicer (DEC-033)", () => {
     const unmerged = prepareMissionWorkOrder({ root }, mission.MISSION_ID, closure);
     assert.equal(unmerged.path, null);
     assert.equal(unmerged.compiled.slices[1]?.status, "WAITING_FOR_INTEGRATION");
-    assert.match(unmerged.nextAction, new RegExp(`merge bunty/accepted/${order1.WORK_ID}`));
+    assert.match(unmerged.nextAction, new RegExp(`node scripts/bunty\\.mjs merge --as USR-<HUMAN> --work ${order1.WORK_ID}`));
     const missingFiles = compileWorkOrderDraft(root, mission.MISSION_ID, { closure, isIntegrated: () => true });
     assert.equal(missingFiles.status, "NEEDS_HUMAN_INPUT");
     assert.match(missingFiles.missing.join(" "), /does not exist at HEAD/);
@@ -356,7 +356,7 @@ describe("P5 bounded mission slicer (DEC-033)", () => {
     assert.ok(synced.kind === "RESUMED");
     assert.equal(synced.mission.STATUS, "PARTIALLY_VERIFIED");
     assert.equal(loaded(root).PENDING_APPROVAL?.GATE, "SLICE_INTEGRATION");
-    assert.match(synced.mission.NEXT_ACTION, /merge bunty\/accepted\//);
+    assert.match(synced.mission.NEXT_ACTION, new RegExp(`node scripts/bunty\\.mjs merge --as USR-<HUMAN> --work ${order1.WORK_ID}`));
     const completed = completeMission({ root }, mission.MISSION_ID, human);
     assert.equal(completed.kind, "REFUSED");
     assert.equal(current(root).STATUS, "PARTIALLY_VERIFIED");

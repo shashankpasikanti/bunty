@@ -10,12 +10,14 @@ import { ScopeAuthorizationError, isAuthorizablePath, resolveScopeGrant } from "
 import { ledgerPath, readLedger, verifyLedger } from "../audit-ledger.js";
 import { acceptanceIdTokens, requirementIdentity, testIdOf } from "../test-identity.js";
 import { WORK_ORDER_LIMITS, createWorkOrder, validateWorkOrder, type WorkOrder } from "../work-order.js";
-import { CANONICAL_REGISTRY_PATHS, draftPath, loadCanonicalRegistries, workStateOf, type ControllerContext } from "./continue-controller.js";
+import { CANONICAL_REGISTRY_PATHS, draftPath, loadCanonicalRegistries, loadPolicyProject, workStateOf, type ControllerContext } from "./continue-controller.js";
+import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.js";
 import { buildFailureRecord } from "./error-intelligence.js";
 import { IncidentRegistry, incidentEntry } from "./incident-registry.js";
 import { parentVerified, validateMission, type Mission, type MissionSlice, type MissionStatus, type SlicePlan, type SupersededWork } from "./mission-contract.js";
 import { defaultSliceBounds, integratedCommits, nextSliceAction, planSlices, sliceGateIssues, sliceLabel, sliceProgress, supersessionFor, workOrderSliceFor, type SliceStatus, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStore } from "./mission-store.js";
+import { writeFileAtomicSync } from "../atomic-file.js";
 
 /**
  * Mission -> work-order input compiler (DEC-032). Deterministic and model-free: criteria and tests come only from the
@@ -151,7 +153,7 @@ export function compileWorkOrderDraft(root: string, missionId: string | undefine
   const outcome = (status: WorkOrderDraftStatus, missing: readonly string[], extra: Partial<CompiledWorkOrderDraft> = {}): CompiledWorkOrderDraft => ({ status, missionId: missionId ?? null, missing, input: null, criteria: [], slices: [], plan: null, ...extra });
   let mission: Mission | null;
   try {
-    mission = new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION;
+    mission = new MissionStore(root, loadPolicyProject(root)).load().CURRENT_MISSION;
   } catch (error) {
     return outcome("REFUSED", [`The PRJ-BUNTY mission store cannot be trusted: ${(error as Error).message}`]);
   }
@@ -303,7 +305,7 @@ export function compileWorkOrderDraft(root: string, missionId: string | undefine
 export async function sliceIntegration(root: string, repository: string = root): Promise<(commit: string) => boolean> {
   let mission: Mission | null = null;
   try {
-    mission = new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION;
+    mission = new MissionStore(root, loadPolicyProject(root)).load().CURRENT_MISSION;
   } catch {
     return () => false;
   }
@@ -318,7 +320,7 @@ export async function sliceRunIssues(root: string, repository: string, order: Pi
   if (order.MISSION_ID === undefined) return order.SLICE ? ["A slice work order must name its parent mission."] : [];
   let mission: Mission | null;
   try {
-    mission = new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION;
+    mission = new MissionStore(root, loadPolicyProject(root)).load().CURRENT_MISSION;
   } catch (error) {
     return order.SLICE ? [`The mission store cannot be trusted: ${(error as Error).message}`] : [];
   }
@@ -343,7 +345,7 @@ export function draftProvenanceIssues(root: string, input: SelfDevInput, gate: P
   if (input.mission === undefined) return Object.values(provenance).some((value) => value !== undefined) || input.slice !== undefined ? ["capabilityId, backlogId, scopeHash and slice are valid only together with mission."] : [];
   let mission: Mission | null;
   try {
-    mission = new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION;
+    mission = new MissionStore(root, loadPolicyProject(root)).load().CURRENT_MISSION;
   } catch (error) {
     return [`Mission provenance cannot be checked: ${(error as Error).message}`];
   }
@@ -415,29 +417,30 @@ function recordSlicePlan(context: ControllerContext, store: MissionStore, missio
  * in the mission ledger. A sliced mission records its slice plan once; later slices are written only when their turn comes.
  */
 export function prepareMissionWorkOrder(context: ControllerContext, missionId: string | undefined, closure?: ReadonlyMap<string, string>, gate: Pick<CompileOptions, "stateOf" | "isIntegrated"> = {}): PreparedWorkOrderDraft {
-  if (context.projectId !== undefined && context.projectId !== "PRJ-BUNTY") {
-    return { compiled: refusedDraft(missionId, [`Missions are handled for PRJ-BUNTY only; ${context.projectId} was refused.`]), path: null, nextAction: "None: wrong project." };
+  const projectId = loadPolicyProject(context.root);
+  if (context.projectId !== undefined && context.projectId !== projectId) {
+    return { compiled: refusedDraft(missionId, [`Missions are handled for ${projectId} only; ${context.projectId} was refused.`]), path: null, nextAction: `None: wrong project. ${humanCommand("PROJECT_STATUS")} lists the projects.` };
   }
   const compiled = compileWorkOrderDraft(context.root, missionId, { ...(closure ? { closure } : {}), ...gate });
   if ((compiled.status !== "READY" && compiled.status !== "SLICED") || (compiled.status === "READY" && !compiled.input)) {
     const nextAction =
       compiled.status === "REFUSED"
-        ? "Nothing was written. Approve the mission first (node scripts/bunty.mjs approve) or fix the mission state."
+        ? `Nothing was written. Approve the mission first (${humanCommand("APPROVE", { as: HUMAN_PLACEHOLDER, mission: missionId ?? "MSN-<ID>" })}) or inspect it with ${humanCommand("STATUS")}.`
         : compiled.status === "NEEDS_HUMAN_DECOMPOSITION"
-          ? "Nothing was written. A human must decompose the mission; BUNTY does not guess a split."
-          : "Nothing was written. A human must supply what is listed under MISSING; criteria are never guessed.";
+          ? `Nothing was written; BUNTY does not guess a split. ${docsDecision("REGISTRY_UPDATE", "decompose the mission into smaller backlog items")}`
+          : `Nothing was written; criteria are never guessed. ${docsDecision("ACCEPTANCE_SPEC", "supply what is listed under MISSING")}`;
     return { compiled, path: null, nextAction };
   }
-  const store = new MissionStore(context.root, "PRJ-BUNTY", context.now);
+  const store = new MissionStore(context.root, projectId, context.now);
   let state = store.load();
   let mission = state.CURRENT_MISSION!;
   let path: string;
   if (compiled.status === "SLICED") {
     if (mission.SLICE_PLAN === undefined) {
       const sliced = recordSlicePlan(context, store, mission, compiled.plan!);
-      if (typeof sliced === "string") return { compiled: refusedDraft(missionId, [sliced]), path: null, nextAction: "Nothing was written. Human decision required before the mission can be sliced." };
+      if (typeof sliced === "string") return { compiled: refusedDraft(missionId, [sliced]), path: null, nextAction: `Nothing was written; the mission cannot be sliced as recorded. ${docsDecision("ACCEPTANCE_SPEC", "fix the acceptance specification named in MISSING")} Or ${humanCommand("CANCEL", { as: HUMAN_PLACEHOLDER, mission: missionId ?? "MSN-<ID>", reason: "..." })}.` };
       const issues = validateMission(sliced);
-      if (issues.length > 0) return { compiled: refusedDraft(missionId, issues.map((issue) => `Slice plan: ${issue}`)), path: null, nextAction: "Nothing was written. The slice plan failed the mission contract." };
+      if (issues.length > 0) return { compiled: refusedDraft(missionId, issues.map((issue) => `Slice plan: ${issue}`)), path: null, nextAction: `Nothing was written; the slice plan failed the mission contract. ${docsDecision("ACCEPTANCE_SPEC", "fix the acceptance specification named in MISSING")}` };
       const progress = sliceProgress(sliced.SLICE_PLAN!, gate.stateOf ?? workStateOf(context.root), gate.isIntegrated ?? (() => false));
       const nextAction = nextSliceAction(sliced, progress, false);
       state = store.commit(
@@ -459,7 +462,7 @@ export function prepareMissionWorkOrder(context: ControllerContext, missionId: s
   }
   const text = `${JSON.stringify(compiled.input, null, 2)}\n`;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  writeFileAtomicSync(path, text);
   const nextAction = `Review the generated work-order input ${path}, then run: node scripts/self-dev.mjs plan --as ${mission.APPROVED_BY} --input "${path}"; then node scripts/bunty.mjs link --mission ${mission.MISSION_ID}`;
   const slice = compiled.slices.find((item) => item.input !== null);
   store.commit(

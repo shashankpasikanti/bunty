@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../../packages/contracts/src/ids.js";
 import type { BuntyErrorClass } from "../../../../packages/errors/src/index.js";
 import type { EngineeringErrorRecord } from "../../../engineering-executor/src/types.js";
+import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.js";
 
 /** Phase 5 failure classes (docs/self-improvement/ERROR_INTELLIGENCE.md). */
 export const FAILURE_CLASSES = [
@@ -138,6 +139,15 @@ export const CONTROLLER_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: F
   VERIFICATION_NOT_RUN: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
   PROCESS_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   RUN_INTERRUPTED: { CLASS: "ENVIRONMENT", LAYER: "ORCHESTRATOR" },
+  MODEL_CALL_OUTCOME_UNKNOWN: { CLASS: "ENVIRONMENT", LAYER: "PROVIDER" },
+  PROVIDER_AUTH_FAILED: { CLASS: "AUTH_FAILURE", LAYER: "PROVIDER" },
+  PROVIDER_RATE_LIMITED: { CLASS: "EXTERNAL_PROVIDER", LAYER: "PROVIDER" },
+  PROVIDER_TIMEOUT: { CLASS: "TIMEOUT", LAYER: "PROVIDER" },
+  PROVIDER_NETWORK_FAILURE: { CLASS: "NETWORK_FAILURE", LAYER: "NETWORK" },
+  PROVIDER_UNAVAILABLE: { CLASS: "EXTERNAL_PROVIDER", LAYER: "PROVIDER" },
+  PROVIDER_ERROR: { CLASS: "EXTERNAL_PROVIDER", LAYER: "PROVIDER" },
+  PROPOSAL_INVALID: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  STATE_CORRUPTION: { CLASS: "DATA_QUALITY", LAYER: "STORAGE" },
   ENVIRONMENT_RECOVERY_EXHAUSTED: { CLASS: "ENVIRONMENT", LAYER: "HOST" },
   VERIFICATION_RUN_LIMIT: { CLASS: "ENVIRONMENT", LAYER: "VERIFIER" },
   STALE_BASE_CONFLICT: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
@@ -226,7 +236,19 @@ export function buildFailureRecord(input: FailureInput): FailureRecord {
   const classification = input.classification ?? classifyControllerFailure(input.code);
   const interruption = isEnvironmentInterruption(input.code) && classification.CLASS === "ENVIRONMENT" && !input.retryContext?.repeatedSignatures && !input.retryContext?.budgetExhausted;
   const retry = interruption ? { RETRY_SAFE: true, ROLLBACK_REQUIRED: false, HUMAN_REQUIRED: false, reason: "verification did not execute; re-verify the same preserved candidate with no model call" } : retrySafety(classification.CLASS, input.retryContext);
-  const nextAction = input.nextAction ?? (retry.HUMAN_REQUIRED ? `Human review required: ${retry.reason}.` : retry.RETRY_SAFE ? "Retry within the remaining budget." : `Resolve before retrying: ${retry.reason}.`);
+  const autopilot = humanCommand("AUTOPILOT", { as: HUMAN_PLACEHOLDER });
+  const providerFailed = input.code.startsWith("PROVIDER_") && classification.CLASS !== "AUTH_FAILURE";
+  const nextAction =
+    input.nextAction ??
+    (providerFailed
+      ? `The model provider failed the request (${classification.CLASS}); it is never re-sent automatically. When the provider is available again: ${humanCommand("REPLAN", { as: HUMAN_PLACEHOLDER, mission: "MSN-<MISSION>", reason: "provider failure" })}, or ${humanCommand("CANCEL", { as: HUMAN_PLACEHOLDER, mission: "MSN-<MISSION>", reason: "..." })}.`
+      : retry.HUMAN_REQUIRED
+      ? classification.CLASS === "AUTH_FAILURE"
+        ? `${docsDecision("CREDENTIAL", `set the missing or rejected credential (${retry.reason})`)} Then ${autopilot}.`
+        : `Human review required: ${retry.reason}. Inspect it with ${humanCommand("INCIDENTS")}, then ${autopilot}.`
+      : retry.RETRY_SAFE
+        ? `The autopilot retries this within the remaining budget: ${autopilot}.`
+        : `Resolve before retrying (${retry.reason}), then ${autopilot}.`);
   return {
     ERROR_ID: errorIdFor(input.projectId, input.sourceKey, input.code),
     INCIDENT_ID: incidentIdFor(input.projectId, input.sourceKey),

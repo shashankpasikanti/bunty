@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { replaceFileSync } from "../../atomic-file.js";
+import { writeFileAtomicSync } from "../../atomic-file.js";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { listFiles, runGit } from "../../../../engineering-executor/src/workspace.js";
 import { isProjectId } from "../error-intelligence.js";
+import { docsDecision } from "../human-actions.js";
 import { assertPortable } from "./checkpoint.js";
 import { PROJECT_STATE_FILES, ProjectStateError, ProjectStateStore, UNKNOWN, type BuntyProjectRecord } from "./project-state.js";
 import { PortfolioStore } from "./portfolio.js";
@@ -135,8 +136,7 @@ export async function inspectProject(input: { buntyRoot: string; projectPath: st
   new PortfolioStore(input.buntyRoot).setLocation(projectId, path);
   const target = importProposalPath(input.buntyRoot, projectId);
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(`${target}.tmp`, `${JSON.stringify(proposal, null, 2)}\n`);
-  replaceFileSync(`${target}.tmp`, target);
+  writeFileAtomicSync(target, `${JSON.stringify(proposal, null, 2)}\n`);
   return proposal;
 }
 
@@ -182,12 +182,12 @@ export function confirmImport(input: { buntyRoot: string; projectId: string; con
         DEPLOYMENT_STATE: proposal.FINDINGS.DEPLOYMENT_HINTS.length > 0 ? `HINTS_FOUND (${proposal.FINDINGS.DEPLOYMENT_HINTS.length}); status ${UNKNOWN}` : UNKNOWN,
         VERIFICATION_LEVEL: UNKNOWN,
       }),
-      NEXT_RECOMMENDED_ACTION: "Human: review .bunty/, record the roadmap and backlog, then enable governed execution for this project.",
+      NEXT_RECOMMENDED_ACTION: `${docsDecision("PROJECT_STATE_REVIEW", "review .bunty/ and record the roadmap and backlog")} Then ${docsDecision("PROJECT_ENABLEMENT", `enable governed execution for ${input.projectId}`)}`,
       UPDATED_AT: at,
     },
   });
   const all = Object.keys(PROJECT_STATE_FILES) as (keyof typeof PROJECT_STATE_FILES)[];
-  portfolio.upsert({ PROJECT_ID: input.projectId, NAME: proposal.NAME, STATUS: "IMPORTED", CURRENT_MISSION: UNKNOWN, NEXT_ACTION: "Human review of .bunty/ state", LAST_APPROVED_COMMIT: UNKNOWN, LAST_RUN_AT: at, LAST_OUTCOME: "IMPORT_CONFIRMED" });
+  portfolio.upsert({ PROJECT_ID: input.projectId, NAME: proposal.NAME, STATUS: "IMPORTED", CURRENT_MISSION: UNKNOWN, NEXT_ACTION: docsDecision("PROJECT_STATE_REVIEW", "review the new .bunty/ state"), LAST_APPROVED_COMMIT: UNKNOWN, LAST_RUN_AT: at, LAST_OUTCOME: "IMPORT_CONFIRMED" });
   return {
     projectId: input.projectId,
     created: created.map((file) => `.bunty/${PROJECT_STATE_FILES[file]}`),

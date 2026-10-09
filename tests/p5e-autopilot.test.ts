@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BuntyId } from "../packages/contracts/src/ids.js";
@@ -516,7 +516,17 @@ describe("P5 autonomous run controller (DEC-034)", () => {
     for (const [file, source] of sources) {
       for (const forbidden of [/\brunWorkOrder\b/, /\bdecideWorkOrder\b/, /\bapproveMission\b/, /\bcompleteMission\b/, /\bcreateCodingModelAdapter\b/, /\bloadModelEnv\b/, /git merge/, /--ff-only/, /["'`]merge["'`]/, /node:child_process/]) assert.doesNotMatch(source, forbidden, `${file} ${forbidden}`);
     }
-    for (const file of ["services/self-development/src/engine-ops.ts", "scripts/bunty.mjs", "scripts/self-dev.mjs"]) assert.doesNotMatch(readFileSync(join(repoRoot, file), "utf8"), /["'`]merge["'`]|git merge|--ff-only/, file);
+    for (const file of ["services/self-development/src/engine-ops.ts", "scripts/self-dev.mjs"]) assert.doesNotMatch(readFileSync(join(repoRoot, file), "utf8"), /["'`]merge["'`]|git merge|--ff-only/, file);
+    // DEC-041: the only merge is the human-requested one; bunty.mjs hands it to human-merge.ts and runs no git itself.
+    const bunty = readFileSync(join(repoRoot, "scripts/bunty.mjs"), "utf8");
+    assert.doesNotMatch(bunty, /["'`]merge["'`]|git merge|--ff-only|runGit\(\s*\[\s*["'`]merge/, "scripts/bunty.mjs");
+    assert.match(bunty, /async function merge\(\) \{\s*const result = await humanMergeAcceptedWork\(context, flags\.work, actor\(\)\);/);
+    const humanMerge = readFileSync(join(repoRoot, "services/self-development/src/phase5/human-merge.ts"), "utf8");
+    assert.match(humanMerge, /actor\.authMode !== "development"/);
+    assert.doesNotMatch(humanMerge, /\bpush\b["'`]|["'`]reset["'`]|--force\b|createCodingModelAdapter|loadModelEnv/);
+    for (const file of readdirSync(join(repoRoot, "services/self-development/src"), { recursive: true }).map(String).filter((name) => name.endsWith(".ts") && !name.replaceAll("\\", "/").endsWith("phase5/human-merge.ts"))) {
+      assert.doesNotMatch(readFileSync(join(repoRoot, "services/self-development/src", file), "utf8"), /\[\s*["'`]merge["'`]\s*,\s*["'`]--(ff-only|no-ff)/, file);
+    }
     assert.equal(protectedMatch("services/self-development/src/phase5/autopilot/autopilot.ts")?.ruleId, "SELF-DEV");
     assert.equal(protectedMatch("services/self-development/src/engine-ops.ts")?.ruleId, "SELF-DEV");
     assert.equal(protectedMatch("tests/p5e-autopilot.test.ts")?.ruleId, "GATE-SECURITY-TESTS-P5E");

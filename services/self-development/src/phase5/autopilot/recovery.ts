@@ -24,7 +24,7 @@ export const SAFE_RECOVERY_POLICY: Readonly<Record<string, RecoveryRule>> = {
   MISSION_TOO_LARGE: { action: "SLICE", explanation: "The mission exceeds the bounded-mission limit; the deterministic slicer cuts it into ordered slices (DEC-033)." },
   ENVIRONMENT_RESOURCE_BLOCKED: { action: "CHECKPOINT_AND_EXIT", explanation: "Resources are below the preflight thresholds; the checkpoint is saved and the next run retries once resources change." },
   DEPENDENCY_NOT_ACCEPTED: { action: "WAIT", explanation: "An earlier slice is not ACCEPTED yet; the mission waits for it." },
-  WAITING_FOR_INTEGRATION: { action: "WAIT", explanation: "An accepted slice is not merged into the main branch yet; merging stays a human action." },
+  WAITING_FOR_INTEGRATION: { action: "WAIT", explanation: "An accepted slice is not merged yet; a human merges it with node scripts/bunty.mjs merge --as USR-<YOU> --work <WORK_ID>." },
   STALE_PROJECT_STATE: { action: "SYNC", explanation: "Mission state lags the engine's own evidence; it is synchronised from the work-order ledgers." },
   STALE_PENDING_APPROVAL: { action: "SYNC", explanation: "The recorded pending gate no longer matches the evidence; it is synchronised from the work-order ledgers." },
   HOST_SUSPENDED: { action: "REVERIFY", explanation: "The host was suspended while the candidate was being verified; the same preserved patch is verified again with no model call (DEC-036)." },
@@ -76,6 +76,11 @@ export const AUTOPILOT_FAILURE_MAP: Readonly<Record<string, { readonly CLASS: Fa
   AUTH_FAILURE: { CLASS: "AUTH_FAILURE", LAYER: "PROVIDER" },
   DOCKER_UNAVAILABLE: { CLASS: "ENVIRONMENT", LAYER: "SANDBOX" },
   UNEXPECTED_ERROR: { CLASS: "UNKNOWN", LAYER: "ORCHESTRATOR" },
+  STATE_CORRUPTION: { CLASS: "DATA_QUALITY", LAYER: "STORAGE" },
+  STATE_CORRUPTION_RECOVERED: { CLASS: "DATA_QUALITY", LAYER: "STORAGE" },
+  PROPOSAL_INVALID: { CLASS: "CONTRACT_DEFECT", LAYER: "ORCHESTRATOR" },
+  LEASE_LOST: { CLASS: "ENVIRONMENT", LAYER: "ORCHESTRATOR" },
+  MODEL_CALL_OUTCOME_UNKNOWN: { CLASS: "ENVIRONMENT", LAYER: "PROVIDER" },
 };
 
 export function classifyAutopilotFailure(code: string): { readonly CLASS: FailureClass; readonly LAYER: FailureLayer } {
@@ -85,6 +90,7 @@ export function classifyAutopilotFailure(code: string): { readonly CLASS: Failur
 /** Maps an exception thrown by an engine operation onto a failure code. Unrecognised errors stay UNEXPECTED_ERROR (UNKNOWN). */
 export function codeForError(error: unknown): string {
   const message = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  if (error instanceof Error && error.name === "LedgerCorruptionError") return "STATE_CORRUPTION";
   if (/ETIMEDOUT|timed? ?out/i.test(message)) return "TIMEOUT";
   if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|network/i.test(message)) return "NETWORK_FAILURE";
   if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|credential/i.test(message)) return "AUTH_FAILURE";

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { replaceFileSync } from "../../atomic-file.js";
+import { writeFileAtomicSync } from "../../atomic-file.js";
 import { dirname, join, resolve } from "node:path";
 import { isProjectId } from "../error-intelligence.js";
 import { assertPortable, relativizePaths } from "./checkpoint.js";
@@ -176,10 +176,7 @@ export class ProjectStateStore {
     }
     assertPortable(content, `${BUNTY_STATE_DIR}/${PROJECT_STATE_FILES[file]}`);
     const path = this.pathOf(file);
-    mkdirSync(dirname(path), { recursive: true });
-    const temporary = `${path}.tmp`;
-    writeFileSync(temporary, typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
-    replaceFileSync(temporary, path);
+    writeFileAtomicSync(path, typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
   }
 
   updateCurrentState(patch: Partial<Omit<CurrentState, "SCHEMA" | "PROJECT_ID">>, at: string): CurrentState {

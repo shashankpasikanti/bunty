@@ -183,14 +183,14 @@ export function nextSliceAction(mission: Pick<Mission, "MISSION_ID" | "SLICE_PLA
   const current = progress.find((item) => item.status !== "ACCEPTED");
   if (!current) {
     const unmerged = progress.find((item) => !item.integrated);
-    if (unmerged) return `Human: merge bunty/accepted/${unmerged.slice.WORK_ID} (${unmerged.label}) into the main branch and attest the new HEAD (node scripts/self-dev.mjs attest --as USR-<HUMAN>), then run parent verification: node scripts/bunty.mjs verify --mission ${id}`;
+    if (unmerged) return `Human: merge the accepted ${unmerged.label} (${unmerged.slice.WORK_ID}) with node scripts/bunty.mjs merge --as USR-<HUMAN> --work ${unmerged.slice.WORK_ID}, then run parent verification at the new HEAD: node scripts/bunty.mjs verify --mission ${id} (the autopilot attests the new HEAD and runs it too: node scripts/bunty.mjs autopilot --as USR-<HUMAN>)`;
     return parentPassed ? `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${id}` : `All ${progress.length} slices are ACCEPTED. Run parent-level verification of the full acceptance contract: node scripts/bunty.mjs verify --mission ${id}`;
   }
   if (current.status === "READY") return `${current.label} (${current.slice.ACCEPTANCE_IDS[0]}..${current.slice.ACCEPTANCE_IDS.at(-1)}) is next: node scripts/bunty.mjs prepare --mission ${id}; review the slice draft, then node scripts/self-dev.mjs plan --as USR-<HUMAN> --input <draft>; then node scripts/bunty.mjs link --mission ${id}`;
   if (current.status === "IN_PROGRESS") return `${current.label} is in progress as ${current.slice.WORK_ID} (${current.work?.status ?? "unknown"}): node scripts/self-dev.mjs run --as USR-<HUMAN> --work ${current.slice.WORK_ID}, then the human decision, then node scripts/bunty.mjs sync`;
   const previous = progress[progress.indexOf(current) - 1];
-  if (current.status === "WAITING_FOR_INTEGRATION" && previous) return `Human: merge bunty/accepted/${previous.slice.WORK_ID} (${previous.label}, commit ${previous.work?.commit ?? "?"}) into the main branch and attest the new HEAD (node scripts/self-dev.mjs attest --as USR-<HUMAN>), then node scripts/bunty.mjs prepare --mission ${id} for ${current.label}`;
-  return `${current.label} waits for ${previous?.label ?? "the previous slice"}.`;
+  if (current.status === "WAITING_FOR_INTEGRATION" && previous) return `Human: merge the accepted ${previous.label} (${previous.slice.WORK_ID}, commit ${previous.work?.commit ?? "?"}) with node scripts/bunty.mjs merge --as USR-<HUMAN> --work ${previous.slice.WORK_ID}, then run the autopilot for ${current.label}: node scripts/bunty.mjs autopilot --as USR-<HUMAN>`;
+  return `${current.label} waits for ${previous?.label ?? "the previous slice"}; run the autopilot again when it has finished: node scripts/bunty.mjs autopilot --as USR-<HUMAN>`;
 }
 
 /** Commits (from the list) that are ancestors of HEAD in the repository. Unreachable Git means nothing is integrated. */

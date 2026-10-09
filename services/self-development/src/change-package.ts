@@ -4,6 +4,7 @@ import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids
 import { sanitizeEvidenceContent, stableEvidenceHash } from "../../../packages/evidence/src/index.js";
 import { runGit } from "../../engineering-executor/src/index.js";
 import { normalizeRepoPath } from "./protected-boundary.js";
+import { writeFileAtomicSync } from "./atomic-file.js";
 
 export interface ChangedFileStat {
   readonly path: string;
@@ -87,8 +88,8 @@ export async function buildChangePackage(input: { readonly worktree: string; rea
   if (!input.artifactDir) return { status: "PACKAGED", changePackage, patch };
   const patchPath = join(input.artifactDir, `${changePackage.PATCH_ID}.patch`);
   mkdirSync(dirname(patchPath), { recursive: true });
-  writeFileSync(patchPath, patch, "utf8");
-  writeFileSync(join(input.artifactDir, `${changePackage.PATCH_ID}.json`), `${JSON.stringify({ ...changePackage, patchPath }, null, 2)}\n`, "utf8");
+  writeFileAtomicSync(patchPath, patch);
+  writeFileAtomicSync(join(input.artifactDir, `${changePackage.PATCH_ID}.json`), `${JSON.stringify({ ...changePackage, patchPath }, null, 2)}\n`);
   return { status: "PACKAGED", changePackage: { ...changePackage, patchPath }, patch };
 }
 

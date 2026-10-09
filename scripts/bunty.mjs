@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectTestSandbox, engineeringProjects, runGit } from "../dist/services/engineering-executor/src/index.js";
-import { buildRepositoryIndex, parseFlags, protectedDependencyClosure } from "../dist/services/self-development/src/index.js";
+import { buildRepositoryIndex, parseFlags, protectedDependencyClosure, summarizeSweep, sweepWorkspace } from "../dist/services/self-development/src/index.js";
 import {
   FailurePatternStore,
   IncidentRegistry,
@@ -22,6 +22,7 @@ import {
   probeParentVerification,
   refuse,
   replanMission,
+  reverifyParentMission,
   sliceIntegration,
   syncMission,
   verifyParentMission,
@@ -32,6 +33,12 @@ import {
   ProjectStateError,
   recordProjectRun,
   runAutopilot,
+  docsDecision,
+  humanCommand,
+  humanMergeAcceptedWork,
+  validateProposalAtHead,
+  acquireProjectLease,
+  breakUnverifiableLease,
 } from "../dist/services/self-development/src/phase5/index.js";
 import { createEngineOps, decidePendingWorkOrder, humanPrincipalFor } from "../dist/services/self-development/src/engine-ops.js";
 
@@ -45,9 +52,13 @@ function usage() {
   console.log(`Usage (build first with npm run build). Missions for PRJ-BUNTY only; code changes run only through scripts/self-dev.mjs.
   node scripts/bunty.mjs autopilot --as USR-... [--project PRJ-BUNTY] [--max-steps 40]
       drive the approved mission slice by slice (preflight, attest, plan, link, run, sync, parent verification);
-      stops at human gates: mission approval, work-order decision, merging, mission completion, policy or failure review
+      stops at human gates: mission approval, work-order decision, merge (bunty merge), mission completion, policy or failure review
   node scripts/bunty.mjs decide --as USR-... --decision APPROVE|REJECT [--work WORK-...] [--reason "..."]
       human REVIEWER decision on the PROPOSED work order (defaults to the pending one); never merges
+  node scripts/bunty.mjs merge --as USR-... --work WORK-...
+      human-requested merge of an ACCEPTED work order of the current mission (DEC-041): fast-forward when possible, else one
+      --no-ff merge commit with WORK_ID/Merged-by trailers; refused on a dirty tree, detached HEAD, a moved accepted branch
+      or an unmerged earlier slice; a conflict is aborted and handed back to you. No push, no reset, no model call.
   node scripts/bunty.mjs project import <repo-path> [--project PRJ-...]   read-only inspection; writes nothing into the repo
   node scripts/bunty.mjs project import --project PRJ-... --confirm --as USR-...   create the missing .bunty/ files
   node scripts/bunty.mjs project continue --project PRJ-...   reload a project's own state and report where it stopped
@@ -58,17 +69,24 @@ function usage() {
   node scripts/bunty.mjs prepare --mission MSN-...                 compile the approved mission into a complete work-order input (no model call)
   node scripts/bunty.mjs link --mission MSN-... [--work WORK-...]  link the work order self-dev plan created for the mission
   node scripts/bunty.mjs sync              read linked self-dev work orders and ledgers
-  node scripts/bunty.mjs verify --mission MSN-...                  parent-level verification of a sliced mission (DEC-033) at HEAD
+  node scripts/bunty.mjs verify [--as USR-...] --mission MSN-...   parent-level verification of a sliced mission (DEC-033) at HEAD;
+      after a FAILED parent verification, --as USR-... re-runs it at the current HEAD (DEC-041)
   node scripts/bunty.mjs complete --as USR-... --mission MSN-...   human completion (every work order ACCEPTED)
-  node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]
+  node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]   from any open status; refused while a work order runs
   node scripts/bunty.mjs replan --as USR-... --mission MSN-... --reason "..."
-      re-plan a BLOCKED sliced mission whose slice work order halted IMPLEMENTATION_REPAIR_REQUIRED (DEC-040): the work order
-      is superseded as history, the slice is unlinked for a fresh work order at the current HEAD; mission, slice, acceptance
-      criteria, scope grant and approval are kept; nothing is run, approved or merged. Then run autopilot again.
+      re-plan a BLOCKED mission whose stopped work order recorded why it stopped (a halt, a refusal or a human REJECT) and
+      was not a security event (DEC-040/DEC-041): the work order is superseded as history and a fresh work order is planned
+      at the current HEAD; mission, slice, acceptance criteria, scope grant and approval are kept; nothing is run, approved
+      or merged. Then run autopilot again.
   node scripts/bunty.mjs incidents backfill    load the committed incident seed and failure patterns (idempotent)
   node scripts/bunty.mjs incidents list
+  node scripts/bunty.mjs maintenance [--apply] [--break-lease --as USR-...]
+      classify executor worktrees, bunty/run-* branches and leftover temp files as ACTIVE, PRESERVED or ORPHANED; the default is
+      a dry run, --apply removes only ORPHANED items (never bunty/accepted/*, ledgers, patches or certification evidence; DEC-041);
+      --break-lease moves aside a controller lease BUNTY cannot verify (another host or unreadable) after you confirmed no BUNTY
+      process holds it
 
-Approve, complete, cancel and replan require BUNTY_AUTH_MODE=development and a human --as USR-<ID>.`);
+Approve, complete, cancel, replan and merge require BUNTY_AUTH_MODE=development and a human --as USR-<ID>.`);
 }
 
 function capabilityOf(id) {
@@ -195,12 +213,49 @@ async function decide() {
     process.exitCode = 1;
     return;
   }
+  if (flags.decision === "APPROVE") {
+    const gate = await validateProposalAtHead(root, workId);
+    if (!gate.valid) {
+      console.log(`PROPOSAL_GATE: ${gate.kind} — ${gate.issues.join(" ")}`);
+      console.log(`Nothing was approved. ${gate.kind === "STALE" ? `The autopilot replays the same patch at HEAD first: ${humanCommand("AUTOPILOT", { as: flags.as })}` : `Inspect it with ${humanCommand("STATUS")} and ${humanCommand("INCIDENTS")}; ${humanCommand("AUTOPILOT", { as: flags.as })} records an invalid proposal so the mission can be replanned.`}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   const { approval, order } = await decidePendingWorkOrder({ root, workId, principal: humanPrincipalFor(root, flags.as, ["REVIEWER"]), decision: flags.decision, ...(flags.reason ? { reason: flags.reason } : {}) });
   console.log(`APPROVAL_ID: ${approval.APPROVAL_ID} — ${approval.outcome}: ${approval.reason}`);
-  if (approval.COMMIT_ID) console.log(`COMMIT_ID: ${approval.COMMIT_ID} on ${approval.acceptedBranch} (not merged; HEAD unchanged; integrating it stays a human action)`);
+  if (approval.COMMIT_ID) console.log(`COMMIT_ID: ${approval.COMMIT_ID} on ${approval.acceptedBranch} (not merged; HEAD unchanged). A human merges it with: ${humanCommand("MERGE", { as: flags.as, work: workId })}`);
   console.log(`STATUS: ${order.STATUS}`);
   if (approval.outcome === "DENIED") process.exitCode = 1;
   print(syncMission(context, { isIntegrated: await sliceIntegration(root) }));
+}
+
+async function merge() {
+  const result = await humanMergeAcceptedWork(context, flags.work, actor());
+  console.log(`MERGE: ${result.status} (${result.code}) — ${result.message}`);
+  if (result.strategy) console.log(`STRATEGY: ${result.strategy}; HEAD ${result.before} -> ${result.after}`);
+  if (result.sync) print(result.sync);
+  console.log(`NEXT_ACTION: ${result.nextAction}`);
+  if (result.status === "REFUSED" || result.status === "MERGE_CONFLICT") process.exitCode = 1;
+}
+
+async function sweep(apply) {
+  const report = await sweepWorkspace({ root, projectId: flags.project ?? "PRJ-BUNTY", apply });
+  for (const item of report.items) if (item.action !== "KEPT" || flags.verbose === "true") console.log(`  ${item.action} ${item.class} ${item.kind} ${item.id} — ${item.reason}${item.detail ? ` (${item.detail})` : ""}`);
+  console.log(summarizeSweep(report));
+  console.log(`NEXT_ACTION: ${apply ? `Run ${humanCommand("AUTOPILOT", { as: flags.as ?? "USR-<YOU>" })} to continue.` : `Nothing was changed. Remove the orphaned items with ${humanCommand("MAINTENANCE", { apply: "" })}`}`);
+  if (report.counts.FAILED > 0) process.exitCode = 1;
+}
+
+async function maintenance() {
+  if (flags["break-lease"] === "true") {
+    if (process.env.BUNTY_AUTH_MODE !== "development" || !/^USR-[A-Z0-9]{10,}$/.test(flags.as ?? "")) return print(refuse(context, "APPROVER_NOT_HUMAN", "Breaking a controller lease is a human decision: set BUNTY_AUTH_MODE=development and pass --as USR-<ID>."));
+    const broken = breakUnverifiableLease(root, flags.project ?? "PRJ-BUNTY");
+    console.log(`BREAK_LEASE: ${broken.broken ? "DONE" : "NOT_BROKEN"} — ${broken.reason}`);
+    if (!broken.broken) process.exitCode = 1;
+  }
+  if (flags.apply === "true") return withLease(() => sweep(true))();
+  return sweep(false);
 }
 
 async function project() {
@@ -211,7 +266,7 @@ async function project() {
       const confirmed = confirmImport({ buntyRoot: root, projectId: flags.project ?? "", confirmedBy: flags.as ?? "" });
       console.log(`Imported ${confirmed.projectId}. Created: ${confirmed.created.join(", ") || "nothing (all present)"}.`);
       if (confirmed.kept.length > 0) console.log(`Kept as they were: ${confirmed.kept.join(", ")}.`);
-      console.log("NEXT_ACTION: review the new .bunty/ files in that repository and commit them there.");
+      console.log(`NEXT_ACTION: ${docsDecision("PROJECT_STATE_REVIEW", "review the new files and commit them in that repository")} Then: ${humanCommand("PROJECT_STATUS")}`);
       return;
     }
     if (sub === "import") {
@@ -254,6 +309,11 @@ async function project() {
 
 async function verify() {
   flags.mission = currentMissionId();
+  const before = missionStatus(context);
+  if (before.kind === "RESUMED" && before.mission.STATUS === "BLOCKED" && before.mission.SLICE_PLAN?.PARENT_VERIFICATION?.STATUS === "FAIL") {
+    const reopened = reverifyParentMission(context, flags.mission, actor());
+    if (reopened.kind === "REFUSED") return print(reopened);
+  }
   const current = missionStatus(context);
   if (current.kind !== "RESUMED" || current.mission.MISSION_ID !== flags.mission || !current.mission.SLICE_PLAN || current.mission.STATUS !== "VERIFYING") return print(verifyParentMission(context, flags.mission, undefined));
   const project = engineeringProjects(root).find((item) => item.id === current.mission.RUNTIME_PROJECT_ID);
@@ -271,20 +331,47 @@ async function replan() {
   print(replanMission(context, flags.mission, actor(), flags.reason ?? "", { head: head?.exitCode === 0 ? head.stdout.trim() : "", ...(process.env.BUNTY_ENVIRONMENT_ID ? { environmentId: process.env.BUNTY_ENVIRONMENT_ID } : {}) }));
 }
 
+/** A mutating command holds the project's controller lease, so it never interleaves with the autopilot or another command. */
+function withLease(run) {
+  return async () => {
+    const projectId = flags.project ?? "PRJ-BUNTY";
+    const acquired = acquireProjectLease(root, projectId, { command });
+    if (acquired.kind !== "ACQUIRED") {
+      console.log(`${acquired.kind}: ${acquired.message}`);
+      console.log(
+        `NEXT_ACTION: ${
+          acquired.kind === "WAITING"
+            ? `Run ${humanCommand("STATUS")} to watch the running controller, then run this command again after it stops.`
+            : `Human decision: confirm that no BUNTY process holds ${acquired.path}, then ${humanCommand("MAINTENANCE", { apply: "", "break-lease": "", as: flags.as ?? "USR-<YOU>" })}.`
+        }`,
+      );
+      process.exitCode = acquired.kind === "WAITING" ? 75 : 2;
+      return;
+    }
+    try {
+      await run();
+    } finally {
+      acquired.lease.release();
+    }
+  };
+}
+
 const commands = {
   continue: () => print(continueMission(context)),
   status: () => print(missionStatus(context)),
-  sync: async () => print(syncMission(context, { isIntegrated: await sliceIntegration(root) })),
-  approve: () => print(approveMission(context, flags.mission, actor())),
-  prepare,
-  verify,
-  link: async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) })),
-  complete: () => print(completeMission(context, currentMissionId(), actor())),
-  cancel: () => print(cancelMission(context, flags.mission, actor(), flags.reason ?? "")),
-  replan,
+  sync: withLease(async () => print(syncMission(context, { isIntegrated: await sliceIntegration(root) }))),
+  approve: withLease(() => print(approveMission(context, flags.mission, actor()))),
+  prepare: withLease(prepare),
+  verify: withLease(verify),
+  link: withLease(async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) }))),
+  complete: withLease(() => print(completeMission(context, currentMissionId(), actor()))),
+  cancel: withLease(() => print(cancelMission(context, flags.mission, actor(), flags.reason ?? ""))),
+  replan: withLease(replan),
   incidents,
   autopilot,
-  decide,
+  decide: withLease(decide),
+  merge: withLease(merge),
+  maintenance,
   project,
 };
 if (!commands[command]) usage();

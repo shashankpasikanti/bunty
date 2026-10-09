@@ -8,6 +8,7 @@ import { readRevisionFiles } from "./repo-index.js";
 import type { ResourcePreflight } from "./resource-preflight.js";
 import { commandResult, manifestFor, runShardedSuite, sha256, shardPassed, type CommandResult, type ShardResult, type TestManifest } from "./test-manifest.js";
 import { BUNTY_VERIFICATION_COMMANDS } from "./verification.js";
+import { writeFileAtomicSync } from "./atomic-file.js";
 
 export const ATTESTATION_SCHEMA = 1;
 
@@ -175,7 +176,7 @@ export async function createAttestation(options: AttestOptions): Promise<{ reado
   const attestation: BaselineAttestation = { ...body, bodySha256: attestationBodyHash(body) };
   const path = attestationPath(root, project.id, facts.revision);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(attestation, null, 2)}\n`, "utf8");
+  writeFileAtomicSync(path, `${JSON.stringify(attestation, null, 2)}\n`);
   attestationLedger(root).append("ATTESTED", {}, { attestationId: attestation.attestationId, projectId: project.id, revision: facts.revision, status: attestation.status, bodySha256: attestation.bodySha256, totals, path });
   return { attestation, path };
 }

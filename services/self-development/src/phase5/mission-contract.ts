@@ -16,13 +16,13 @@ export const MISSION_TRANSITIONS: Readonly<Record<MissionStatus, readonly Missio
   DRAFT: ["PLANNED", "CANCELLED"],
   PLANNED: ["APPROVED", "CANCELLED"],
   APPROVED: ["RUNNING", "CANCELLED"],
-  RUNNING: ["CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "BLOCKED", "FAILED"],
+  RUNNING: ["CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "BLOCKED", "FAILED", "CANCELLED"],
   CHECKPOINTED: ["RUNNING"],
   /** DEC-033: some, not all, slices of a sliced mission are ACCEPTED; the next slice runs from here. */
-  PARTIALLY_VERIFIED: ["RUNNING", "BLOCKED"],
-  VERIFYING: ["REVIEW", "BLOCKED", "FAILED"],
-  REVIEW: ["HUMAN_APPROVAL", "BLOCKED", "FAILED"],
-  HUMAN_APPROVAL: ["COMPLETE", "BLOCKED"],
+  PARTIALLY_VERIFIED: ["RUNNING", "BLOCKED", "CANCELLED"],
+  VERIFYING: ["REVIEW", "BLOCKED", "FAILED", "CANCELLED"],
+  REVIEW: ["HUMAN_APPROVAL", "BLOCKED", "FAILED", "CANCELLED"],
+  HUMAN_APPROVAL: ["COMPLETE", "BLOCKED", "CANCELLED"],
   BLOCKED: ["PLANNED", "CANCELLED"],
   COMPLETE: [],
   FAILED: [],
@@ -77,18 +77,27 @@ export interface HarnessRetriedWork {
 }
 
 /**
- * DEC-040: a slice work order whose candidate failed a concrete check (IMPLEMENTATION_REPAIR_REQUIRED), replaced after a
- * human REPLAN decision by a fresh work order for the same slice at the current HEAD. It stays a historical failure.
+ * DEC-040/DEC-041 dispositions a human may replan. UNCLASSIFIED is a recorded halt without a gate disposition (resource
+ * block, refused acceptance contract, lost run); HUMAN_REJECTED is a work order a human REJECTED. Secret content, the
+ * protected boundary and security gate failures are never replanned.
+ */
+export const REPLAN_DISPOSITIONS = ["IMPLEMENTATION_REPAIR_REQUIRED", "HUMAN_DECISION", "VERIFICATION_CONTINUE", "HARNESS_RECOVERY", "ENVIRONMENT_RECOVERY", "POLICY_BLOCK", "UNCLASSIFIED", "HUMAN_REJECTED"] as const;
+export type ReplanDisposition = (typeof REPLAN_DISPOSITIONS)[number];
+
+/**
+ * DEC-040: a stopped work order replaced after a human REPLAN decision by a fresh work order for the same slice (or, for an
+ * unsliced mission, the same mission) at the current HEAD. It stays a historical failure and never counts as ACCEPTED.
  */
 export interface ImplementationReplannedWork {
   readonly WORK_ID: BuntyId<"WORK">;
-  readonly STATUS: "HUMAN_REVIEW_REQUIRED";
+  readonly STATUS: "HUMAN_REVIEW_REQUIRED" | "REJECTED";
   readonly HALT: string;
-  readonly DISPOSITION: "IMPLEMENTATION_REPAIR_REQUIRED";
+  readonly DISPOSITION: ReplanDisposition;
   readonly REASON: string;
   readonly MODEL_CALLS: number;
   readonly COST_USD: number;
-  readonly SLICE_ID: BuntyId<"SLC">;
+  /** null for an unsliced mission (DEC-041). */
+  readonly SLICE_ID: BuntyId<"SLC"> | null;
   readonly INCIDENT_ID: BuntyId<"INC">;
   readonly REPLANNED_BY: BuntyId<"USR">;
   readonly REPLANNED_AT_HEAD: string;
@@ -176,6 +185,8 @@ export interface Mission {
   readonly SLICE_PLAN?: SlicePlan;
   /** DEC-036: recorded environment recoveries; the recovered work order stays linked and keeps its patch. */
   readonly ENVIRONMENT_RECOVERIES?: readonly EnvironmentRecovery[];
+  /** DEC-041: replanned work orders of an unsliced mission (a sliced mission records them in SLICE_PLAN). */
+  readonly SUPERSEDED_WORK?: readonly ImplementationReplannedWork[];
   readonly CLOSED_BY?: BuntyId<"USR">;
   readonly NEXT_ACTION: string;
   readonly CREATED_AT: string;
@@ -287,7 +298,24 @@ export function validateMission(mission: Mission): readonly string[] {
   }
   if (mission.STATUS === "COMPLETE" && !idOf(mission.CLOSED_BY, "USR")) issues.push("COMPLETE requires CLOSED_BY to name a human USR identity.");
   issues.push(...environmentRecoveryIssues(mission));
+  if (mission.SUPERSEDED_WORK !== undefined) {
+    if (mission.SLICE_PLAN !== undefined) issues.push("A sliced mission records superseded work in SLICE_PLAN.SUPERSEDED_WORK only.");
+    for (const item of mission.SUPERSEDED_WORK) {
+      if (!(mission.WORK_IDS ?? []).includes(item.WORK_ID)) issues.push(`Superseded ${item.WORK_ID} is not linked to the mission.`);
+      if (item.SLICE_ID !== null) issues.push(`Replanned ${item.WORK_ID} of an unsliced mission cannot name a slice.`);
+      issues.push(...replannedIssues(item));
+    }
+  }
   if (typeof mission.NEXT_ACTION !== "string" || mission.NEXT_ACTION.trim() === "") issues.push("NEXT_ACTION is required.");
+  return issues;
+}
+
+function replannedIssues(item: ImplementationReplannedWork): string[] {
+  const issues: string[] = [];
+  if (item.DECISION !== "DEC-040") issues.push(`Replanned ${item.WORK_ID} must be a DEC-040 decision.`);
+  if (!["HUMAN_REVIEW_REQUIRED", "REJECTED"].includes(item.STATUS) || !REPLAN_DISPOSITIONS.includes(item.DISPOSITION) || !/^[A-Z][A-Z_]+$/.test(item.HALT ?? "") || !Number.isInteger(item.MODEL_CALLS) || item.MODEL_CALLS < 0 || !(item.COST_USD >= 0)) issues.push(`Replanned ${item.WORK_ID} must stay a historical stopped work order with its recorded halt, disposition, model calls and cost.`);
+  if (item.DISPOSITION === "HUMAN_REJECTED" ? item.STATUS !== "REJECTED" : item.STATUS !== "HUMAN_REVIEW_REQUIRED") issues.push(`Replanned ${item.WORK_ID}: status ${item.STATUS} does not match disposition ${item.DISPOSITION}.`);
+  if (!idOf(item.INCIDENT_ID, "INC") || !idOf(item.REPLANNED_BY, "USR") || !/^[0-9a-f]{40}$/.test(item.REPLANNED_AT_HEAD ?? "") || !(item.REASON ?? "").trim()) issues.push(`Replanned ${item.WORK_ID} needs its incident, the deciding human, a reason and the HEAD it was replanned at.`);
   return issues;
 }
 
@@ -315,10 +343,10 @@ const DELIVERABLE_TEST = /^tests\/[\w.-]+\.test\.ts$/;
 const covers = (path: string, entries: readonly string[]) => entries.some((entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)));
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
-export const supersededWorkIds = (mission: Pick<Mission, "SLICE_PLAN">): readonly string[] => (mission.SLICE_PLAN?.SUPERSEDED_WORK ?? []).map((item) => item.WORK_ID);
+export const supersededWorkIds = (mission: Pick<Mission, "SLICE_PLAN"> & { readonly SUPERSEDED_WORK?: Mission["SUPERSEDED_WORK"] }): readonly string[] => [...(mission.SLICE_PLAN?.SUPERSEDED_WORK ?? []), ...(mission.SUPERSEDED_WORK ?? [])].map((item) => item.WORK_ID);
 
 /** Linked work orders that count for completion: superseded (historical) work orders never do. */
-export const activeWorkIds = (mission: Pick<Mission, "WORK_IDS" | "SLICE_PLAN">): BuntyId<"WORK">[] => mission.WORK_IDS.filter((id) => !supersededWorkIds(mission).includes(id));
+export const activeWorkIds = (mission: Pick<Mission, "WORK_IDS" | "SLICE_PLAN"> & { readonly SUPERSEDED_WORK?: Mission["SUPERSEDED_WORK"] }): BuntyId<"WORK">[] => mission.WORK_IDS.filter((id) => !supersededWorkIds(mission).includes(id));
 
 /** PASS parent-level verification that covers exactly the slices' linked work orders. */
 export function parentVerified(mission: Pick<Mission, "SLICE_PLAN">): boolean {
@@ -373,10 +401,9 @@ export function slicePlanIssues(mission: Mission): string[] {
       if (!slices.some((slice) => slice.SLICE_ID === item.SLICE_ID)) issues.push(`Retried ${item.WORK_ID} names a slice outside the plan.`);
       if (!idOf(item.INCIDENT_ID, "INC") || !/^REM-HARNESS-\d{3}$/.test(item.REMEDIATION_ID ?? "") || !idOf(item.RETRIED_BY, "USR")) issues.push(`Retried ${item.WORK_ID} needs its incident, a registered harness remediation and the human who decided the retry.`);
     } else if (item.DECISION === "DEC-040") {
-      if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.DISPOSITION !== "IMPLEMENTATION_REPAIR_REQUIRED" || !/^[A-Z][A-Z_]+$/.test(item.HALT ?? "") || !Number.isInteger(item.MODEL_CALLS) || item.MODEL_CALLS < 0 || !(item.COST_USD >= 0)) issues.push(`Replanned ${item.WORK_ID} must stay a historical IMPLEMENTATION_REPAIR_REQUIRED failure with its recorded halt, model calls and cost.`);
+      issues.push(...replannedIssues(item));
       if (!slices.some((slice) => slice.SLICE_ID === item.SLICE_ID)) issues.push(`Replanned ${item.WORK_ID} names a slice outside the plan.`);
-      if (!idOf(item.INCIDENT_ID, "INC") || !idOf(item.REPLANNED_BY, "USR") || !/^[0-9a-f]{40}$/.test(item.REPLANNED_AT_HEAD ?? "") || !(item.REASON ?? "").trim()) issues.push(`Replanned ${item.WORK_ID} needs its incident, the deciding human, a reason and the HEAD it was replanned at.`);
-    } else if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.HALT !== "ACCEPTANCE_CONTRACT_REFUSED" || item.MODEL_CALLS !== 0 || item.DECISION !== "DEC-033") issues.push(`Superseded ${item.WORK_ID} must stay a historical ACCEPTANCE_CONTRACT_REFUSED failure with 0 model calls.`);
+    } else if (item.STATUS !== "HUMAN_REVIEW_REQUIRED" || item.HALT !== "ACCEPTANCE_CONTRACT_REFUSED" || item.MODEL_CALLS !== 0 || item.DECISION !== "DEC-033") issues.push(`Superseded ${(item as SupersededWork).WORK_ID} must stay a historical ACCEPTANCE_CONTRACT_REFUSED failure with 0 model calls.`);
   }
   const retried = (plan.SUPERSEDED_WORK ?? []).filter((item): item is HarnessRetriedWork => item.DECISION === "DEC-035");
   if (new Set(retried.map((item) => `${item.SLICE_ID}:${item.REMEDIATION_ID}`)).size !== retried.length) issues.push("A slice is retried at most once per harness remediation.");
@@ -453,8 +480,8 @@ export function retrySliceAfterHarnessDefect(mission: Mission, retried: HarnessR
   if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can retry a slice (mission is ${mission.STATUS}).`);
   if (!idOf(context.actor, "USR") || retried.RETRIED_BY !== context.actor) throw new Error("A slice retry requires the deciding human USR identity.");
   const plan = mission.SLICE_PLAN;
-  if (!plan) throw new Error(`Mission ${mission.MISSION_ID} has no slice plan; an unsliced mission is re-planned (BLOCKED -> PLANNED) instead.`);
-  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it must be re-planned.`);
+  if (!plan) throw new Error(`Mission ${mission.MISSION_ID} has no slice plan; an unsliced mission is replanned (node scripts/bunty.mjs replan) instead.`);
+  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it cannot keep its approval (node scripts/bunty.mjs cancel).`);
   const slice = plan.SLICES.find((item) => item.SLICE_ID === retried.SLICE_ID);
   if (!slice || slice.WORK_ID !== retried.WORK_ID) throw new Error(`${retried.WORK_ID} is not the work order of slice ${retried.SLICE_ID}.`);
   if (plan.SLICES.some((item) => item.INDEX > slice.INDEX && item.WORK_ID !== undefined)) throw new Error(`A later slice is already linked; ${retried.SLICE_ID} cannot be retried.`);
@@ -481,9 +508,19 @@ export function replanSliceAfterImplementationFailure(mission: Mission, replanne
   if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can be replanned (mission is ${mission.STATUS}).`);
   if (!idOf(context.actor, "USR") || replanned.REPLANNED_BY !== context.actor) throw new Error("A replan requires the deciding human USR identity.");
   if (!replanned.REASON.trim()) throw new Error("A replan requires a reason.");
-  const plan = mission.SLICE_PLAN;
-  if (!plan) throw new Error(`Mission ${mission.MISSION_ID} has no slice plan; only a sliced mission can replan a slice.`);
   if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it cannot keep its approval.`);
+  const plan = mission.SLICE_PLAN;
+  if (!plan) {
+    if (replanned.SLICE_ID !== null) throw new Error(`${mission.MISSION_ID} is unsliced; the replanned work order cannot name a slice.`);
+    if (activeWorkIds(mission).at(-1) !== replanned.WORK_ID) throw new Error(`${replanned.WORK_ID} is not the active work order of ${mission.MISSION_ID}.`);
+    return {
+      ...mission,
+      STATUS: "APPROVED",
+      INCIDENT_IDS: mission.INCIDENT_IDS.includes(replanned.INCIDENT_ID) ? mission.INCIDENT_IDS : [...mission.INCIDENT_IDS, replanned.INCIDENT_ID],
+      SUPERSEDED_WORK: [...(mission.SUPERSEDED_WORK ?? []), replanned],
+      NEXT_ACTION: context.nextAction,
+    };
+  }
   const slice = plan.SLICES.find((item) => item.SLICE_ID === replanned.SLICE_ID);
   if (!slice || slice.WORK_ID !== replanned.WORK_ID) throw new Error(`${replanned.WORK_ID} is not the work order of slice ${replanned.SLICE_ID}.`);
   if (plan.SLICES.some((item) => item.INDEX > slice.INDEX && item.WORK_ID !== undefined)) throw new Error(`A later slice is already linked; ${replanned.SLICE_ID} cannot be replanned.`);
@@ -509,7 +546,7 @@ export function replanSliceAfterImplementationFailure(mission: Mission, replanne
 export function resumeAfterEnvironmentInterruption(mission: Mission, recovery: EnvironmentRecovery, context: { readonly actor: string | undefined; readonly anySliceAccepted: boolean; readonly nextAction: string }): Mission {
   if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can resume after an environment interruption (mission is ${mission.STATUS}).`);
   if (!idOf(context.actor, "USR") || recovery.RECOVERED_BY !== context.actor) throw new Error("An environment recovery requires the deciding human USR identity.");
-  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it must be re-planned.`);
+  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it cannot keep its approval (node scripts/bunty.mjs cancel).`);
   if (!activeWorkIds(mission).includes(recovery.WORK_ID)) throw new Error(`${recovery.WORK_ID} is not an active work order of ${mission.MISSION_ID}.`);
   const previous = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === recovery.WORK_ID).length;
   if (previous >= MAX_MISSION_ENVIRONMENT_RECOVERIES) throw new Error(`${recovery.WORK_ID} already used ${previous} environment recoveries; a human decides.`);
@@ -520,6 +557,20 @@ export function resumeAfterEnvironmentInterruption(mission: Mission, recovery: E
     ENVIRONMENT_RECOVERIES: [...(mission.ENVIRONMENT_RECOVERIES ?? []), recovery],
     NEXT_ACTION: context.nextAction,
   };
+}
+
+/**
+ * DEC-041: a sliced mission blocked by a FAILED parent verification goes back to VERIFYING on a human request, so parent
+ * verification runs again at the current HEAD. The FAIL record stays in the mission ledger; nothing else changes.
+ */
+export function reopenParentVerification(mission: Mission, context: { readonly actor: string | undefined; readonly nextAction: string }): Mission {
+  if (mission.STATUS !== "BLOCKED") throw new Error(`Only a BLOCKED mission can re-run parent verification (mission is ${mission.STATUS}).`);
+  if (!idOf(context.actor, "USR")) throw new Error("Re-running parent verification requires a human USR identity.");
+  const plan = mission.SLICE_PLAN;
+  if (!plan || plan.PARENT_VERIFICATION?.STATUS !== "FAIL") throw new Error(`${mission.MISSION_ID} was not blocked by a failed parent verification.`);
+  if (plan.SLICES.some((slice) => slice.WORK_ID === undefined)) throw new Error(`${mission.MISSION_ID} has an unlinked slice; parent verification needs every slice.`);
+  if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed.`);
+  return { ...mission, STATUS: "VERIFYING", NEXT_ACTION: context.nextAction };
 }
 
 export function linkWorkOrder(mission: Mission, workId: BuntyId<"WORK">, order?: { readonly ALLOWED_SCOPE: readonly string[]; readonly MISSION_ID?: string; readonly SLICE?: WorkOrderSlice }): Mission {
