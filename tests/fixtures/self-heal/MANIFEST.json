@@ -1,0 +1,28 @@
+{
+  "PURPOSE": "DEC-043 self-heal replay fixtures (tests/p5n, tests/p5p). Copies of historical evidence; the sources are never modified.",
+  "FILES": [
+    {
+      "FILE": "work-ec5-incident.json",
+      "SOURCE": "artifacts/phase5/PRJ-BUNTY/incidents.jsonl",
+      "SOURCE_SHA256": "ec8e3292e57835098589580f8903070d907af0fbd22aa3b794c8a7d66f337053",
+      "SOURCE_ENTRY_SEQ": 11,
+      "SOURCE_ENTRY_HASH": "3aa277ca0097bd1ff35e6c23442d7ce380689d68a7f79f3342f183f9515bca7c",
+      "SHA256": "28d880dd131da39ab73f2d32b575b65839bd8a2c7642847875de5008d4beadcc",
+      "CONTENT": "data of the incident ledger entry for INC-6EB1A533375094AC20 (WORK-EC5ED3C6C365B5B08B, HARNESS_DEFECT, EMPTY_PATCH)"
+    },
+    {
+      "FILE": "gate-v2-b661fd2.steps.txt",
+      "SOURCE": "artifacts/certification/gate-v2-b661fd2f3e896b5080be6a076cf583fda7ea00e7.log",
+      "SOURCE_SHA256": "addae87e0c99175f4bcf6ec7fbf51eb125cf7c128037c4ece392df3052a71bc8",
+      "SHA256": "07434bb33becb6e5ed3a027ac12ac9dac472d73f13b6d133fe15820371a238b9",
+      "CONTENT": "the step timing lines (== NAME: exit N (Xs)) of the V2 exact-HEAD gate log; historical evidence only, never a threshold"
+    },
+    {
+      "FILE": "../work-ec5/ledger.jsonl",
+      "SOURCE": "artifacts/self-dev/WORK-EC5ED3C6C365B5B08B/ledger.jsonl",
+      "SHA256": "bf99810a779870e1db03a62e4eb2e5bbf32dd04ed40b1e2dd1097711d10607e4",
+      "CONTENT": "reused DEC-042 fixture (see tests/fixtures/work-ec5/MANIFEST.json); model-call timings and the HALTED entry"
+    }
+  ],
+  "SYNTHETIC": "Every other replay input is synthetic and built inside the tests (scripted autopilot results, temp roots); 0 real model calls."
+}

@@ -1,0 +1,6 @@
+== BUILD: exit 0 (13s)
+== PHASE5: exit 0 (207s) tests 233 pass 233 fail 0
+== FULL_REGRESSION: exit 0 (369s) tests 566 pass 566 fail 0
+== SECURITY: exit 0 (3s)
+== E2E: exit 0 (23s)
+== ATTESTATION: exit 0 (994s)

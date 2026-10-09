@@ -39,8 +39,11 @@ import {
   validateProposalAtHead,
   acquireProjectLease,
   breakUnverifiableLease,
+  runSelfHeal,
+  SELF_HEAL_OWNER,
 } from "../dist/services/self-development/src/phase5/index.js";
 import { createEngineOps, decidePendingWorkOrder, humanPrincipalFor } from "../dist/services/self-development/src/engine-ops.js";
+import { createSelfHealEnvironment } from "../dist/services/self-development/src/phase5/self-heal/engine-actions.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const [command, ...rest] = process.argv.slice(2);
@@ -53,6 +56,10 @@ function usage() {
   node scripts/bunty.mjs autopilot --as USR-... [--project PRJ-BUNTY] [--max-steps 40]
       drive the approved mission slice by slice (preflight, attest, plan, link, run, sync, parent verification);
       stops at human gates: mission approval, work-order decision, merge (bunty merge), mission completion, policy or failure review
+  node scripts/bunty.mjs autopilot --as USR-SHASHANK001 [--project PRJ-BUNTY] --self-heal [--max-iterations 24]
+      DEC-043: loops the autopilot under the owner's standing self-heal policy: approves a proposal that passed every gate,
+      merges accepted work (never forced; a conflict stops), replans a slice whose failure is PROVEN, waits out resources or a
+      provider, and completes the mission after parent verification passed; everything else stops with HUMAN_REQUIRED
   node scripts/bunty.mjs decide --as USR-... --decision APPROVE|REJECT [--work WORK-...] [--reason "..."]
       human REVIEWER decision on the PROPOSED work order (defaults to the pending one); never merges
   node scripts/bunty.mjs merge --as USR-... --work WORK-...
@@ -195,7 +202,30 @@ function currentMissionId() {
   return current.kind === "RESUMED" ? current.mission.MISSION_ID : undefined;
 }
 
+async function selfHeal() {
+  const projectId = flags.project ?? "PRJ-BUNTY";
+  if (projectId !== "PRJ-BUNTY") return print(refuse(context, "PROJECT_NOT_ALLOWED", `--self-heal runs for PRJ-BUNTY only; ${projectId} was refused.`));
+  if (process.env.BUNTY_AUTH_MODE !== "development" || flags.as !== SELF_HEAL_OWNER) return print(refuse(context, "APPROVER_NOT_HUMAN", `--self-heal acts under the standing policy of ${SELF_HEAL_OWNER}: set BUNTY_AUTH_MODE=development and pass --as ${SELF_HEAL_OWNER}.`));
+  const maxIterations = Number.parseInt(flags["max-iterations"] ?? "24", 10);
+  const env = createSelfHealEnvironment({ root, projectId, owner: flags.as, ...(process.env.BUNTY_ENVIRONMENT_ID ? { environmentId: process.env.BUNTY_ENVIRONMENT_ID } : {}), log: (line) => console.log(`    ${line}`) });
+  const report = await runSelfHeal(env, { ...(Number.isFinite(maxIterations) && maxIterations > 0 ? { maxIterations } : {}), log: (line) => console.log(line) });
+  console.log("");
+  if (report.diagnosis) {
+    const d = report.diagnosis;
+    console.log(`  FAILURE_SIGNATURE: ${d.FAILURE_SIGNATURE}`);
+    console.log(`  ROOT_CAUSE_CLASS: ${d.ROOT_CAUSE_CLASS} (${d.ROOT_CAUSE_STATUS})${d.KNOWN_PATTERN ? ` KNOWN_PATTERN ${d.KNOWN_PATTERN}` : ""}`);
+    console.log(`  SAFE_AUTO_FIX: ${d.SAFE_AUTO_FIX}; MODEL_NEEDED: ${d.MODEL_NEEDED ? "YES" : "NO"}; RECERTIFICATION_REQUIRED: ${d.RECERTIFICATION_REQUIRED ? "YES" : "NO"}`);
+  }
+  for (const reason of report.reasons) console.log(`  REASON: ${reason}`);
+  console.log(`  ACTIONS: ${report.actions.join(", ") || "none"}`);
+  console.log(`  MODEL_CALLS: ${report.modelCalls}`);
+  console.log(`  OUTCOME: ${report.status}`);
+  console.log(`NEXT_ACTION: ${report.nextAction}`);
+  process.exitCode = report.exitCode;
+}
+
 async function autopilot() {
+  if (flags["self-heal"] === "true") return selfHeal();
   const projectId = flags.project ?? "PRJ-BUNTY";
   const maxSteps = Number.parseInt(flags["max-steps"] ?? "40", 10);
   const result = await runAutopilot(

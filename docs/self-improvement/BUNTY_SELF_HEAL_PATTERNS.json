@@ -1,0 +1,159 @@
+{
+  "DECISION": "DEC-043",
+  "PURPOSE": "Historical remediations whose root cause was PROVEN and whose fix the owner approved. The self-heal supervisor seeds them into the project's failure memory; a pattern applies only when every field of its APPLICABILITY_RULE matches and its remediation commit is in HEAD.",
+  "patterns": [
+    {
+      "LESSON_ID": "DEC-042",
+      "FAILURE_SIGNATURE": "5eb8ed368c5f2b33",
+      "INCIDENT_IDS": ["INC-6EB1A533375094AC20"],
+      "CLASSES": ["HARNESS_DEFECT"],
+      "LAYERS": ["EXECUTOR"],
+      "ROOT_CAUSE_CLASS": "HARNESS_DEFECT",
+      "ROOT_CAUSE": "A value import cycle in protected code (mission-contract -> scope-authorization -> mission-store -> incident-registry -> anti-thrashing -> environment-recovery -> mission-contract) made every focused test of WORK-EC5 throw a TDZ ReferenceError before any assertion; the harness then reverted both candidates and reported EMPTY_PATCH.",
+      "FAILURE_PATTERN": "WORK-EC5ED3C6C365B5B08B stopped at HUMAN_REVIEW_REQUIRED (EMPTY_PATCH, HARNESS_RECOVERY) because of the harness import cycle, not because of its candidate.",
+      "REMEDIATION": "DEC-042 (commit 11164502110deeead9df90668124da9ab5f290fb) breaks the cycle (phase5/mission-limits.ts) and records candidate evidence; WORK-EC5 stays history and the slice gets a fresh work order at HEAD with the same acceptance criteria and scope.",
+      "VERIFICATION": "The replacement work order passes the DEC-041 proposal gate at HEAD: focused acceptance tests, full regression and security; parent verification later passes.",
+      "EVIDENCE": [
+        "docs/self-improvement/AUTOPILOT_V2_BASELINE.json INCIDENT_R2 (ROOT_CAUSE_STATUS PROVEN)",
+        "tests/fixtures/work-ec5/MANIFEST.json (Docker replay: ReferenceError before the fix, 5/5 acceptance tests after it)"
+      ],
+      "ENVIRONMENT": ["DOCKER_SANDBOX"],
+      "APPLICABILITY_RULE": {
+        "WORK_IDS": ["WORK-EC5ED3C6C365B5B08B"],
+        "HALT_CODES": ["EMPTY_PATCH", "NO_SURVIVING_PATCH"],
+        "DISPOSITIONS": ["HARNESS_RECOVERY"],
+        "REQUIRES_COMMITS_IN_HEAD": ["11164502110deeead9df90668124da9ab5f290fb"]
+      },
+      "REPAIR": {
+        "ACTION": "AUTO_REPLAN",
+        "DESCRIPTION": "Supersede WORK-EC5 as history and plan a fresh work order for the same slice at HEAD (DEC-040 replan path); acceptance criteria, scope grant and approval are unchanged."
+      },
+      "DO_NOT_RETRY_RULE": {
+        "MAX_FAILED_REUSE": 1,
+        "DESCRIPTION": "If the replacement work order fails again, the remediation no longer explains the failure; a human decides."
+      },
+      "FIRST_SEEN": "2026-10-09T02:37:48.934Z",
+      "OCCURRENCE_COUNT": 1,
+      "SUCCESSFUL_REUSE_COUNT": 0,
+      "FAILED_REUSE_COUNT": 0
+    },
+    {
+      "LESSON_ID": "DEC-036",
+      "FAILURE_SIGNATURE": "8b2e774fa3a8d615",
+      "INCIDENT_IDS": [],
+      "CLASSES": ["ENVIRONMENT"],
+      "LAYERS": ["HOST"],
+      "ROOT_CAUSE_CLASS": "ENVIRONMENT",
+      "ROOT_CAUSE": "The host slept or the verification process was interrupted; the candidate was neither passed nor blamed (host-suspend detection by wall-clock overshoot and heartbeat gap).",
+      "FAILURE_PATTERN": "A work order halted with ENVIRONMENT_RECOVERY (HOST_SUSPENDED or VERIFICATION_INTERRUPTED) while its candidate patch is preserved.",
+      "REMEDIATION": "DEC-036 (commit 677cba9cb22fdd2133760eaff9d8b99b0caf8002): the autopilot verifies the same preserved candidate again with 0 model calls.",
+      "VERIFICATION": "The re-verification of the same patch passes the focused, regression and security checks.",
+      "EVIDENCE": ["tests/p5h-environment-recovery.test.ts", "docs/self-improvement/AUTOPILOT_V2_BASELINE.json REGRESSION_REPLAY WORK-43ED9B7229270BE4AA"],
+      "ENVIRONMENT": ["DOCKER_SANDBOX", "LOCAL_PROCESS"],
+      "APPLICABILITY_RULE": {
+        "HALT_CODES": ["HOST_SUSPENDED", "VERIFICATION_INTERRUPTED"],
+        "DISPOSITIONS": ["ENVIRONMENT_RECOVERY"],
+        "REQUIRES_COMMITS_IN_HEAD": ["677cba9cb22fdd2133760eaff9d8b99b0caf8002"]
+      },
+      "REPAIR": {
+        "ACTION": "ENGINE_RECOVERY",
+        "DESCRIPTION": "Run the certified autopilot again; it re-verifies the preserved candidate without a new patch or model call."
+      },
+      "DO_NOT_RETRY_RULE": {
+        "MAX_FAILED_REUSE": 3,
+        "DESCRIPTION": "Interruptions that keep recurring are no longer a transient environment event; a human inspects the host."
+      },
+      "OCCURRENCE_COUNT": 1,
+      "SUCCESSFUL_REUSE_COUNT": 0,
+      "FAILED_REUSE_COUNT": 0
+    },
+    {
+      "LESSON_ID": "DEC-037",
+      "FAILURE_SIGNATURE": "e19dd04fc977cc20",
+      "INCIDENT_IDS": [],
+      "CLASSES": ["CONTEXT_DEFECT"],
+      "LAYERS": ["EXECUTOR"],
+      "ROOT_CAUSE_CLASS": "CONTEXT_DEFECT",
+      "ROOT_CAUSE": "The proposal was built on a base that HEAD has moved past, and replaying the same patch at HEAD proved a conflict with newer commits.",
+      "FAILURE_PATTERN": "A work order halted with STALE_BASE_CONFLICT (HUMAN_DECISION) after the stale-base replay.",
+      "REMEDIATION": "DEC-037 (commit 175244876f45a6257373dda6b673419908f6cf83): a replayable stale proposal is replayed by the autopilot with the same patch; a proven conflict is a semantic Git conflict and a human decides (bunty replan or cancel).",
+      "VERIFICATION": "A replayed proposal passes the proposal gate at HEAD; a conflict is never approved silently.",
+      "EVIDENCE": ["tests/p5i-stale-base-recovery.test.ts", "tests/p5k-git-matrix.test.ts"],
+      "ENVIRONMENT": ["DOCKER_SANDBOX", "LOCAL_PROCESS"],
+      "APPLICABILITY_RULE": {
+        "HALT_CODES": ["STALE_BASE_CONFLICT"],
+        "REQUIRES_COMMITS_IN_HEAD": ["175244876f45a6257373dda6b673419908f6cf83"]
+      },
+      "REPAIR": {
+        "ACTION": "NONE",
+        "DESCRIPTION": "A proven conflict with newer commits is a semantic Git conflict: a human replans the slice at HEAD or cancels."
+      },
+      "DO_NOT_RETRY_RULE": {
+        "MAX_FAILED_REUSE": 1,
+        "DESCRIPTION": "The pattern only explains the stop; it never authorizes a repair."
+      },
+      "OCCURRENCE_COUNT": 1,
+      "SUCCESSFUL_REUSE_COUNT": 0,
+      "FAILED_REUSE_COUNT": 0
+    },
+    {
+      "LESSON_ID": "DEC-042",
+      "FAILURE_SIGNATURE": "21c3291de8ced12f",
+      "INCIDENT_IDS": [],
+      "CLASSES": ["CONTEXT_DEFECT"],
+      "LAYERS": ["CONTEXT"],
+      "ROOT_CAUSE_CLASS": "CONTEXT_DEFECT",
+      "ROOT_CAUSE": "A protected file the goal builds on was not in the read-only context, so a model call would have run without a required dependency.",
+      "FAILURE_PATTERN": "The orchestrator halted with CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY before any model call.",
+      "REMEDIATION": "DEC-042 (commit 11164502110deeead9df90668124da9ab5f290fb): protected dependencies are READABLE_AS_DEPENDENCY while write protection stays intact; a missing one halts before any model call.",
+      "VERIFICATION": "The dependency is readable as context and still unwritable at every layer (tests/p5l-dependency-context.test.ts).",
+      "EVIDENCE": ["tests/p5l-dependency-context.test.ts"],
+      "ENVIRONMENT": ["DOCKER_SANDBOX", "LOCAL_PROCESS"],
+      "APPLICABILITY_RULE": {
+        "HALT_CODES": ["CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY"],
+        "REQUIRES_COMMITS_IN_HEAD": ["11164502110deeead9df90668124da9ab5f290fb"]
+      },
+      "REPAIR": {
+        "ACTION": "PROPOSED_PATCH",
+        "DESCRIPTION": "Name the required protected dependency in the work order goal so it is read-only context; never widen write scope."
+      },
+      "DO_NOT_RETRY_RULE": {
+        "MAX_FAILED_REUSE": 1,
+        "DESCRIPTION": "A dependency that stays missing after the goal names it is a contract question for a human."
+      },
+      "OCCURRENCE_COUNT": 1,
+      "SUCCESSFUL_REUSE_COUNT": 0,
+      "FAILED_REUSE_COUNT": 0
+    },
+    {
+      "LESSON_ID": "DEC-042",
+      "FAILURE_SIGNATURE": "83b3f0cfb8e9ad95",
+      "INCIDENT_IDS": [],
+      "CLASSES": ["TEST_DEFECT"],
+      "LAYERS": ["TEST_SUITE"],
+      "ROOT_CAUSE_CLASS": "TEST_DEFECT",
+      "ROOT_CAUSE": "A test indexed the repository root at revision HEAD; the Docker attestation copies the tree without .git, so the revision cannot be resolved inside the container.",
+      "FAILURE_PATTERN": "The Docker attestation fails with 'Revision HEAD cannot be resolved.' from a test that indexes the repository root.",
+      "REMEDIATION": "DEC-042 (commit b661fd2f3e896b5080be6a076cf583fda7ea00e7): such tests call buildRepositoryIndex(root, \"HEAD\", { allowWorkingTreeFallback: true }).",
+      "VERIFICATION": "The test passes on the host and in the Docker attestation.",
+      "EVIDENCE": ["tests/p5l-dependency-context.test.ts", "artifacts/certification/AUTOPILOT_V2_CERTIFIED-b661fd2f3e896b5080be6a076cf583fda7ea00e7.json"],
+      "ENVIRONMENT": ["DOCKER_SANDBOX"],
+      "APPLICABILITY_RULE": {
+        "FAILURE_CODES": ["ATTESTATION_FAILED"],
+        "DETAIL_PATTERNS": ["Revision HEAD cannot be resolved"],
+        "REQUIRES_COMMITS_IN_HEAD": ["b661fd2f3e896b5080be6a076cf583fda7ea00e7"]
+      },
+      "REPAIR": {
+        "ACTION": "PROPOSED_PATCH",
+        "DESCRIPTION": "In the failing test, index the repository root with buildRepositoryIndex(root, \"HEAD\", { allowWorkingTreeFallback: true }); BUNTY's own tests are protected, so a human applies it."
+      },
+      "DO_NOT_RETRY_RULE": {
+        "MAX_FAILED_REUSE": 2,
+        "DESCRIPTION": "If the fallback does not fix the attestation, the cause is different."
+      },
+      "OCCURRENCE_COUNT": 1,
+      "SUCCESSFUL_REUSE_COUNT": 0,
+      "FAILED_REUSE_COUNT": 0
+    }
+  ]
+}

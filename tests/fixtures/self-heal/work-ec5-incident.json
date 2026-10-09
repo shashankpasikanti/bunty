@@ -1,0 +1,23 @@
+{
+  "ERROR_ID": "ERR-EE8DC84EDDB71250CB",
+  "INCIDENT_ID": "INC-6EB1A533375094AC20",
+  "MISSION_ID": "MSN-BB45E23FF307AD665F",
+  "WORK_ID": "WORK-EC5ED3C6C365B5B08B",
+  "RUN_ID": "RUN-SDB1BA62781CEAEC7C",
+  "PROJECT_ID": "PRJ-BUNTY",
+  "CLASS": "HARNESS_DEFECT",
+  "LAYER": "EXECUTOR",
+  "ROOT_CAUSE_STATUS": "SUSPECTED",
+  "SUMMARY": "WORK-EC5ED3C6C365B5B08B stopped at HUMAN_REVIEW_REQUIRED (EMPTY_PATCH).",
+  "EVIDENCE": [
+    "artifacts/self-dev/WORK-EC5ED3C6C365B5B08B/ledger.jsonl"
+  ],
+  "RELATED_FAILURES": [],
+  "RETRY_SAFE": false,
+  "ROLLBACK_REQUIRED": false,
+  "HUMAN_REQUIRED": true,
+  "RECOVERY_ACTION": "HARNESS_DEFECT needs a remediation before the same work is retried",
+  "NEXT_ACTION": "Human decision: inspect the evidence (node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ....",
+  "SOURCE_KEY": "WORK-EC5ED3C6C365B5B08B stopped at HUMAN_REVIEW_REQUIRED (EMPTY_PATCH).",
+  "SIGNATURES": []
+}
