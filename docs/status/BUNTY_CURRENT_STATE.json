@@ -1359,9 +1359,34 @@
       "tests": { "files": ["tests/p5j-autopilot-stability.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5J"] },
       "model_calls": 0
     },
+    "self_development_control_plane": {
+      "status": "IMPLEMENTED",
+      "verification": "FULL_REGRESSION_VERIFIED",
+      "decision": "DEC-041",
+      "rule": "No dead end: every stop names a real command, one controller per project, nothing torn by a crash, a model call is never re-sent blind, and BUNTY never merges on its own; a human-requested merge is executed deterministically",
+      "human_exits_from_blocked": ["replan (any recorded stop that is not a security event, unsliced orders included)", "verify again after a parent FAIL", "cancel (every active status)"],
+      "human_merge": "node scripts/bunty.mjs merge --as USR-<ID> --work WORK-<ID>: fast-forward when possible, otherwise one --no-ff merge commit; a conflict is aborted and handed back; refuses a dirty tree, a detached HEAD, a moved or missing accepted branch and anything not ACCEPTED",
+      "proposal_gate": "a PROPOSED candidate is validated against its ledger, HEAD and scope before the WORK_ORDER_DECISION gate",
+      "project_lease": "one controller per project (pid plus process start time); a dead holder is taken over, an unverifiable lease needs a human (maintenance --break-lease)",
+      "workspace_janitor": "node scripts/bunty.mjs maintenance --as USR-<ID> [--apply]: worktrees, run branches and temp files are ACTIVE, PRESERVED or ORPHANED; only orphans are removed",
+      "atomic_state_writes": "fsync'd writes with unique temp names; a torn ledger tail is quarantined to <ledger>.torn-<seq> with a STATE_CORRUPTION_RECOVERED incident; other corruption is STATE_CORRUPTION for a human",
+      "model_call_markers": "MODEL_REQUEST_SENT and MODEL_RESPONSE_RECEIVED are flushed around every call; a crash between them is MODEL_CALL_OUTCOME_UNKNOWN (HUMAN_DECISION, never re-sent)",
+      "provider_failures": "PROVIDER_AUTH_FAILED, PROVIDER_RATE_LIMITED, PROVIDER_TIMEOUT, PROVIDER_NETWORK_FAILURE, PROVIDER_UNAVAILABLE, PROVIDER_ERROR from ledger evidence; never EMPTY_PATCH or CODE_DEFECT",
+      "certification": "docs/self-improvement/AUTOPILOT_V2_BASELINE.json, scripts/autopilot-v2-certify-head.mjs, tag bunty-autopilot-v2-stable; scripts/autopilot-certify.mjs --v2 adds RUN D (SIGKILL at 12 stage boundaries)",
+      "autopilot_v2_stable": "NO until the human runs the exact-HEAD gate",
+      "docker_attestation": "PENDING_HUMAN_GATE",
+      "self_development_operational": "NO",
+      "v1_tag": "bunty-autopilot-v1-stable stays at 3a35ded96c0a5041c8308e8431b8b9057a51d6ff and covers only that commit",
+      "human_gate_preserved": true,
+      "auto_merge": false,
+      "external_project_writes_enabled": false,
+      "cap_msn_002_executed": false,
+      "tests": { "files": ["tests/p5k-human-actions.test.ts", "tests/p5k-human-merge.test.ts", "tests/p5k-proposal-gate.test.ts", "tests/p5k-concurrency-cleanup.test.ts", "tests/p5k-crash-io.test.ts", "tests/p5k-state-matrix.test.ts", "tests/p5k-git-matrix.test.ts", "tests/p5k-resource-matrix.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5K"] },
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) is RUNNING with WORK-43ED9B7229270BE4AA PROPOSED on the stale base 10c9440f47 (approval APP-4365EE88AC7D4BCBBA denied for the stale base). Run node scripts/bunty.mjs autopilot --as USR-SHASHANK001 --project PRJ-BUNTY: under DEC-037 it replays the same PATCH-6794E49DF8B685F027 onto HEAD, re-verifies it with 0 model calls and stops at the human work-order decision; a conflict stops for a human instead. Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Certify Autopilot V2 (DEC-041) at the exact HEAD: close Cursor so at least 2 GB are free for Docker, then run node scripts/autopilot-v2-certify-head.mjs --as USR-SHASHANK001 from PowerShell. Nothing self-develops before that gate passes. Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) stays BLOCKED with WORK-43ED9B7229270BE4AA stopped; a real CAP-MSN-002 trial starts only after the V2 tag exists and a human decides to replan it (node scripts/bunty.mjs replan --as USR-SHASHANK001 --mission MSN-BB45E23FF307AD665F --reason \"...\"). Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }

@@ -1,0 +1,124 @@
+{
+  "BASELINE": "AUTOPILOT_V2",
+  "REVISION": 1,
+  "DECISION": "DEC-041",
+  "PREVIOUS_BASELINE": "docs/self-improvement/AUTOPILOT_V1_BASELINE_R2.json",
+  "STATUS_IN_TREE": "CANDIDATE",
+  "AUTOPILOT_V2_STABLE_SOURCE": "the annotated tag bunty-autopilot-v2-stable and artifacts/certification/AUTOPILOT_V2_CERTIFIED-<commit>.json; this file never records the certified commit, so certifying never needs a later commit",
+  "V1_CERTIFICATION": {
+    "TAG": "bunty-autopilot-v1-stable",
+    "CERTIFIED_COMMIT": "3a35ded96c0a5041c8308e8431b8b9057a51d6ff",
+    "STATUS": "UNCHANGED",
+    "SCOPE": "Covers 3a35ded only. No later commit, including every DEC-040 and DEC-041 commit, inherits AUTOPILOT_V1_STABLE; the V1 tag is never moved or retargeted."
+  },
+  "INCIDENT": {
+    "CLASS": "CONTROL_PLANE_DEFECT",
+    "SUMMARY": "The DEC-041 self-development readiness audit found operational dead ends in the certified V1 control plane: BLOCKED states whose NEXT_ACTION named commands that did not exist (merge, re-verify, provider retry), no governed human merge, no project-level lock against two controllers, a run.lock takeover race, orphaned worktrees, run branches and temp files with no cleanup, non-atomic direct writes and torn ledger tails that crashed the loader, model calls whose outcome was unknowable after a crash, provider failures classified as EMPTY_PATCH, and no matrix tests for state, git, resource, concurrency and crash conditions.",
+    "ROOT_CAUSE_CLASS": "CONTRACT_DEFECT",
+    "ROOT_CAUSE": "V1 certified crash and restart recovery of the autopilot's own stages, but not every exit a human needs from a stopped mission, nor concurrent controllers, filesystem crashes or the model-call boundary. Most fixes land in V1 frozen core files, so CHANGE_POLICY applies.",
+    "REPAIR": "DEC-041: replan eligibility generalised, human re-verify after a parent FAIL, cancel from every active status, a human-actions catalogue that every human-facing NEXT_ACTION must come from, a deterministic human-requested merge (bunty merge), a proposal gate before WORK_ORDER_DECISION, a project lease with stale takeover and an atomic run.lock takeover, the workspace janitor (bunty maintenance), fsync'd unique-temp atomic writes and torn-tail quarantine, MODEL_REQUEST_SENT/MODEL_RESPONSE_RECEIVED markers with MODEL_CALL_OUTCOME_UNKNOWN, a provider failure matrix, extended state consistency (branches, merges), and the P5K matrix tests plus the RUN D kill-point certification.",
+    "MODEL_CALLS": 0,
+    "CAP_MSN_002_EXECUTED": false
+  },
+  "REGRESSION_REPLAY": {
+    "WORK-DAB291F572E0BAF399": "tests/p5k-state-matrix.test.ts (historical stops), tests/p5j-autopilot-stability.test.ts, tests/p5k-resource-matrix.test.ts: the refused over-limit order stays history, is never retried and the mission is replanned or cancelled with supported commands only",
+    "WORK-7B438BEC206BE7AF0F": "tests/p5k-state-matrix.test.ts (historical stops): BLOCKED with a supported NEXT_ACTION; a restart repeats nothing and makes no model call",
+    "WORK-43ED9B7229270BE4AA": "tests/p5h-environment-recovery.test.ts, tests/p5i-stale-base-recovery.test.ts, tests/p5k-state-matrix.test.ts: environment recovery and stale-base replay keep the same patch with 0 model calls",
+    "STALE_BASE": "tests/p5i-stale-base-recovery.test.ts and tests/p5k-git-matrix.test.ts: CURRENT, REPLAYABLE, CONFLICT on overlap, trailer and rewritten history"
+  },
+  "CERTIFICATION_RULE": [
+    "The exact commit claimed as AUTOPILOT_V2_STABLE must pass, at that commit: every Phase 5 test (p5a..p5k), the frozen-core blob check against this baseline, npm run check, npm run security, scripts/autopilot-certify.mjs --v2 RUN A/B/C/D with every counter at 0 and every RUN D kill point fired, and node scripts/self-dev.mjs attest in the Docker sandbox.",
+    "All steps run through scripts/autopilot-v2-certify-head.mjs, which checks that bunty-autopilot-v1-stable still points at its recorded commit and that bunty-autopilot-v2-stable is absent or already at HEAD, resolves HEAD once, refuses tracked changes outside runtime churn files, attests that commit with --revision, and re-checks HEAD at the end; a moved HEAD makes the certification STALE and nothing is claimed.",
+    "On PASS the gate writes artifacts/certification/AUTOPILOT_V2_CERTIFIED-<commit>.json and the annotated tag bunty-autopilot-v2-stable on that commit. Tagging does not move HEAD. A tag that already points elsewhere is never moved.",
+    "No commit after the certified commit inherits the claim. A later commit is uncertified until a new decision and a new exact-HEAD certification."
+  ],
+  "CERTIFICATION": {
+    "GATE": "scripts/autopilot-v2-certify-head.mjs",
+    "COMMAND": "node scripts/autopilot-v2-certify-head.mjs --as USR-<ID>",
+    "E2E_HARNESS": "scripts/autopilot-certify.mjs --v2",
+    "KILL_POINTS": [
+      "ATTESTATION",
+      "LINK",
+      "FOCUSED_TESTS",
+      "REVIEW",
+      "REGRESSION",
+      "SECURITY",
+      "APPROVAL",
+      "DECISION",
+      "MERGE",
+      "BETWEEN_SLICES",
+      "PARENT_VERIFICATION",
+      "COMPLETION"
+    ],
+    "ATTESTATION": "node scripts/self-dev.mjs attest --as USR-... --project PRJ-PHASE1000 --revision <commit>",
+    "LIMITATIONS": [
+      "The E2E engine is scripted at the AutopilotOps boundary and the scripted human bypasses decideWorkOrder and the git merge; engine-level crash recovery is certified by tests/p5h, p5i, p5j and p5k on the real orchestrator, and the deterministic merge by tests/p5k-human-merge and p5k-git-matrix on real repositories.",
+      "A real host sleep, a real Docker restart and real low memory are not exercised; they are simulated as injected faults and resource probe results."
+    ]
+  },
+  "V1_FROZEN_FILES_CHANGED": [
+    "services/self-development/src/orchestrator.ts",
+    "services/self-development/src/engine-ops.ts",
+    "services/self-development/src/run-state.ts",
+    "services/self-development/src/atomic-file.ts",
+    "services/self-development/src/repair-gate.ts",
+    "services/self-development/src/protected-boundary.ts",
+    "services/self-development/src/phase5/autopilot/autopilot.ts",
+    "services/self-development/src/phase5/autopilot/checkpoint.ts",
+    "services/self-development/src/phase5/autopilot/recovery.ts",
+    "services/self-development/src/phase5/autopilot/state-consistency.ts",
+    "services/self-development/src/phase5/autopilot/operator-messages.ts",
+    "services/self-development/src/phase5/mission-store.ts",
+    "services/self-development/src/phase5/continue-controller.ts",
+    "services/self-development/src/phase5/error-intelligence.ts",
+    "scripts/autopilot-certify.mjs"
+  ],
+  "FROZEN_CORE_BLOBS": {
+    "services/self-development/src/orchestrator.ts": "0ff3cbb5a71521c084b7d31aea961224778fffa6",
+    "services/self-development/src/engine-ops.ts": "689f783e9098a2529d78ddbdde06414564f0f439",
+    "services/self-development/src/run-state.ts": "4ee4ee6649d36e72cd06d7cb8fa412129f692ce1",
+    "services/self-development/src/atomic-file.ts": "33d756c184d5f675dc80569408a37c3903864e2d",
+    "services/self-development/src/stale-base.ts": "22dc443a6ccce640f3d9a12ead6a4310a3a15053",
+    "services/self-development/src/environment-recovery.ts": "ff95037f38cfa17605d77efca23e51afb4e0be7d",
+    "services/self-development/src/repair-gate.ts": "bcd642c6bd57a873fac3f9fe9a17c1a70ff1331e",
+    "services/self-development/src/approval-gate.ts": "a299bbd6e912aef317aaa0dbe29c66f9adefab52",
+    "services/self-development/src/work-order.ts": "b680f729241620598dad9e1bff14f3fc24f3a8fd",
+    "services/self-development/src/protected-boundary.ts": "9044344e5fce49fe2b2425a3ea8fa64f8993be5b",
+    "services/self-development/src/phase5/autopilot/autopilot.ts": "5bf8f78ffcd8b189da86fd90096c12a5bb01fd59",
+    "services/self-development/src/phase5/autopilot/checkpoint.ts": "0e60ebb2ca76301ea81c8f9d0fe4448e2bcedc70",
+    "services/self-development/src/phase5/autopilot/recovery.ts": "26fd5ea74c5aff0d3307ded544175b43946d2955",
+    "services/self-development/src/phase5/autopilot/state-consistency.ts": "cd106d2f26b44eb6eb1b361803aae9dd5b60b409",
+    "services/self-development/src/phase5/autopilot/operator-messages.ts": "b794fd52feaef47b1d1df85cf94b9df603e02d62",
+    "services/self-development/src/phase5/mission-store.ts": "ee36c443d9de466e2b9bb0183d0f7ce1f17d50f1",
+    "services/self-development/src/phase5/continue-controller.ts": "d9632a4857adf426cc8c995943286f8a5454a90c",
+    "services/self-development/src/phase5/error-intelligence.ts": "02b9513191e0a29e7fa1413f2c2b02d3ea49046a",
+    "scripts/autopilot-certify.mjs": "2a68b213cdc614a1abd2aaa9332372df4c38bd2d",
+    "scripts/autopilot-v1-certify-head.mjs": "d4fd04a07eae58e40c0afda88ad92251e18d5aba",
+    "services/self-development/src/audit-ledger.ts": "5b1406fa3621b54b4b03d24e66389e6b2e0cf1a3",
+    "services/self-development/src/model-call-ledger.ts": "c9a4f84526cf68e9518cd5c239f3d3ee985a756e",
+    "services/self-development/src/process-identity.ts": "3a7d70bfea056a019a6da8334eb98dd3ebe4f5e5",
+    "services/self-development/src/workspace-janitor.ts": "72bf3a07e50041a01319ca2ebac09626db400ff0",
+    "services/self-development/src/certification.ts": "cf3298049697eef147a5390bcb8b9483f9d2115c",
+    "services/self-development/src/phase5/autopilot/project-lease.ts": "ebe5175722924e85011fef9bede0bf28d9cac412",
+    "services/self-development/src/phase5/human-actions.ts": "21d427608ca104670a0a858242a1b2364e96b257",
+    "services/self-development/src/phase5/human-merge.ts": "b308a1cb207e91b50aefc7571d001ca42c991b89",
+    "services/self-development/src/phase5/proposal-gate.ts": "6183083292fa308611e601d0de61376d7554c024",
+    "services/self-development/src/phase5/mission-replan.ts": "63be7ce5cd51e922ac65d893631a92e00785b831",
+    "scripts/autopilot-v2-certify-head.mjs": "cc4ffc996a615812b5fa652bfb87a8f7f4d63fad"
+  },
+  "CHANGE_POLICY": [
+    "Every path under services/self-development/ stays inside the protected boundary; the engine cannot change the frozen core.",
+    "A change to a frozen core file requires, in order: a recorded incident, a remediation decision, a regression replay of the historical failures (WORK-DAB291F572E0BAF399, WORK-7B438BEC206BE7AF0F, WORK-43ED9B7229270BE4AA and the stale-base case), a new baseline record, and a new run of the exact-HEAD gate at the exact commit under a new certification identity.",
+    "BUNTY never merges on its own; a human-requested merge is executed deterministically (fast-forward when possible, otherwise one --no-ff merge commit; a conflict is aborted and handed back). AUTO_MERGE stays NO.",
+    "This record is superseded by a new record; it is never edited in place once a commit is certified against it."
+  ],
+  "PRESERVED_CAP_MSN_002_EVIDENCE": [
+    "MSN-BB45E23FF307AD665F",
+    "SLC-BE86ED82BE4A4F4F53",
+    "WORK-43ED9B7229270BE4AA",
+    "PATCH-6794E49DF8B685F027"
+  ],
+  "EXTERNAL_PROJECT_WRITES_ENABLED": false,
+  "NO_AUTO_MERGE": true,
+  "CAP_MSN_002_EXECUTED": false
+}
