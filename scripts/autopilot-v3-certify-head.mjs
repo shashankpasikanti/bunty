@@ -7,10 +7,12 @@
  *   1. S = HEAD, tracked tree clean (runtime churn files excepted)
  *   2. npm run build
  *   3. frozen core blobs at S equal AUTOPILOT_V3_BASELINE.json, and every V2 frozen blob is unchanged
- *   4. focused DEC-043 tests (p5m, p5n, p5o)       8. node scripts/autopilot-certify.mjs --v2 (RUN A/B/C/D)
- *   5. every Phase 5 shard (p5a..p5p)                9. self-heal replay suite A-J (p5p)
- *   6. npm run check                                10. node scripts/self-dev.mjs attest --revision S (Docker)
- *   7. npm run security                             11. HEAD still S and tree still clean, else STALE; manifest + tag
+ *   4. focused DEC-043 tests (p5m, p5n, p5o, p5q)  8. node scripts/autopilot-certify.mjs --v2 (RUN A/B/C/D)
+ *   5. every Phase 5 shard (p5a..p5q)                9. self-heal replay suite A-J (p5p)
+ *   6. npm run check                                10. attestation of S: a verified exact-HEAD Docker attestation that
+ *   7. npm run security                                 finished before the gate started is reused (PASS_REUSED),
+ *                                                       otherwise node scripts/self-dev.mjs attest --revision S (FRESH)
+ *                                                   11. HEAD still S and tree still clean, else STALE; manifest + tag
  *
  * Usage: node scripts/autopilot-v3-certify-head.mjs --as USR-...      (PowerShell, at least 2 GB free for Docker)
  * Evidence: artifacts/certification/AUTOPILOT_V3_CERTIFIED-<S>.json, gate-v3-<S>.log and AUTOPILOT_V3_E2E-<S>.json
@@ -31,7 +33,7 @@ const V2_COMMIT = "b661fd2f3e896b5080be6a076cf583fda7ea00e7";
 const BASELINE_PATH = "docs/self-improvement/AUTOPILOT_V3_BASELINE.json";
 const PROJECT_ID = "PRJ-PHASE1000";
 const RUNTIME_CHURN = new Set([".bunty/CURRENT_STATE.json", ".bunty/RUN_HISTORY.json", "apps/web/next-env.d.ts"]);
-const FOCUSED_SHARDS = ["p5m-self-heal", "p5n-performance-intelligence", "p5o-checkpoint-rollback"];
+const FOCUSED_SHARDS = ["p5m-self-heal", "p5n-performance-intelligence", "p5o-checkpoint-rollback", "p5q-attestation-reuse"];
 const REPLAY_SHARDS = ["p5p-self-heal-replay"];
 const PHASE5_SHARDS = [
   "p5a-mission-foundation",
@@ -200,26 +202,42 @@ async function gate() {
     log("\nAttestation skipped: an earlier step failed, so S cannot be certified.");
     return { startedAt, runs };
   }
-  const attest = await run("ATTESTATION", process.execPath, ["scripts/self-dev.mjs", "attest", "--as", operator, "--project", PROJECT_ID, "--revision", S], { BUNTY_AUTH_MODE: "development" });
   const executor = await import(pathToFileURL(join(repoRoot, "dist", "services", "engineering-executor", "src", "index.js")).href);
   const selfDev = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "index.js")).href);
+  const reuse = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "attestation-reuse.js")).href);
   const project = executor.engineeringProjects(repoRoot).find((item) => item.id === PROJECT_ID);
-  const sandbox = await executor.detectTestSandbox(repoRoot, project);
-  const verified = await selfDev.verifyAttestation({ root: repoRoot, project, revision: S, identity: await selfDev.sandboxIdentity(project, sandbox) });
+  const verify = async () => selfDev.verifyAttestation({ root: repoRoot, project, revision: S, identity: await selfDev.sandboxIdentity(project, await executor.detectTestSandbox(repoRoot, project)) });
+
+  // ATTESTATION_EXECUTION_POLICY (V3 baseline revision 2): reuse only a verified exact-HEAD attestation, otherwise attest fresh.
+  const existing = await verify();
+  const decision = reuse.attestationReuseDecision(existing, { revision: S, gateStartedAt: startedAt, now: new Date().toISOString() });
+  if (decision.reuse) {
+    log(`\n== ATTESTATION: REUSED_EXACT_HEAD ${decision.attestationId} (age ${Math.round(decision.ageMs / 1000)}s)\n${decision.reason}\n${decision.integrity}`);
+    const attestation = existing.attestation;
+    record("ATTESTATION", true, { executionMode: "REUSED_EXACT_HEAD", attestationId: decision.attestationId, revision: decision.revision, totals: attestation.totals, bodySha256: attestation.bodySha256, issues: existing.issues, reason: decision.reason });
+    steps.ATTESTATION.result = "PASS_REUSED";
+    return { startedAt, runs, attestation, attestationEvidence: { mode: "REUSED_EXACT_HEAD", integrity: decision.integrity, ageMs: decision.ageMs, reuseReason: decision.reason } };
+  }
+  log(`\nAttestation reuse refused: ${decision.reason}`);
+  const attest = await run("ATTESTATION", process.execPath, ["scripts/self-dev.mjs", "attest", "--as", operator, "--project", PROJECT_ID, "--revision", S], { BUNTY_AUTH_MODE: "development" });
+  const verified = await verify();
   const attestation = verified.attestation;
   const attested = attest.exitCode === 0 && verified.valid && attestation?.revision === S && attestation?.status === "PASS";
   record("ATTESTATION", attested, {
+    executionMode: "FRESH",
     attestationId: attestation?.attestationId ?? null,
     revision: attestation?.revision ?? null,
     totals: attestation?.totals ?? null,
     bodySha256: attestation?.bodySha256 ?? null,
     issues: verified.issues,
+    reuseRefused: decision.reason,
     reason: `exit ${attest.exitCode}, valid ${verified.valid}, ${verified.issues.map((issue) => issue.code).join(", ")}`,
   });
-  return { startedAt, runs, attestation };
+  const integrity = attested ? `VERIFIED: body sha256 ${attestation.bodySha256}, fresh attestation exit 0` : `NOT_VERIFIED: ${verified.issues.map((issue) => issue.code).join(", ") || `attest exit ${attest.exitCode}`}`;
+  return { startedAt, runs, attestation, attestationEvidence: { mode: "FRESH", integrity, ageMs: attestation ? Date.now() - Date.parse(attestation.finishedAt) : null, reuseReason: decision.reason } };
 }
 
-const { startedAt, runs = [], attestation } = await gate();
+const { startedAt, runs = [], attestation, attestationEvidence } = await gate();
 const finalHead = head();
 const finalDirty = dirtyTracked();
 const stale = finalHead !== S || finalDirty.length > 0;
@@ -245,6 +263,12 @@ const manifest = {
   BASELINE_REVISION: baselineText === null ? null : (JSON.parse(baselineText).REVISION ?? null),
   BASELINE_DECISION: baselineText === null ? null : (JSON.parse(baselineText).DECISION ?? null),
   ATTESTATION_ID: attestation?.attestationId ?? null,
+  ATTESTATION: steps.ATTESTATION?.result ?? "NOT_RUN",
+  ATTESTATION_EXECUTION_MODE: attestationEvidence?.mode ?? null,
+  ATTESTATION_REVISION: attestation?.revision ?? null,
+  ATTESTATION_INTEGRITY: attestationEvidence?.integrity ?? null,
+  ATTESTATION_AGE: attestationEvidence?.ageMs == null ? null : `${Math.round(attestationEvidence.ageMs / 1000)}s`,
+  REUSE_REASON: attestationEvidence?.reuseReason ?? null,
   E2E_RUN_A: runResult("RUN_A"),
   E2E_RUN_B: runResult("RUN_B"),
   E2E_RUN_C: runResult("RUN_C"),
@@ -275,7 +299,7 @@ if (stable) {
     process.exit(1);
   }
   if (existing === null) {
-    const message = [`AUTOPILOT_V3_STABLE = YES (DEC-043 exact-HEAD certification)`, "", ...["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D"].map((key) => `${key}: ${manifest[key]}`), `FULL_REGRESSION_RESULT: ${steps.FULL_REGRESSION.result} (${steps.FULL_REGRESSION.pass}/${steps.FULL_REGRESSION.tests})`, `SELF_HEAL_REPLAY: ${steps.SELF_HEAL_REPLAY.result} (${steps.SELF_HEAL_REPLAY.pass}/${steps.SELF_HEAL_REPLAY.tests})`, `SECURITY_RESULT: ${steps.SECURITY.result}`, `MANIFEST_SHA256: ${sha256(readFileSync(manifestPath))}`].join("\n");
+    const message = [`AUTOPILOT_V3_STABLE = YES (DEC-043 exact-HEAD certification)`, "", ...["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "ATTESTATION_EXECUTION_MODE", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D"].map((key) => `${key}: ${manifest[key]}`), `FULL_REGRESSION_RESULT: ${steps.FULL_REGRESSION.result} (${steps.FULL_REGRESSION.pass}/${steps.FULL_REGRESSION.tests})`, `SELF_HEAL_REPLAY: ${steps.SELF_HEAL_REPLAY.result} (${steps.SELF_HEAL_REPLAY.pass}/${steps.SELF_HEAL_REPLAY.tests})`, `SECURITY_RESULT: ${steps.SECURITY.result}`, `MANIFEST_SHA256: ${sha256(readFileSync(manifestPath))}`].join("\n");
     git("tag", "-a", TAG, S, "-m", message);
   }
   if (head() !== S) {
@@ -285,7 +309,7 @@ if (stable) {
 }
 
 log("");
-for (const key of ["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D", "AUTOPILOT_V3_STABLE", "TAG"]) log(`${key} = ${manifest[key]}`);
+for (const key of ["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "ATTESTATION_EXECUTION_MODE", "ATTESTATION_REVISION", "ATTESTATION_INTEGRITY", "ATTESTATION_AGE", "REUSE_REASON", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D", "AUTOPILOT_V3_STABLE", "TAG"]) log(`${key} = ${manifest[key]}`);
 for (const key of ["TAGS", "FROZEN_CORE", "FROZEN_V2_CORE", "FOCUSED_DEC043", "PHASE5_TESTS", "FULL_REGRESSION", "SECURITY", "E2E", "SELF_HEAL_REPLAY", "ATTESTATION"]) log(`${key} = ${steps[key] ? `${steps[key].result}${steps[key].tests ? ` (${steps[key].pass}/${steps[key].tests})` : ""}` : "NOT_RUN"}`);
 for (const failure of failures) log(`  - ${failure}`);
 log(`Manifest: ${manifestPath}`);
