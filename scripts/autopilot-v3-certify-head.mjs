@@ -7,11 +7,12 @@
  *   1. S = HEAD, tracked tree clean (runtime churn files excepted)
  *   2. npm run build
  *   3. frozen core blobs at S equal AUTOPILOT_V3_BASELINE.json, and every V2 frozen blob is unchanged
- *   4. focused DEC-043 tests (p5m, p5n, p5o, p5q)  8. node scripts/autopilot-certify.mjs --v2 (RUN A/B/C/D)
- *   5. every Phase 5 shard (p5a..p5q)                9. self-heal replay suite A-J (p5p)
- *   6. npm run check                                10. attestation of S: a verified exact-HEAD Docker attestation that
- *   7. npm run security                                 finished before the gate started is reused (PASS_REUSED),
- *                                                       otherwise node scripts/self-dev.mjs attest --revision S (FRESH)
+ *   4. focused DEC-043 tests (p5m..p5r)            8. node scripts/autopilot-certify.mjs --v2 (RUN A/B/C/D)
+ *   5. every Phase 5 shard (p5a..p5r)                9. self-heal replay suite A-J (p5p)
+ *   6. npm run check                                10. attestation of S, FRESH first: terminate only processes this run
+ *   7. npm run security                                 spawned, one resource preflight, node scripts/self-dev.mjs attest
+ *                                                       --revision S; only a resource block may fall back to a verified
+ *                                                       exact-HEAD attestation with matching evidence (PASS_REUSED)
  *                                                   11. HEAD still S and tree still clean, else STALE; manifest + tag
  *
  * Usage: node scripts/autopilot-v3-certify-head.mjs --as USR-...      (PowerShell, at least 2 GB free for Docker)
@@ -33,7 +34,7 @@ const V2_COMMIT = "b661fd2f3e896b5080be6a076cf583fda7ea00e7";
 const BASELINE_PATH = "docs/self-improvement/AUTOPILOT_V3_BASELINE.json";
 const PROJECT_ID = "PRJ-PHASE1000";
 const RUNTIME_CHURN = new Set([".bunty/CURRENT_STATE.json", ".bunty/RUN_HISTORY.json", "apps/web/next-env.d.ts"]);
-const FOCUSED_SHARDS = ["p5m-self-heal", "p5n-performance-intelligence", "p5o-checkpoint-rollback", "p5q-attestation-reuse"];
+const FOCUSED_SHARDS = ["p5m-self-heal", "p5n-performance-intelligence", "p5o-checkpoint-rollback", "p5q-attestation-reuse", "p5r-run-owned-processes"];
 const REPLAY_SHARDS = ["p5p-self-heal-replay"];
 const PHASE5_SHARDS = [
   "p5a-mission-foundation",
@@ -115,7 +116,7 @@ function run(name, command, args, env = {}) {
       const counts = { tests: 0, pass: 0, fail: 0 };
       for (const match of output.matchAll(/^(?:#|ℹ) (tests|pass|fail) (\d+)\r?$/gmu)) counts[match[1]] += Number(match[2]);
       log(`== ${name}: exit ${code} (${Math.round((Date.now() - startedAt) / 1000)}s)${counts.tests ? ` tests ${counts.tests} pass ${counts.pass} fail ${counts.fail}` : ""}`);
-      resolveRun({ name, exitCode: code, output, ...counts });
+      resolveRun({ name, exitCode: code, ...counts });
     });
   });
 }
@@ -205,36 +206,68 @@ async function gate() {
   const executor = await import(pathToFileURL(join(repoRoot, "dist", "services", "engineering-executor", "src", "index.js")).href);
   const selfDev = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "index.js")).href);
   const reuse = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "attestation-reuse.js")).href);
+  const owned = await import(pathToFileURL(join(repoRoot, "dist", "services", "self-development", "src", "run-owned-processes.js")).href);
   const project = executor.engineeringProjects(repoRoot).find((item) => item.id === PROJECT_ID);
-  const verify = async () => selfDev.verifyAttestation({ root: repoRoot, project, revision: S, identity: await selfDev.sandboxIdentity(project, await executor.detectTestSandbox(repoRoot, project)) });
+  const identity = async () => selfDev.sandboxIdentity(project, await executor.detectTestSandbox(repoRoot, project));
+  const verify = async () => selfDev.verifyAttestation({ root: repoRoot, project, revision: S, identity: await identity() });
 
-  // ATTESTATION_EXECUTION_POLICY (V3 baseline revision 2): reuse only a verified exact-HEAD attestation, otherwise attest fresh.
-  const existing = await verify();
-  const decision = reuse.attestationReuseDecision(existing, { revision: S, gateStartedAt: startedAt, now: new Date().toISOString() });
-  if (decision.reuse) {
-    log(`\n== ATTESTATION: REUSED_EXACT_HEAD ${decision.attestationId} (age ${Math.round(decision.ageMs / 1000)}s)\n${decision.reason}\n${decision.integrity}`);
-    const attestation = existing.attestation;
-    record("ATTESTATION", true, { executionMode: "REUSED_EXACT_HEAD", attestationId: decision.attestationId, revision: decision.revision, totals: attestation.totals, bodySha256: attestation.bodySha256, issues: existing.issues, reason: decision.reason });
-    steps.ATTESTATION.result = "PASS_REUSED";
-    return { startedAt, runs, attestation, attestationEvidence: { mode: "REUSED_EXACT_HEAD", integrity: decision.integrity, ageMs: decision.ageMs, reuseReason: decision.reason } };
+  // ATTESTATION_EXECUTION_POLICY (V3 baseline revision 2): run-owned cleanup, one preflight, FRESH; reuse only after a resource block.
+  const cleanup = await owned.cleanupRunOwnedProcesses({ rootPid: process.pid, startedAt });
+  const ownedSummary = { snapshotAvailable: cleanup.snapshotAvailable, found: cleanup.found.map((item) => ({ pid: item.pid, name: item.name, workingSetMb: Math.round(item.workingSetMb) })), terminated: cleanup.terminated, alreadyExited: cleanup.alreadyExited, failed: cleanup.failed };
+  log(`\n== RUN_OWNED_CLEANUP: snapshot ${cleanup.snapshotAvailable ? "read" : "unavailable"}, ${cleanup.found.length} run-owned process(es) found, ${cleanup.terminated.length} terminated, ${cleanup.failed.length} failed${cleanup.found.map((item) => `\n  ${item.pid} ${item.name} ${Math.round(item.workingSetMb)} MB`).join("")}`);
+  const preflight = await selfDev.systemResourceProbe(repoRoot, project.profile.sandbox.memory)("GATE_ATTEST_PREFLIGHT");
+  log(`== ATTESTATION_PREFLIGHT:\n${selfDev.formatPreflight(preflight)}`);
+  const preflightSummary = { status: preflight.status, readings: preflight.readings, thresholds: preflight.thresholds, issues: preflight.issues };
+
+  let attest;
+  let fresh;
+  const attestStartedAt = Date.now();
+  if (preflight.status === "OK") {
+    attest = await run("ATTESTATION", process.execPath, ["scripts/self-dev.mjs", "attest", "--as", operator, "--project", PROJECT_ID, "--revision", S], { BUNTY_AUTH_MODE: "development" });
+    fresh = await verify();
   }
-  log(`\nAttestation reuse refused: ${decision.reason}`);
-  const attest = await run("ATTESTATION", process.execPath, ["scripts/self-dev.mjs", "attest", "--as", operator, "--project", PROJECT_ID, "--revision", S], { BUNTY_AUTH_MODE: "development" });
-  const verified = await verify();
-  const attestation = verified.attestation;
-  const attested = attest.exitCode === 0 && verified.valid && attestation?.revision === S && attestation?.status === "PASS";
-  record("ATTESTATION", attested, {
-    executionMode: "FRESH",
+  const freshAttestation = fresh?.attestation;
+  // Only an attestation produced by this gate counts as FRESH; an older one for S must not stand in for a failed run.
+  const freshValid = fresh?.valid === true && freshAttestation?.revision === S && freshAttestation?.status === "PASS" && Date.parse(freshAttestation.startedAt) >= attestStartedAt - 1000;
+  const blocked = preflight.status !== "OK" || attest?.exitCode === 3;
+  let decision;
+  let existing;
+  if (blocked) {
+    existing = await verify();
+    decision = reuse.attestationReuseDecision(existing, { revision: S, treeSha: git("rev-parse", `${S}^{tree}`), expectedTests: steps.FULL_REGRESSION?.tests ?? 0, identity: await identity(), gateStartedAt: startedAt, now: new Date().toISOString() });
+    log(`== ATTESTATION: fresh attestation resource-blocked; reuse ${decision.reuse ? `allowed: ${decision.attestationId}\n${decision.integrity}` : `refused: ${decision.reason}`}`);
+  }
+  const outcome = reuse.attestationOutcome({ preflightStatus: preflight.status, freshExit: attest?.exitCode, freshValid, reuse: decision });
+  const attestation = outcome.mode === "REUSED_EXACT_HEAD" ? existing.attestation : freshValid ? freshAttestation : undefined;
+  const blockedReason = blocked ? (preflight.status !== "OK" ? preflight.issues.join("; ") : "self-dev attest exit 3 (ENVIRONMENT_RESOURCE_BLOCKED)") : null;
+  record("ATTESTATION", outcome.result !== "FAIL", {
+    executionMode: outcome.mode,
     attestationId: attestation?.attestationId ?? null,
     revision: attestation?.revision ?? null,
     totals: attestation?.totals ?? null,
     bodySha256: attestation?.bodySha256 ?? null,
-    issues: verified.issues,
-    reuseRefused: decision.reason,
-    reason: `exit ${attest.exitCode}, valid ${verified.valid}, ${verified.issues.map((issue) => issue.code).join(", ")}`,
+    issues: (fresh ?? existing)?.issues ?? [],
+    freshExit: attest?.exitCode ?? null,
+    freshBlockedReason: blockedReason,
+    reason: outcome.reason,
   });
-  const integrity = attested ? `VERIFIED: body sha256 ${attestation.bodySha256}, fresh attestation exit 0` : `NOT_VERIFIED: ${verified.issues.map((issue) => issue.code).join(", ") || `attest exit ${attest.exitCode}`}`;
-  return { startedAt, runs, attestation, attestationEvidence: { mode: "FRESH", integrity, ageMs: attestation ? Date.now() - Date.parse(attestation.finishedAt) : null, reuseReason: decision.reason } };
+  steps.ATTESTATION.result = outcome.result;
+  const integrity = outcome.mode === "REUSED_EXACT_HEAD" ? decision.integrity : freshValid ? `VERIFIED: body sha256 ${freshAttestation.bodySha256}, fresh attestation exit ${attest.exitCode}` : "NOT_VERIFIED";
+  return {
+    startedAt,
+    runs,
+    attestation,
+    attestationEvidence: {
+      mode: outcome.mode,
+      integrity,
+      ageMs: attestation ? Date.now() - Date.parse(attestation.finishedAt) : null,
+      reuseReason: decision?.reason ?? "not evaluated: the fresh attestation was not resource-blocked",
+      safeReuseAllowed: outcome.safeReuseAllowed,
+      freshBlockedReason: blockedReason,
+      preflight: preflightSummary,
+      runOwned: ownedSummary,
+    },
+  };
 }
 
 const { startedAt, runs = [], attestation, attestationEvidence } = await gate();
@@ -269,6 +302,10 @@ const manifest = {
   ATTESTATION_INTEGRITY: attestationEvidence?.integrity ?? null,
   ATTESTATION_AGE: attestationEvidence?.ageMs == null ? null : `${Math.round(attestationEvidence.ageMs / 1000)}s`,
   REUSE_REASON: attestationEvidence?.reuseReason ?? null,
+  SAFE_REUSE_ALLOWED: attestationEvidence ? (attestationEvidence.safeReuseAllowed ? "YES" : "NO") : null,
+  FRESH_ATTESTATION_BLOCKED_REASON: attestationEvidence?.freshBlockedReason ?? null,
+  ATTESTATION_PREFLIGHT: attestationEvidence?.preflight ?? null,
+  RUN_OWNED_PROCESSES: attestationEvidence?.runOwned ?? null,
   E2E_RUN_A: runResult("RUN_A"),
   E2E_RUN_B: runResult("RUN_B"),
   E2E_RUN_C: runResult("RUN_C"),
@@ -309,7 +346,7 @@ if (stable) {
 }
 
 log("");
-for (const key of ["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "ATTESTATION_EXECUTION_MODE", "ATTESTATION_REVISION", "ATTESTATION_INTEGRITY", "ATTESTATION_AGE", "REUSE_REASON", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D", "AUTOPILOT_V3_STABLE", "TAG"]) log(`${key} = ${manifest[key]}`);
+for (const key of ["CERTIFICATION_ID", "CERTIFIED_HEAD", "ATTESTATION_ID", "ATTESTATION_EXECUTION_MODE", "ATTESTATION_REVISION", "ATTESTATION_INTEGRITY", "ATTESTATION_AGE", "REUSE_REASON", "SAFE_REUSE_ALLOWED", "FRESH_ATTESTATION_BLOCKED_REASON", "E2E_RUN_A", "E2E_RUN_B", "E2E_RUN_C", "E2E_RUN_D", "AUTOPILOT_V3_STABLE", "TAG"]) log(`${key} = ${manifest[key]}`);
 for (const key of ["TAGS", "FROZEN_CORE", "FROZEN_V2_CORE", "FOCUSED_DEC043", "PHASE5_TESTS", "FULL_REGRESSION", "SECURITY", "E2E", "SELF_HEAL_REPLAY", "ATTESTATION"]) log(`${key} = ${steps[key] ? `${steps[key].result}${steps[key].tests ? ` (${steps[key].pass}/${steps[key].tests})` : ""}` : "NOT_RUN"}`);
 for (const failure of failures) log(`  - ${failure}`);
 log(`Manifest: ${manifestPath}`);

@@ -10,10 +10,10 @@
     },
     {
       "REVISION": 2,
-      "DECISION": "DEC-043 (amendment: exact-HEAD attestation reuse)",
+      "DECISION": "DEC-043 (amendments 1 and 2: fresh-first attestation, exact-HEAD reuse only as a resource-blocked fallback)",
       "AMENDS": 1,
       "CERTIFIED": false,
-      "REASON": "Revision 1 was never certified. CERT-AV3-2C4151C27351-7AC037F1 failed only at ATTESTATION (exit 3, RESOURCE_BLOCKED at 1904 MB free of 2048 MB) although a valid exact-HEAD Docker attestation of 2c4151c already existed (ATTEST-2C4151C27351-04F6B332, 49 shards, 0 failing). Revision 1 required the gate to attest again at the end of the run, so this revision adds an explicit governed reuse policy instead of changing that rule silently."
+      "REASON": "Revision 1 was never certified. CERT-AV3-2C4151C27351-7AC037F1 failed only at ATTESTATION (exit 3, RESOURCE_BLOCKED: free physical memory 1904 MB below the 2048 MB minimum; commit and Docker memory passed) although a valid exact-HEAD Docker attestation of 2c4151c already existed (ATTEST-2C4151C27351-04F6B332, 49 shards, 0 failing). Amendment 1 (2facdda, never certified) made reuse the first choice; amendment 2 reorders it: the gate releases only processes it spawned itself, measures resources once and attests FRESH, and falls back to reuse only when that fresh attestation is resource-blocked and every compatibility check is present and matches."
     }
   ],
   "PREVIOUS_BASELINE": "docs/self-improvement/AUTOPILOT_V2_BASELINE.json",
@@ -68,6 +68,8 @@
     "tests/p5p-self-heal-replay.test.ts",
     "services/self-development/src/attestation-reuse.ts",
     "tests/p5q-attestation-reuse.test.ts",
+    "services/self-development/src/run-owned-processes.ts",
+    "tests/p5r-run-owned-processes.test.ts",
     "tests/fixtures/self-heal/"
   ],
   "V3_FILES_CHANGED": [
@@ -82,43 +84,65 @@
     "V2_REPLAYS": "Every Phase 5 shard p5a..p5l runs unchanged (WORK-DAB291F572E0BAF399, WORK-7B438BEC206BE7AF0F, WORK-43ED9B7229270BE4AA, stale base)"
   },
   "CERTIFICATION_RULE": [
-    "The exact commit claimed as AUTOPILOT_V3_STABLE must pass, at that commit: the frozen-core blob check against this baseline and against every V2 frozen blob, the focused DEC-043 tests (p5m, p5n, p5o, p5q), every Phase 5 test (p5a..p5q), npm run check, npm run security, scripts/autopilot-certify.mjs --v2 RUN A/B/C/D with every counter at 0 and every kill point fired, the self-heal replay suite (p5p), and a valid Docker-sandbox attestation of that commit under ATTESTATION_EXECUTION_POLICY.",
-    "All steps run through scripts/autopilot-v3-certify-head.mjs, which checks that bunty-autopilot-v1-stable and bunty-autopilot-v2-stable still point at their recorded commits and that bunty-autopilot-v3-stable is absent or already at HEAD, resolves HEAD once, refuses tracked changes outside runtime churn files, either reuses a verified exact-HEAD attestation of that commit (REUSED_EXACT_HEAD) or attests it with --revision (FRESH), and re-checks HEAD and the tags at the end; a moved HEAD makes the certification STALE and nothing is claimed.",
+    "The exact commit claimed as AUTOPILOT_V3_STABLE must pass, at that commit: the frozen-core blob check against this baseline and against every V2 frozen blob, the focused DEC-043 tests (p5m, p5n, p5o, p5q, p5r), every Phase 5 test (p5a..p5r), npm run check, npm run security, scripts/autopilot-certify.mjs --v2 RUN A/B/C/D with every counter at 0 and every kill point fired, the self-heal replay suite (p5p), and a Docker-sandbox attestation of that commit under ATTESTATION_EXECUTION_POLICY: FRESH by default, REUSED_EXACT_HEAD only after a resource block with complete compatibility evidence.",
+    "All steps run through scripts/autopilot-v3-certify-head.mjs, which checks that bunty-autopilot-v1-stable and bunty-autopilot-v2-stable still point at their recorded commits and that bunty-autopilot-v3-stable is absent or already at HEAD, resolves HEAD once, refuses tracked changes outside runtime churn files, releases only processes it spawned, runs one resource preflight and attests that commit with --revision (FRESH), falls back to a verified exact-HEAD attestation only when the fresh one is resource-blocked, and re-checks HEAD and the tags at the end; a moved HEAD makes the certification STALE and nothing is claimed.",
     "On PASS the gate writes artifacts/certification/AUTOPILOT_V3_CERTIFIED-<commit>.json and the annotated tag bunty-autopilot-v3-stable on that commit. Tagging does not move HEAD. A tag that already points elsewhere is never moved. The V2 E2E report AUTOPILOT_V2_CERTIFICATION.json is restored byte-identical after the V3 E2E run.",
     "No commit after the certified commit inherits the claim. After certification, the next step is the real CAP-MSN-002 proof with --self-heal; no architecture, features, docs or refactors come first."
   ],
   "ATTESTATION_EXECUTION_POLICY": {
+    "DEFAULT": "FRESH",
     "MODES": [
       "FRESH",
       "REUSED_EXACT_HEAD"
     ],
-    "MODULE": "services/self-development/src/attestation-reuse.ts",
-    "TEST": "tests/p5q-attestation-reuse.test.ts",
-    "REUSE_ALLOWED_ONLY_WHEN": [
-      "the attestation is for exactly the resolved commit S the gate certifies (never a symbolic revision or another commit)",
-      "verifyAttestation reports valid with no issue: body sha256, ATTESTED ledger entry, project, revision, tree, test manifest, package.json and package-lock.json",
-      "the attestation status is PASS with no failures, at least one test, 0 failing and every manifest shard recorded",
-      "the current Docker sandbox matches the attested isolation, image id and Node version",
-      "the attestation finished before this gate run started, and HEAD and the tracked tree are unchanged at the end of the gate (else STALE)"
+    "ORDER": [
+      "1. Run-owned cleanup: terminate only descendants of the gate process created after the gate started (services/self-development/src/run-owned-processes.ts), by PID; never by name, never Docker Desktop, its VM or any other user process. An unreadable process list terminates nothing.",
+      "2. One resource preflight with the existing thresholds (systemResourceProbe, stage GATE_ATTEST_PREFLIGHT).",
+      "3. Preflight OK: FRESH attestation, node scripts/self-dev.mjs attest --revision S; PASS requires exit 0 and a valid attestation of S produced by this gate run.",
+      "4. Only when the preflight is RESOURCE_BLOCKED or the attest exits 3 (not started): evaluate REUSED_EXACT_HEAD; PASS_REUSED only if every compatibility check holds, otherwise FAIL."
     ],
-    "OTHERWISE": "The gate runs node scripts/self-dev.mjs attest --revision S (FRESH). A missing, invalid, stale, different-revision, partial or failed attestation is never converted into a pass.",
+    "NEVER": "A fresh attestation that ran and failed or produced invalid evidence is FAIL and is never replaced by an older attestation. A missing, invalid, stale, different-revision, partial or failed attestation is never converted into a pass.",
+    "REUSE_COMPATIBILITY_EVIDENCE": [
+      "exact revision: S is a resolved 40-hex commit and the attestation revision equals it",
+      "schema: attestation schema equals ATTESTATION_SCHEMA",
+      "tree and shard manifest: the attested tree equals the gate's git rev-parse S^{tree} (which also fixes this baseline, i.e. the certification policy version) and verifyAttestation finds no MANIFEST_MISMATCH",
+      "expected test count: attested tests equal the tests counted by this gate's own full regression of S; attested shards equal the recorded shards",
+      "Docker identity: sha256 image id present and equal to the current one, DOCKER_SANDBOX isolation, same Node version",
+      "integrity: verifyAttestation valid with no issue (body sha256, ATTESTED entry in a valid ledger, package.json and package-lock.json fingerprints)",
+      "result: status PASS, no failures, 0 failing",
+      "environment: the attestation's own resource preflight was OK",
+      "no mutation: the attestation finished before the gate started, the tree matches, the gate's clean-tree check passed and HEAD is re-checked at the end (STALE)",
+      "any item unavailable: no reuse (compatibility evidence unavailable)"
+    ],
+    "MODULES": [
+      "services/self-development/src/attestation-reuse.ts",
+      "services/self-development/src/run-owned-processes.ts"
+    ],
+    "TESTS": [
+      "tests/p5q-attestation-reuse.test.ts",
+      "tests/p5r-run-owned-processes.test.ts"
+    ],
     "RECORDED": [
-      "ATTESTATION (PASS_REUSED | PASS | FAIL)",
+      "ATTESTATION (PASS | PASS_REUSED | FAIL)",
       "ATTESTATION_EXECUTION_MODE",
       "ATTESTATION_ID",
       "ATTESTATION_REVISION",
       "ATTESTATION_INTEGRITY",
       "ATTESTATION_AGE",
-      "REUSE_REASON"
+      "REUSE_REASON",
+      "SAFE_REUSE_ALLOWED",
+      "FRESH_ATTESTATION_BLOCKED_REASON",
+      "ATTESTATION_PREFLIGHT",
+      "RUN_OWNED_PROCESSES"
     ],
-    "UNCHANGED": "Attestation safety: the verification checks, the resource preflight thresholds (BUNTY_PREFLIGHT_MIN_FREE_MB, 2048 MB) and the V2 attest command are unchanged; the gate itself still re-runs every test step at S."
+    "UNCHANGED": "Attestation safety: the verification checks, the resource preflight thresholds (BUNTY_PREFLIGHT_MIN_FREE_MB, 2048 MB) and the V2 attest command are unchanged; the gate still re-runs every test step at S."
   },
   "CERTIFICATION": {
     "GATE": "scripts/autopilot-v3-certify-head.mjs",
     "COMMAND": "node scripts/autopilot-v3-certify-head.mjs --as USR-<ID>",
     "E2E_HARNESS": "scripts/autopilot-certify.mjs --v2",
     "SELF_HEAL_REPLAY": "tests/p5p-self-heal-replay.test.ts",
-    "ATTESTATION": "REUSED_EXACT_HEAD when ATTESTATION_EXECUTION_POLICY allows it, else node scripts/self-dev.mjs attest --as USR-... --project PRJ-PHASE1000 --revision <commit> (FRESH)",
+    "ATTESTATION": "FRESH: node scripts/self-dev.mjs attest --as USR-... --project PRJ-PHASE1000 --revision <commit>, after run-owned cleanup and one preflight; REUSED_EXACT_HEAD only after a resource block, per ATTESTATION_EXECUTION_POLICY",
     "LIMITATIONS": [
       "The supervisor is certified with scripted autopilot results and engine actions at the SelfHealEnvironment boundary; the actions it calls (decide, merge, replan, complete) are the V2 functions certified by p5j and p5k on real repositories.",
       "A real host sleep, real low memory and a real provider outage are not exercised; they are replayed as recorded stops and resource probe results.",
@@ -171,9 +195,10 @@
     "services/self-development/src/phase5/self-heal/supervisor.ts": "81c30071609500f5f1ef8b33c76e41f6037f2a5a",
     "services/self-development/src/phase5/self-heal/engine-actions.ts": "3158490af543d408780c00d46e7d04d1e251c376",
     "services/self-development/src/phase5/failure-patterns.ts": "c48ee8aee8625f76788b191bd547e66063382aef",
-    "services/self-development/src/attestation-reuse.ts": "c11e4869cd1d018f5e1ee820d3005d718f259bd3",
+    "services/self-development/src/attestation-reuse.ts": "3a44e865c15c8a5291f98b273d94b46cf9b1f6cb",
+    "services/self-development/src/run-owned-processes.ts": "e198eb020b52e9b02c570544304c5a8b5a08834e",
     "docs/self-improvement/BUNTY_SELF_HEAL_PATTERNS.json": "2d3e82d55e459d7faf7081311881fe71cbfe800a",
-    "scripts/autopilot-v3-certify-head.mjs": "1fb943a56733e5750e86eaf90bc2c5d10a90b231"
+    "scripts/autopilot-v3-certify-head.mjs": "b9faa5a03e917eb147c35d600e131a1897cebb50"
   },
   "CHANGE_POLICY": [
     "Every path under services/self-development/ stays inside the protected boundary; the engine cannot change the frozen core.",
