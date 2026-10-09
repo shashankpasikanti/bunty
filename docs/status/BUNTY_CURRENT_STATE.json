@@ -1384,9 +1384,35 @@
       "tests": { "files": ["tests/p5k-human-actions.test.ts", "tests/p5k-human-merge.test.ts", "tests/p5k-proposal-gate.test.ts", "tests/p5k-concurrency-cleanup.test.ts", "tests/p5k-crash-io.test.ts", "tests/p5k-state-matrix.test.ts", "tests/p5k-git-matrix.test.ts", "tests/p5k-resource-matrix.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5K"] },
       "model_calls": 0
     },
+    "harness_root_cause_remediation": {
+      "status": "IMPLEMENTED",
+      "verification": "FULL_REGRESSION_VERIFIED",
+      "decision": "DEC-042",
+      "work_id": "WORK-EC5ED3C6C365B5B08B",
+      "root_cause_class": "HARNESS_DEFECT",
+      "root_cause_status": "PROVEN",
+      "root_cause": "A value import cycle in protected code (mission-contract -> scope-authorization -> mission-store -> incident-registry -> anti-thrashing -> environment-recovery -> mission-contract): environment-recovery read MAX_MISSION_ENVIRONMENT_RECOVERIES at module evaluation, so any test that imported mission-contract first died with a TDZ ReferenceError before an assertion ran. The focused-test parser dropped that error and the excerpt was capped at 3000 characters.",
+      "reproduction": "Read-only Docker replay of the leftover compiled test (bunty-executor-node22:1, node v22.23.3, 0 model calls): exit 1, ReferenceError at environment-recovery.js:9. After the cycle fix the reverted attempt-2 candidate passes AC-01..AC-05 (5/5); it was not adopted. Fixture: tests/fixtures/work-ec5/",
+      "not_the_cause": "Leaving mission-contract.ts out of context.json; the executor read it itself through selectFeatureFiles",
+      "rule": "Protected means never written by a work order, not never read; a required dependency is read-only context or the run stops before any model call; every candidate's focused-test output is durable evidence; a root cause is named only on evidence; operator text comes from ledger facts",
+      "read_authority": "READABLE_AS_DEPENDENCY for SELF_DEVELOPMENT, FROZEN, EXECUTOR and PROTECTED_DEPENDENCY files the goal says to build on; READ_DENIED for secrets, auth/RBAC, Phase 3 controls, gates and credential-like content",
+      "precheck": "CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY halts HUMAN_DECISION before the executor starts, 0 model calls",
+      "candidate_evidence": "attempt-<n>-candidate.json, attempt-<n>-focused-test.log and .json per candidate; ledger CANDIDATE_PRODUCED, FOCUSED_TEST_RUN, CANDIDATE_REVERTED, REPEATED_FAILURE_COMPARISON, ROOT_CAUSE_ASSESSED",
+      "classification": "Reverted candidates and no survivor is NO_SURVIVING_PATCH (failure class CODE_DEFECT; HUMAN_DECISION unless a HARNESS_DEFECT is PROVEN), never EMPTY_PATCH or MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE",
+      "code_commit": "1116450",
+      "frozen_core": "36 files at baseline revision 2, 0 drift at the code commit",
+      "work_ec5_facts": "2 candidates produced, 2 reverted, no surviving patch, 2 model calls, 1 model repair (derived read-only from executor evidence; the ledger and INC-6EB1A533375094AC20 are not rewritten)",
+      "autopilot_v2_stable": "NO until the human runs the exact-HEAD gate against baseline revision 2",
+      "docker_attestation": "PENDING_HUMAN_GATE",
+      "ready_to_replan_cap_msn_002": "NO until the V2 gate passes at the new HEAD; replanning stays a human decision",
+      "live_mission_touched": false,
+      "cap_msn_002_executed": false,
+      "tests": { "files": ["tests/p5l-dependency-context.test.ts"], "boundary_rules": ["GATE-SECURITY-TESTS-P5L", "GATE-SECURITY-FIXTURE-WORK-EC5"] },
+      "model_calls": 0
+    },
     "source_code_changed": true,
     "model_calls": 0
   },
-  "recommended_next_action": "Certify Autopilot V2 (DEC-041) at the exact HEAD: close Cursor so at least 2 GB are free for Docker, then run node scripts/autopilot-v2-certify-head.mjs --as USR-SHASHANK001 from PowerShell. Nothing self-develops before that gate passes. Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) stays BLOCKED with WORK-43ED9B7229270BE4AA stopped; a real CAP-MSN-002 trial starts only after the V2 tag exists and a human decides to replan it (node scripts/bunty.mjs replan --as USR-SHASHANK001 --mission MSN-BB45E23FF307AD665F --reason \"...\"). Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
+  "recommended_next_action": "Certify Autopilot V2 (DEC-041 gate, baseline revision 2 from DEC-042) at the exact HEAD: close Cursor so at least 2 GB are free for Docker, then run node scripts/autopilot-v2-certify-head.mjs --as USR-SHASHANK001 from PowerShell. Nothing self-develops before that gate passes. Mission MSN-BB45E23FF307AD665F (CAP-MSN-002 via P5-008) stays BLOCKED with WORK-EC5ED3C6C365B5B08B stopped (root cause PROVEN HARNESS_DEFECT, fixed by DEC-042; 2 candidates produced and reverted); a real CAP-MSN-002 trial starts only after the V2 tag exists and a human decides to replan it (node scripts/bunty.mjs replan --as USR-SHASHANK001 --mission MSN-BB45E23FF307AD665F --reason \"...\"). Keep the host awake during governed runs. WORK-7B438BEC206BE7AF0F (5 model calls, $0.6227) and WORK-DAB291F572E0BAF399 (0 model calls) stay historical. Merging, SLICE-02, parent verification and completion stay human-gated. REM-010 repair feedback / retry intelligence stays PLANNED / HIGH. Merging bunty/accepted/WORK-8C4C7C73CE2C9D0CFE or bunty/accepted/WORK-19817FDC23BEE0A168 stays a separate human decision. Do not run BSD-012 again without explicit approval.",
   "do_not_start_next_action_in_this_reconciliation": true
 }
