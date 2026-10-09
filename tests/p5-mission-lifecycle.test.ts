@@ -1,5 +1,97 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import * as lcModule from "../services/self-development/src/phase5/capabilities/mission-lifecycle.js";
+
+type LcMission = ConstructorParameters<typeof lcModule.MissionLifecycle>[0];
+const LC_HUMAN = "USR-HUMAN00001";
+const lcMission = (status: string, extra: Record<string, unknown> = {}): LcMission =>
+  ({ MISSION_ID: "MSN-AAAAAAAAAA", PROJECT_ID: "PRJ-AAAAAAAAAA", CAPABILITY_ID: "CAP-MSN-002", STATUS: status, WORK_IDS: [], RUN_IDS: [], INCIDENT_IDS: [], EVIDENCE: [], NEXT_ACTION: "start", ...extra }) as unknown as LcMission;
+
+describe("CAP-MSN-002 lifecycle audit and gates", () => {
+  it("AC-06 records an ordered audit entry for every transition", () => {
+    const life = new lcModule.MissionLifecycle(lcMission("PLANNED"));
+    life.transition("APPROVED", "run", { actor: LC_HUMAN });
+    life.transition("RUNNING", "work", { actor: "BUNTY" });
+    const early = JSON.stringify(life.audit);
+    const cp = life.checkpoint("pause", "BUNTY");
+    life.resume(cp, "continue", LC_HUMAN);
+    assert.throws(() => life.transition("COMPLETE", "x", { actor: LC_HUMAN }));
+    const audit = life.audit;
+    assert.equal(audit.length, 4);
+    assert.deepEqual(audit.map((r) => [r.SEQ, r.KIND, r.FROM, r.TO, r.ACTOR]), [
+      [1, "TRANSITION", "PLANNED", "APPROVED", LC_HUMAN],
+      [2, "TRANSITION", "APPROVED", "RUNNING", "BUNTY"],
+      [3, "CHECKPOINT", "RUNNING", "CHECKPOINTED", "BUNTY"],
+      [4, "RESUME", "CHECKPOINTED", "RUNNING", LC_HUMAN],
+    ]);
+    assert.ok(audit.every((r) => r.MISSION_ID === "MSN-AAAAAAAAAA" && Object.isFrozen(r)));
+    assert.equal(JSON.stringify(audit.slice(0, 2)), early);
+  });
+
+  it("AC-07 requires a human USR actor to approve a mission", () => {
+    for (const actor of [undefined, "BUNTY", "SVC-DEPLOYER001"]) {
+      const life = new lcModule.MissionLifecycle(lcMission("PLANNED"));
+      assert.throws(() => life.transition("APPROVED", "run", { actor }), /human USR/);
+      assert.equal(life.mission.STATUS, "PLANNED");
+      assert.equal(life.audit.length, 0);
+    }
+    const life = new lcModule.MissionLifecycle(lcMission("PLANNED"));
+    life.transition("APPROVED", "run", { actor: LC_HUMAN });
+    assert.equal(life.mission.STATUS, "APPROVED");
+    assert.equal(life.mission.APPROVED_BY, LC_HUMAN);
+  });
+
+  it("AC-08 never reports COMPLETE without human closure and accepted work", () => {
+    const work = "WORK-AAAAAAAAAA";
+    const attempts: [Record<string, unknown>, lcModule.MissionGateContext][] = [
+      [{ WORK_IDS: [work] }, { actor: "BUNTY", workOrderStatuses: { [work]: "ACCEPTED" } }],
+      [{ WORK_IDS: [work] }, { actor: LC_HUMAN }],
+      [{ WORK_IDS: [work] }, { actor: LC_HUMAN, workOrderStatuses: { [work]: "HUMAN_REVIEW_REQUIRED" } }],
+      [{ WORK_IDS: [] }, { actor: LC_HUMAN, workOrderStatuses: {} }],
+    ];
+    for (const [extra, context] of attempts) {
+      const life = new lcModule.MissionLifecycle(lcMission("HUMAN_APPROVAL", extra));
+      assert.throws(() => life.transition("COMPLETE", "done", context));
+      assert.equal(life.mission.STATUS, "HUMAN_APPROVAL");
+      assert.equal(life.audit.length, 0);
+    }
+    const life = new lcModule.MissionLifecycle(lcMission("HUMAN_APPROVAL", { WORK_IDS: [work] }));
+    life.transition("COMPLETE", "done", { actor: LC_HUMAN, workOrderStatuses: { [work]: "ACCEPTED" } });
+    assert.equal(life.mission.STATUS, "COMPLETE");
+    assert.equal(life.mission.CLOSED_BY, LC_HUMAN);
+  });
+
+  it("AC-09 rejects a checkpoint from another project", () => {
+    const life = new lcModule.MissionLifecycle(lcMission("RUNNING"));
+    const cp = life.checkpoint("pause", "BUNTY");
+    const foreign = { ...cp, PROJECT_ID: "PRJ-BBBBBBBBBB" };
+    const foreignState = { ...cp, STATE: { ...cp.STATE, PROJECT_ID: "PRJ-BBBBBBBBBB" } } as unknown as typeof cp;
+    assert.throws(() => life.resume(foreign, "continue", LC_HUMAN), /PROJECT_ID/);
+    assert.throws(() => life.resume(foreignState, "continue", LC_HUMAN), /PROJECT_ID/);
+    assert.equal(life.mission.STATUS, "CHECKPOINTED");
+    assert.equal(life.audit.length, 1);
+    life.resume(cp, "continue", LC_HUMAN);
+    assert.equal(life.mission.STATUS, "RUNNING");
+  });
+
+  it("AC-10 requires a blocker for BLOCKED and an incident for FAILED", () => {
+    const running = () => new lcModule.MissionLifecycle(lcMission("RUNNING"));
+    assert.throws(() => running().transition("BLOCKED", "fix it", {}), /blocker/);
+    assert.throws(() => running().transition("BLOCKED", "fix it", { blocker: "   " }), /blocker/);
+    assert.throws(() => running().transition("BLOCKED", "  ", { blocker: "disk full" }), /NEXT_ACTION/);
+    const blocked = running();
+    blocked.transition("BLOCKED", "free disk space", { blocker: "disk full" });
+    assert.equal(blocked.mission.STATUS, "BLOCKED");
+    assert.equal(blocked.mission.NEXT_ACTION, "free disk space");
+    assert.ok(blocked.mission.EVIDENCE.includes("BLOCKER: disk full"));
+    assert.throws(() => running().transition("FAILED", "review", {}), /incident/);
+    assert.throws(() => running().transition("FAILED", "review", { incidentId: "nope" }), /incident/);
+    const failed = running();
+    failed.transition("FAILED", "review", { incidentId: "INC-AAAAAAAAAA" });
+    assert.equal(failed.mission.STATUS, "FAILED");
+    assert.deepEqual([...failed.mission.INCIDENT_IDS], ["INC-AAAAAAAAAA"]);
+  });
+});
 import { createHash } from "node:crypto";
 import { createBuntyId } from "../packages/contracts/src/ids.js";
 import { createMission, MISSION_STATUSES, MISSION_TRANSITIONS, type Mission, type MissionStatus } from "../services/self-development/src/phase5/mission-contract.js";
