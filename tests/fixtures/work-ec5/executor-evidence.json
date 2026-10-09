@@ -1,0 +1,135 @@
+{
+  "runId": "RUN-SDB1BA62781CEAEC7C",
+  "recordedAt": "2026-10-09T02:37:48.226Z",
+  "result": {
+    "outcome": "REQUIRES_REVIEW",
+    "changeBudget": {
+      "expectedFiles": 2,
+      "expectedChangedLines": 190,
+      "maxFiles": 5,
+      "maxChangedLines": 200,
+      "actualFiles": 2,
+      "actualChangedLines": 199,
+      "newFailuresIntroduced": 0,
+      "resolvedFailures": 0,
+      "repairAttempts": 1,
+      "rejectedCandidates": 0,
+      "stopReason": "repeated repair without progress: the same failures remain (dist/tests/p5-mission-lifecycle.test.js)"
+    },
+    "budget": {
+      "modelCalls": 2,
+      "inputTokens": 48640,
+      "outputTokens": 17652,
+      "costUsd": 0.2738,
+      "elapsedMs": 269439,
+      "retries": 1,
+      "limits": {
+        "maxModelCalls": 6,
+        "maxRetries": 2,
+        "maxRuntimeMs": 2400000
+      }
+    },
+    "filesChanged": [],
+    "testsRun": [
+      {
+        "testId": "EVD-SDB1BA627TESTFOC1",
+        "label": "Focused acceptance tests (attempt 1)",
+        "command": "npm run build && node --test dist/tests/p5-mission-lifecycle.test.js",
+        "exitCode": 1,
+        "timedOut": false,
+        "durationMs": 32923,
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "failingTests": [
+          "dist/tests/p5-mission-lifecycle.test.js"
+        ],
+        "passingTests": [],
+        "failingFiles": [
+          "tests/p5-mission-lifecycle.test.ts"
+        ],
+        "stackFiles": [
+          "tests/p5-mission-lifecycle.test.ts"
+        ],
+        "isolation": "DOCKER_SANDBOX",
+        "outputExcerpt": "not ok 1 - dist/tests/p5-mission-lifecycle.test.js\n  ---\n  duration_ms: 1148.597602\n  type: 'test'\n  location: '/workspace/dist/tests/p5-mission-lifecycle.test.js:1:1'\n  failureType: 'testCodeFailure'\n  exitCode: 1\n  signal: ~\n  error: 'test failed'\n  code: 'ERR_TEST_FAILURE'"
+      },
+      {
+        "testId": "EVD-SDB1BA627TESTFOC2",
+        "label": "Focused acceptance tests (attempt 2)",
+        "command": "npm run build && node --test dist/tests/p5-mission-lifecycle.test.js",
+        "exitCode": 1,
+        "timedOut": false,
+        "durationMs": 32871,
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "failingTests": [
+          "dist/tests/p5-mission-lifecycle.test.js"
+        ],
+        "passingTests": [],
+        "failingFiles": [
+          "tests/p5-mission-lifecycle.test.ts"
+        ],
+        "stackFiles": [
+          "tests/p5-mission-lifecycle.test.ts"
+        ],
+        "isolation": "DOCKER_SANDBOX",
+        "outputExcerpt": "not ok 1 - dist/tests/p5-mission-lifecycle.test.js\n  ---\n  duration_ms: 1682.567659\n  type: 'test'\n  location: '/workspace/dist/tests/p5-mission-lifecycle.test.js:1:1'\n  failureType: 'testCodeFailure'\n  exitCode: 1\n  signal: ~\n  error: 'test failed'\n  code: 'ERR_TEST_FAILURE'"
+      }
+    ],
+    "errors": [
+      {
+        "id": "ERR-SDB1BA627F98FDED0F",
+        "runId": "RUN-SDB1BA62781CEAEC7C",
+        "taskId": "TASK-SDB1BA627TEST",
+        "signature": "F98FDED0F0",
+        "firstSeen": "2026-10-09T02:36:35.849Z",
+        "symptom": "dist/tests/p5-mission-lifecycle.test.js",
+        "introducedByCurrentPatch": true,
+        "status": "OPEN"
+      }
+    ],
+    "plan": {
+      "summary": "Add a small mission lifecycle module (transition, checkpoint, resume) that builds on MISSION_TRANSITIONS and the Mission type from mission-contract.ts, plus one test file with one test per AC."
+    },
+    "evidence": [
+      {
+        "id": "EVD-SDB1BA627INSPECT",
+        "summary": "532 files (217 source, 54 test); scripts: build, typecheck, test, bunty, security, web:build, mission:golden, db:integration, sandbox:integration, mission:real, db:rag, db:memory; execution profile NPM_SCRIPTS_TAP; mission type ENHANCEMENT (BOUNDED_CHANGE flow; signals: additive-verb, existing-target); branch bunty/run-sdb1ba62781ceaec7c from 216d60b5fc; status: clean. Source: committed HEAD of the registered repository; 8 uncommitted local change(s) are not included."
+      },
+      {
+        "id": "EVD-SDB1BA627HISTORY",
+        "summary": "CONTINUATION: This request continues RUN-SD8C94939CDE9F3227 (VERIFIED); only the remaining work should be done. (prior RUN-SD8C94939CDE9F3227, VERIFIED, similarity 1); 19 prior mission(s) checked."
+      },
+      {
+        "id": "EVD-SDB1BA627BASELINE",
+        "summary": "npm run build && node --test dist/tests/executor-security.test.js && node --test dist/tests/h1a-auth-rbac.test.js && node --test dist/tests/h1b-source-trust-hostile-evidence.test.js && node --test dist/tests/h1d-sandbox-tool-stress.test.js && node --test dist/tests/h1f-e2e-auth-rbac.test.js && node --test dist/tests/h1g-hostile-evidence-redteam.test.js && node --test dist/tests/phase1-adversarial.test.js && node --test dist/tests/phase1b-gateway.test.js && node --test dist/tests/security-architecture.test.js exited 0; 76 tests, 0 failing."
+      },
+      {
+        "id": "EVD-SDB1BA627ACCEPT",
+        "summary": "AC-01 [NAMED_TEST] The lifecycle module applies every transition in the documented mission state diagram: DRAFT to PLANNED, PLANNED to APPROVED, APPROVED to RUNNING, RUNNING to CHECKPOINTED and back, RUNNING to VERIFYING, VERIFYING to REVIEW, REVIEW to HUMAN_APPROVAL, HUMAN_APPROVAL to COMPLETE, BLOCKED to PLANNED, and the documented BLOCKED, FAILED and CANCELLED exits. | AC-02 [NAMED_TEST] The lifecycle module rejects every transition that is not in the documented state diagram, including any exit from the terminal states COMPLETE, FAILED and CANCELLED and BLOCKED directly to RUNNING, and a rejected transition leaves the mission unchanged. | AC-03 [NAMED_TEST] Checkpointing a RUNNING mission moves it to CHECKPOINTED and produces a serializable checkpoint record that holds the full mission state, including WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE. | AC-04 [NAMED_TEST] Resuming from a checkpoint record after it is serialized to JSON and parsed again returns the mission to RUNNING with the same WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE as at the checkpoint. | AC-05 [NAMED_TEST] No transition, checkpoint or resume changes MISSION_ID, PROJECT_ID or CAPABILITY_ID, and resuming a checkpoint whose MISSION_ID differs from the mission is rejected. | REGRESSION [FULL_REGRESSION] No existing behaviour regresses: the full regression suite passes with no patch-induced failures."
+      },
+      {
+        "id": "EVD-SDB1BA627PLAN",
+        "summary": "Add a small mission lifecycle module (transition, checkpoint, resume) that builds on MISSION_TRANSITIONS and the Mission type from mission-contract.ts, plus one test file with one test per AC. Gap: Create capabilities/mission-lifecycle.ts with canTransition, transitionMission, checkpointMission and resumeMission. A rejected transition throws and leaves the input mission unchanged. A checkpoint holds a JSON-clone snapshot of the full mission. Resume restores that snapshot to RUNNING and rejects a MISSION_ID, PROJECT_ID or CAPABILITY_ID mismatch. Add tests/p5-mission-lifecycle.test.ts with one test per AC. Expected change: 2 file(s), ~190 line(s). Tasks: TASK-SDB1BA627INSPECT Inspect current state; TASK-SDB1BA627REPRO Capture current behaviour; TASK-SDB1BA627ROOTCAUSE Define acceptance criteria and plan; TASK-SDB1BA627IMPL1 Implement the lifecycle module on top of the existing contract; TASK-SDB1BA627IMPL2 Add tests, one per acceptance criterion; TASK-SDB1BA627PATCH Apply bounded change; TASK-SDB1BA627TEST Prove acceptance criteria with tests; TASK-SDB1BA627REGRESS Full regression; TASK-SDB1BA627VERIFY Independent verification."
+      },
+      {
+        "id": "EVD-SDB1BA627TESTFOC1",
+        "summary": "npm run build && node --test dist/tests/p5-mission-lifecycle.test.js → exit 1; 1 tests, 0 pass, 1 fail; 32923 ms (DOCKER_SANDBOX); failing: dist/tests/p5-mission-lifecycle.test.js"
+      },
+      {
+        "id": "EVD-SDB1BA627TESTFOC2",
+        "summary": "npm run build && node --test dist/tests/p5-mission-lifecycle.test.js → exit 1; 1 tests, 0 pass, 1 fail; 32871 ms (DOCKER_SANDBOX); failing: dist/tests/p5-mission-lifecycle.test.js"
+      },
+      {
+        "id": "EVD-SDB1BA627ERRORS",
+        "summary": "ERR-SDB1BA627F98FDED0F OPEN (patch-induced): dist/tests/p5-mission-lifecycle.test.js"
+      },
+      {
+        "id": "EVD-SDB1BA627BUDGET",
+        "summary": "2/6 model calls, 1/2 retries, 48640 in / 17652 out tokens, cost $0.2738, 269 s; change 2/5 files (expected 2), 199/200 lines (expected 190), 0 new failure(s), 1 repair attempt(s), 0 rejected candidate(s); stopped: repeated repair without progress: the same failures remain (dist/tests/p5-mission-lifecycle.test.js)"
+      }
+    ]
+  }
+}

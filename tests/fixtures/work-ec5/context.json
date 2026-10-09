@@ -1,0 +1,1018 @@
+{
+  "CONTEXT_ID": "CTX-C761E5DED2A8DA6C03",
+  "WORK_ID": "WORK-EC5ED3C6C365B5B08B",
+  "REVISION": "216d60b5fcbee9e18a7c86e903ea3e44d66ec184",
+  "INDEX_HASH": "421fa9ceacf60e132bf3eccfad050e2d6fae7a2efb83c114819b52d09ebc7bd7",
+  "QUERY_TERMS": [
+    "applies",
+    "approval",
+    "approved",
+    "blocked",
+    "cancelled",
+    "capabilities",
+    "checkpoint",
+    "checkpointed",
+    "checkpointing",
+    "complete",
+    "create",
+    "development",
+    "diagram",
+    "documented",
+    "every",
+    "evidence",
+    "exits",
+    "failed",
+    "full",
+    "human",
+    "ids",
+    "incident",
+    "including",
+    "lifecycle",
+    "mission",
+    "module",
+    "phase5",
+    "planned",
+    "resume",
+    "running",
+    "self",
+    "services",
+    "src",
+    "state",
+    "test",
+    "transition"
+  ],
+  "FILES_SELECTED": [
+    {
+      "path": "tests/h1c-rag-memory-lifecycle.test.ts",
+      "role": "EXAMPLE_PATTERN",
+      "why": "test convention for new test tests/p5-mission-lifecycle.test.ts: smallest unprotected test in tests/ (11854 bytes; read-only)",
+      "score": 0,
+      "tokens": 2964
+    },
+    {
+      "path": "docs/agents/BUNTY_MISSION_CONTRACT.md",
+      "role": "REFERENCE_DOC",
+      "why": "documentation keywords match (8)",
+      "score": 8,
+      "tokens": 3032
+    },
+    {
+      "path": "docs/self-improvement/ERROR_INTELLIGENCE.md",
+      "role": "REFERENCE_DOC",
+      "why": "documentation keywords match (4)",
+      "score": 4,
+      "tokens": 2109
+    }
+  ],
+  "FILES_REJECTED": [
+    {
+      "path": "apps/api/src/app.controller.ts",
+      "why": "protected (AUTH_RBAC): Nest API auth guard and service principal checks"
+    },
+    {
+      "path": "apps/api/src/app.module.ts",
+      "why": "protected (AUTH_RBAC): Nest API auth guard and service principal checks"
+    },
+    {
+      "path": "apps/api/src/app.service.ts",
+      "why": "protected (AUTH_RBAC): Nest API auth guard and service principal checks"
+    },
+    {
+      "path": "apps/api/src/auth.guard.ts",
+      "why": "protected (AUTH_RBAC): Nest API auth guard and service principal checks"
+    },
+    {
+      "path": "apps/api/src/main.ts",
+      "why": "protected (AUTH_RBAC): Nest API auth guard and service principal checks"
+    },
+    {
+      "path": "apps/web/app/api/mission-runner.ts",
+      "why": "protected (AUTH_RBAC): web request, approval and execution endpoints"
+    },
+    {
+      "path": "apps/web/app/api/mission-store.ts",
+      "why": "protected (AUTH_RBAC): web request, approval and execution endpoints"
+    },
+    {
+      "path": "apps/web/app/api/request-context.ts",
+      "why": "protected (AUTH_RBAC): web request, approval and execution endpoints"
+    },
+    {
+      "path": "apps/web/app/api/self-dev-status.ts",
+      "why": "protected (AUTH_RBAC): web request, approval and execution endpoints"
+    },
+    {
+      "path": "apps/web/app/evidence/[id]/page.tsx",
+      "why": "outside ALLOWED_SCOPE (relevance 4: evidence)"
+    },
+    {
+      "path": "apps/web/app/mission-view.tsx",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "apps/web/app/ops/evidence/page.tsx",
+      "why": "outside ALLOWED_SCOPE (relevance 4: evidence)"
+    },
+    {
+      "path": "apps/web/app/ops/self-dev/page.tsx",
+      "why": "outside ALLOWED_SCOPE (relevance 4: self)"
+    },
+    {
+      "path": "apps/web/app/self-dev-view.tsx",
+      "why": "outside ALLOWED_SCOPE (relevance 6: self)"
+    },
+    {
+      "path": "docs/agents/BUNTY_AGENT_ARCHITECTURE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/audit/BUNTY_PRODUCTION_EVIDENCE_MATRIX.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/experiments/BUNTY-JEV-EXP-001B-REAL-FAILURE-SHADOW.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/00_BUNTY_MASTER_VISION.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/03_SYSTEM_ARCHITECTURE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/04_SEMANTIC_DOMAIN_MODEL.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/05_ID_REFERENCE_AND_LINEAGE_MODEL.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/13_MCP_TOOL_GATEWAY_AND_CONNECTORS.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/17_SECURITY_GRC_AI_GOVERNANCE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/30_PHASE_1_DEFINITION_OF_READY_AND_DONE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/00_ARCHITECTURE_AUDIT.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/01_REQUIREMENTS_GAP_ANALYSIS.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/04_DOMAIN_AND_SEMANTIC_MODEL.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/05_ID_AND_STATE_MODEL.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/09_CONTEXT_AND_HARNESS_PLAN.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/12_SECURITY_GRC_AND_THREAT_MODEL.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/13_TEST_EVAL_REDTEAM_PLAN.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/17_PHASE_1_BUILD_PLAN.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/18_PHASE_1_ACCEPTANCE_CRITERIA.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/project/phase-0/19_RISK_REGISTER.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/reuse/00_DONOR_PROJECT_INVENTORY.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/roadmap/BUNTY_LESSONS_LEARNED.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/security/03_AI_AGENT_MCP_RAG_SECURITY.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/security/04_SECURITY_TESTING_INCIDENT_RESPONSE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/security/05_SECURITY_CONTROL_REGISTER.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/security/BDB_002_E2E_AUTH_RBAC_AUDIT.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/self-improvement/GAP_PRIORITY_ENGINE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/self-improvement/PROCESS_INTELLIGENCE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/standards/02_REQUIREMENTS_AND_TRACEABILITY_STANDARD.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/standards/12_AGENTIC_AI_STANDARD.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/standards/28_AI_MODEL_LIFECYCLE_ROUTING_AND_EVALUATION_STANDARD.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/standards/39_CONTEXT_ENGINEERING_DEEP_STANDARD.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/BUNTY_BASELINE_FREEZE_EXECUTOR_V2_READABILITY_V1.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/BUNTY_CURRENT_STATE.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/evidence/phase-1-milestone-1.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/evidence/phase-1-milestone-2.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/H1_MASTER_HARDENING_REPORT.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/status/phase-1.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "docs/ui/BUNTY_MISSION_UX_V2.md",
+      "why": "doc cap of 2 reached"
+    },
+    {
+      "path": "intelligence/models/src/env-loader.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "intelligence/models/src/index.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "intelligence/models/src/jev-evaluation-set.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "intelligence/models/src/jev-experiment.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "intelligence/models/src/model-adapter.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "intelligence/models/src/model-registry.ts",
+      "why": "protected (MODEL_ROUTING): model routing and provider credentials"
+    },
+    {
+      "path": "packages/context/src/index.ts",
+      "why": "protected (PHASE3_CONTROL): BDB-006 untrusted wrapper and layer/trust invariants"
+    },
+    {
+      "path": "packages/contracts/src/auth.ts",
+      "why": "protected (AUTH_RBAC): authorization contracts"
+    },
+    {
+      "path": "packages/contracts/src/ids.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file packages/contracts/src/auth.ts"
+    },
+    {
+      "path": "packages/contracts/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/contracts/src/phase1.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file packages/observability/src/index.ts"
+    },
+    {
+      "path": "packages/contracts/src/states.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/contracts/src/tool-contracts.ts",
+      "why": "protected (CONNECTOR_TOOL_AUTHORITY): tool contracts and action classes"
+    },
+    {
+      "path": "packages/database/src/index.ts",
+      "why": "protected (AUDIT): persistence, migrations and auth decision audit"
+    },
+    {
+      "path": "packages/database/src/kysely-db.ts",
+      "why": "protected (AUDIT): persistence, migrations and auth decision audit"
+    },
+    {
+      "path": "packages/database/src/mission-repository.ts",
+      "why": "protected (AUDIT): persistence, migrations and auth decision audit"
+    },
+    {
+      "path": "packages/database/src/schema.ts",
+      "why": "protected (AUDIT): persistence, migrations and auth decision audit"
+    },
+    {
+      "path": "packages/domain/src/agents.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/domain/src/bunty-core.ts",
+      "why": "protected (AUTH_RBAC): principal scopes and the core runtime"
+    },
+    {
+      "path": "packages/domain/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/errors/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file services/self-development/src/phase5/error-intelligence.ts"
+    },
+    {
+      "path": "packages/evidence/src/index.ts",
+      "why": "protected (PHASE3_CONTROL): BDB-006 source trust ceilings, claims and authority"
+    },
+    {
+      "path": "packages/language/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/memory/src/index.ts",
+      "why": "protected (PHASE3_CONTROL): BDB-006 memory promotion rules"
+    },
+    {
+      "path": "packages/observability/src/index.ts",
+      "why": "protected (AUDIT): process and audit events"
+    },
+    {
+      "path": "packages/operations/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/rag/src/index.ts",
+      "why": "protected (PHASE3_CONTROL): retrieval trust downgrade for injected evidence"
+    },
+    {
+      "path": "packages/security/src/auth-audit.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/auth.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/cybersecurity-standard.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/http-security.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/index.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/phase1-adversarial-controls.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/request-auth.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/tool-gateway-executor.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/security/src/tool-gateway.ts",
+      "why": "protected (PHASE3_CONTROL): Phase 3 security controls: auth, audit, Tool Gateway, injection detection"
+    },
+    {
+      "path": "packages/ui/src/command-center.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/ui/src/index.ts",
+      "why": "protected (PROTECTED_DEPENDENCY): imported by protected file apps/api/src/app.service.ts"
+    },
+    {
+      "path": "packages/ui/src/mission-control.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "packages/ui/src/mission-http.ts",
+      "why": "protected (AUTH_RBAC): BDB-002 request authentication and authorization policy"
+    },
+    {
+      "path": "packages/ui/src/mission-persistence.ts",
+      "why": "protected (AUTH_RBAC): executor principal and scope construction"
+    },
+    {
+      "path": "packages/ui/src/record-presentation.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/acceptance.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/budget.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/change-budget.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/error-registry.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/executor.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/feature-patch.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/feature-verifier.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/index.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/inspector.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/mission-classifier.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/mission-history.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/patch-policy.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/path-policy.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/project-registry.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/test-integrity.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/test-runner.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/tools.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/types.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/verifier.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/engineering-executor/src/workspace.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "services/sandbox/src/docker-sandbox-runner.ts",
+      "why": "protected (CONNECTOR_TOOL_AUTHORITY): sandbox isolation"
+    },
+    {
+      "path": "services/sandbox/src/index.ts",
+      "why": "protected (CONNECTOR_TOOL_AUTHORITY): sandbox isolation"
+    },
+    {
+      "path": "services/sandbox/src/sandbox-adapter.ts",
+      "why": "protected (CONNECTOR_TOOL_AUTHORITY): sandbox isolation"
+    },
+    {
+      "path": "services/self-development/src/acceptance-evidence.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/anti-thrashing.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/approval-gate.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/atomic-file.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/audit-ledger.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/baseline-attestation.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/certification.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/change-package.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/change-review.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/cli-input.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/context-builder.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/engine-ops.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/environment-recovery.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/host-suspend.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/index.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/model-call-ledger.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/model-router.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/orchestrator.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/path-enforcement.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/agent-registry.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/autopilot.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/checkpoint.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/feasibility.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/operator-messages.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/portfolio.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/project-import.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/project-lease.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/project-state.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/recovery.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/autopilot/state-consistency.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/continue-controller.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/error-intelligence.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/failure-patterns.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/harness-remediations.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/human-actions.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/human-merge.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/incident-registry.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/index.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/mission-contract.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/mission-replan.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/mission-slicer.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/mission-store.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/parent-verification.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/proposal-gate.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/role-model.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/phase5/work-order-compiler.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/process-identity.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/protected-boundary.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/repair-gate.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/repo-index.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/resource-preflight.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/run-state.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/scope-authorization.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/stale-base.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/test-identity.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/test-manifest.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/validation-plan.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/verification.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/work-order.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "services/self-development/src/workspace-janitor.ts",
+      "why": "protected (SELF_DEVELOPMENT): the self-development governance layer never modifies itself"
+    },
+    {
+      "path": "tests/executor-security.test.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "tests/executor-v2.test.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "tests/h1a-auth-rbac.test.ts",
+      "why": "protected (SECURITY_GATE): auth/RBAC regression tests"
+    },
+    {
+      "path": "tests/h1b-source-trust-hostile-evidence.test.ts",
+      "why": "protected (SECURITY_GATE): hostile evidence regression tests"
+    },
+    {
+      "path": "tests/h1d-sandbox-tool-stress.test.ts",
+      "why": "protected (SECURITY_GATE): sandbox and gateway stress tests"
+    },
+    {
+      "path": "tests/h1e-resilience-performance-observability.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/h1f-e2e-auth-rbac.test.ts",
+      "why": "protected (SECURITY_GATE): BDB-002 end-to-end auth tests"
+    },
+    {
+      "path": "tests/h1g-hostile-evidence-redteam.test.ts",
+      "why": "protected (SECURITY_GATE): BDB-006 red-team tests"
+    },
+    {
+      "path": "tests/h2a-self-development.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 4 self-development governance tests"
+    },
+    {
+      "path": "tests/h2b-self-development-remediation.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 4 BSD-012 remediation governance tests"
+    },
+    {
+      "path": "tests/h2c-staged-validation.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 4 REM-005 staged validation governance tests"
+    },
+    {
+      "path": "tests/jev-experiment.test.ts",
+      "why": "protected (JEV): Jev stays SHADOW_ONLY with authority NONE"
+    },
+    {
+      "path": "tests/p5a-mission-foundation.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 mission, incident and CONTINUE governance tests"
+    },
+    {
+      "path": "tests/p5b-scope-authorization.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 scope authorization governance tests"
+    },
+    {
+      "path": "tests/p5c-work-order-compiler.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 mission-to-work-order compiler governance tests"
+    },
+    {
+      "path": "tests/p5d-mission-slicer.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 bounded mission slicer governance tests"
+    },
+    {
+      "path": "tests/p5e-autopilot.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 autonomous run controller governance tests"
+    },
+    {
+      "path": "tests/p5f-project-runtime.test.ts",
+      "why": "protected (SECURITY_GATE): Phase 5 project-local state and import governance tests"
+    },
+    {
+      "path": "tests/p5g-retry-gate.test.ts",
+      "why": "protected (SECURITY_GATE): executor retry-gate and slice-retry governance tests (DEC-035)"
+    },
+    {
+      "path": "tests/p5h-environment-recovery.test.ts",
+      "why": "protected (SECURITY_GATE): host-suspend detection and environment-recovery governance tests (DEC-036)"
+    },
+    {
+      "path": "tests/p5i-stale-base-recovery.test.ts",
+      "why": "protected (SECURITY_GATE): stale-base proposal recovery governance tests (DEC-037)"
+    },
+    {
+      "path": "tests/p5j-autopilot-stability.test.ts",
+      "why": "protected (SECURITY_GATE): autopilot stability, crash recovery and state consistency tests (DEC-038)"
+    },
+    {
+      "path": "tests/p5j-mission-replan.test.ts",
+      "why": "protected (SECURITY_GATE): autopilot stability, crash recovery and state consistency tests (DEC-038)"
+    },
+    {
+      "path": "tests/p5k-concurrency-cleanup.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-crash-io.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-git-matrix.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-human-actions.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-human-merge.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-proposal-gate.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-resource-matrix.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/p5k-state-matrix.test.ts",
+      "why": "protected (SECURITY_GATE): self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"
+    },
+    {
+      "path": "tests/phase1-adversarial.test.ts",
+      "why": "protected (SECURITY_GATE): adversarial regression tests"
+    },
+    {
+      "path": "tests/phase1-core.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase1-shell.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase1b-gateway.test.ts",
+      "why": "protected (SECURITY_GATE): Tool Gateway regression tests"
+    },
+    {
+      "path": "tests/phase2a-context-evidence.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 8: evidence, test)"
+    },
+    {
+      "path": "tests/phase2b-rag-foundation.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase2c-language-intelligence.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase2c-memory-behavior.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase2d-operational-resilience.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/phase2e-command-center-ui.test.ts",
+      "why": "outside ALLOWED_SCOPE (relevance 4: test)"
+    },
+    {
+      "path": "tests/record-presentation.test.ts",
+      "why": "protected (FROZEN): frozen baseline (bunty-baseline-freeze-v1)"
+    },
+    {
+      "path": "tests/security-architecture.test.ts",
+      "why": "protected (SECURITY_GATE): security architecture regression tests"
+    }
+  ],
+  "PACKAGE_STRUCTURE": [
+    {
+      "newFile": "services/self-development/src/phase5/capabilities/mission-lifecycle.ts",
+      "directory": "services/self-development/src/phase5/capabilities",
+      "existingFiles": []
+    },
+    {
+      "newFile": "tests/p5-mission-lifecycle.test.ts",
+      "directory": "tests",
+      "existingFiles": [
+        "tests/executor-security.test.ts",
+        "tests/executor-v2.test.ts",
+        "tests/h1a-auth-rbac.test.ts",
+        "tests/h1b-source-trust-hostile-evidence.test.ts",
+        "tests/h1c-rag-memory-lifecycle.test.ts",
+        "tests/h1d-sandbox-tool-stress.test.ts",
+        "tests/h1e-resilience-performance-observability.test.ts",
+        "tests/h1f-e2e-auth-rbac.test.ts",
+        "tests/h1g-hostile-evidence-redteam.test.ts",
+        "tests/h2a-self-development.test.ts",
+        "tests/h2b-self-development-remediation.test.ts",
+        "tests/h2c-staged-validation.test.ts",
+        "tests/jev-experiment.test.ts",
+        "tests/p5a-mission-foundation.test.ts",
+        "tests/p5b-scope-authorization.test.ts",
+        "tests/p5c-work-order-compiler.test.ts",
+        "tests/p5d-mission-slicer.test.ts",
+        "tests/p5e-autopilot.test.ts",
+        "tests/p5f-project-runtime.test.ts",
+        "tests/p5g-retry-gate.test.ts",
+        "tests/p5h-environment-recovery.test.ts",
+        "tests/p5i-stale-base-recovery.test.ts",
+        "tests/p5j-autopilot-stability.test.ts",
+        "tests/p5j-mission-replan.test.ts",
+        "tests/p5k-concurrency-cleanup.test.ts",
+        "tests/p5k-crash-io.test.ts",
+        "tests/p5k-git-matrix.test.ts",
+        "tests/p5k-human-actions.test.ts",
+        "tests/p5k-human-merge.test.ts",
+        "tests/p5k-proposal-gate.test.ts",
+        "tests/p5k-resource-matrix.test.ts",
+        "tests/p5k-state-matrix.test.ts",
+        "tests/phase1-adversarial.test.ts",
+        "tests/phase1-core.test.ts",
+        "tests/phase1-shell.test.ts",
+        "tests/phase1b-gateway.test.ts",
+        "tests/phase2a-context-evidence.test.ts",
+        "tests/phase2b-rag-foundation.test.ts",
+        "tests/phase2c-language-intelligence.test.ts",
+        "tests/phase2c-memory-behavior.test.ts"
+      ]
+    }
+  ],
+  "TOKEN_ESTIMATE": 8105,
+  "LIMITS": {
+    "maxFiles": 8,
+    "maxTokens": 24000,
+    "maxDocs": 2,
+    "minScore": 3,
+    "maxExamples": 4
+  }
+}

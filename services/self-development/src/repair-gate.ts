@@ -1,6 +1,7 @@
 import type { ExecutorResult } from "../../engineering-executor/src/index.js";
 import type { ChangePackageResult } from "./change-package.js";
 import type { ChangeReview, ReviewCheck } from "./change-review.js";
+import type { RootCauseAssessment } from "./root-cause.js";
 import type { VerificationResult } from "./verification.js";
 
 /**
@@ -33,6 +34,8 @@ export interface AttemptClassification {
   readonly reason: string;
   /** Present only for IMPLEMENTATION_REPAIR_REQUIRED. */
   readonly evidence?: RepairEvidence;
+  /** Present when the run applied candidates (DEC-042). */
+  readonly rootCause?: RootCauseAssessment;
 }
 
 /** Bumped when the retry gate changes; harness remediations name the version that fixes them. */
@@ -85,13 +88,20 @@ export function providerFailureCode(error: string): string {
 
 /**
  * The executor ended without a usable candidate in the worktree (no worktree, or an EMPTY change package). `providerError`
- * is the error of the run's last model request when the provider failed it.
+ * is the error of the run's last model request when the provider failed it. `rootCause` describes the candidates the run
+ * applied and reverted: when there were any, the run is NO_SURVIVING_PATCH, never "no candidate" (DEC-042), and only a
+ * PROVEN harness defect goes to harness recovery; everything else is a human decision.
  */
-export function classifyNoCandidate(result: ExecutorResult, packaged?: ChangePackageResult, providerError?: string): AttemptClassification {
+export function classifyNoCandidate(result: ExecutorResult, packaged?: ChangePackageResult, providerError?: string, rootCause?: RootCauseAssessment): AttemptClassification {
   if (packaged && packaged.status === "REJECTED_SECRET_CONTENT") return stop("POLICY_BLOCK", "REJECTED_SECRET_CONTENT", packaged.reason);
   if (packaged && packaged.status !== "PACKAGED" && packaged.redactions.length > 0) return stop("POLICY_BLOCK", "PATCH_REDACTED", packaged.reason);
   if (result.stop) return stop(result.stop.class === "ENVIRONMENT" ? "ENVIRONMENT_RECOVERY" : result.stop.class === "POLICY" ? "POLICY_BLOCK" : "HARNESS_RECOVERY", result.stop.code, result.stop.detail);
   if (providerError !== undefined && result.outcome === "FAILED") return stop("HUMAN_DECISION", providerFailureCode(providerError), `The model provider failed the request (${providerError.slice(0, 200)}); no candidate exists, nothing is blamed on the code, and the request is not re-sent automatically.`);
+  if (rootCause && rootCause.CANDIDATES_PRODUCED > 0) {
+    const provenHarness = rootCause.ROOT_CAUSE_CLASS === "HARNESS_DEFECT" && rootCause.ROOT_CAUSE_STATUS === "PROVEN";
+    const reason = `${rootCause.CANDIDATES_PRODUCED} candidate(s) produced and ${rootCause.CANDIDATES_REVERTED} reverted; no patch survived. Root cause ${rootCause.ROOT_CAUSE_CLASS} (${rootCause.ROOT_CAUSE_STATUS}): ${rootCause.EVIDENCE.join("; ").slice(0, 600)}`;
+    return { disposition: provenHarness ? "HARNESS_RECOVERY" : "HUMAN_DECISION", code: "NO_SURVIVING_PATCH", reason, rootCause };
+  }
   if (result.outcome === "BUDGET_EXHAUSTED") return stop("HARNESS_RECOVERY", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE", `The executor used its budget without producing a candidate (${result.budget.exhausted ?? "limit reached"}); another model call has no new evidence to act on.`);
   if (result.outcome === "INCONCLUSIVE") return stop("HARNESS_RECOVERY", "EXECUTOR_INCONCLUSIVE", result.error ?? result.problemFound);
   if (result.outcome === "NEEDS_CLARIFICATION" || result.outcome === "DUPLICATE") return stop("HUMAN_DECISION", result.outcome, result.problemFound);

@@ -1,0 +1,71 @@
+{
+  "WORK_ID": "WORK-EC5ED3C6C365B5B08B",
+  "RUN_ID": "RUN-SDB1BA62781CEAEC7C",
+  "PURPOSE": "DEC-042 regression fixture: read-only copies of the WORK-EC5 evidence; the originals are never modified",
+  "SECRET_SCAN": "PASS (redactSandboxOutput found no credential-like content)",
+  "FILES": {
+    "ledger.jsonl": {
+      "source": "artifacts/self-dev/WORK-EC5ED3C6C365B5B08B/ledger.jsonl",
+      "sourceSha256": "a1d8460effc4ff6f9d02c6ccbb623a4116d819e4474a4d1a409eba8679a06d06",
+      "bytes": 49846,
+      "trimmed": false
+    },
+    "work-order.json": {
+      "source": "artifacts/self-dev/WORK-EC5ED3C6C365B5B08B/work-order.json",
+      "sourceSha256": "ee06efb430b5eefead25981933043d83c54ba068e084f965376cbdf257a12b6c",
+      "bytes": 3355,
+      "trimmed": false
+    },
+    "context.json": {
+      "source": "artifacts/self-dev/WORK-EC5ED3C6C365B5B08B/context.json",
+      "sourceSha256": "380f7d541b3ba69137aa05c702458bc19443854910089f15543c3e63255c5785",
+      "bytes": 38863,
+      "trimmed": false
+    },
+    "reproduction.tap.txt": {
+      "source": "artifacts/remediation/DEC-042/WORK-EC5-reproduction.tap.log",
+      "sourceSha256": "5a5b7ef363f409f546b1aa46a79ed60a39e2c3704c706523033805e91d4a901c",
+      "sourceEncoding": "UTF-16LE with BOM (PowerShell redirect); stored here as UTF-8",
+      "sha256": "903a0cf586dc8c2917f91802338ffcf185107fdef35f5f78418ff12a8e0cf483",
+      "bytes": 2276,
+      "trimmed": false
+    },
+    "reproduction.spec.txt": {
+      "source": "artifacts/remediation/DEC-042/WORK-EC5-reproduction.spec.log",
+      "sourceSha256": "78307dfff59bc6bf5f1c247efc37679d02e4b6eb428be15d1a16f50d4f2bb911",
+      "sourceEncoding": "UTF-16LE with BOM (PowerShell redirect); stored here as UTF-8",
+      "sha256": "df058066a0ac93752b803c6d16d28ac3ce62ee42e89edcf8664637fe7b37e474",
+      "bytes": 1976,
+      "trimmed": false
+    },
+    "after-cycle-fix.spec.txt": {
+      "source": "artifacts/remediation/DEC-042/WORK-EC5-after-cycle-fix.spec.log",
+      "sourceSha256": "14900b8f74c2421f5eaacecd63359044a0b752aee343f1711c35814505b451f2",
+      "sourceEncoding": "UTF-16LE with BOM (PowerShell redirect); stored here as UTF-8",
+      "sha256": "5da310f8eb470c6d7d4573ab9a9b49bb12c99807c16b4b35fc1d7a43e6fca198",
+      "bytes": 1266,
+      "trimmed": false
+    },
+    "reproduction.json": {
+      "source": "artifacts/remediation/DEC-042/WORK-EC5-reproduction.json",
+      "sourceSha256": "ca373f5f607515a99af050571355d843506aa14583936f67462d02865c0c659b",
+      "bytes": 3929,
+      "trimmed": false
+    },
+    "executor-evidence.json": {
+      "source": "artifacts/executor/evidence/RUN-SDB1BA62781CEAEC7C.json",
+      "sha256OfSource": "c5dea69dbce915abae878f00b490d4b3969b63413b7b7c92e4e4e1cd954b1248",
+      "trimmed": true,
+      "keptFields": [
+        "outcome",
+        "changeBudget",
+        "budget",
+        "filesChanged",
+        "testsRun",
+        "errors",
+        "plan",
+        "evidence"
+      ]
+    }
+  }
+}

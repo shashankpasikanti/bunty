@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultSandboxResourceLimits, redactSandboxOutput, runDockerSandboxCommand } from "../../sandbox/src/docker-sandbox-runner.js";
 import { executorRoot, sourcePathForOutput, type EngineeringProject, type ExecutionProfile } from "./project-registry.js";
+import { parseTestFailures } from "./test-failure-parser.js";
 import type { ShardedRun } from "./tools.js";
 import { executorArtifactId, type TestRunRecord } from "./types.js";
 
 export function buildTestRunRecord(runId: string, suffix: string, label: string, command: readonly string[], result: SandboxRunResult, workspacePath: string, profile?: ExecutionProfile): TestRunRecord {
   const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, workspacePath, profile);
   const raw = `${result.stdout}\n${result.stderr}`.trim();
-  const summary = parsed.failureExcerpt || raw.split(/\r?\n/).filter((line) => /^# (tests|pass|fail|duration)/.test(line)).join("\n") || raw.slice(-3000);
+  const loadErrors = result.exitCode === 0 ? [] : parseTestFailures(result.stdout, result.stderr, result.exitCode).filter((item) => item.kind === "LOAD_ERROR" && item.errorName);
+  const loadSummary = loadErrors.map((item) => `${item.title}: ${item.errorName}: ${item.error ?? ""}${item.location ? ` at ${item.location}` : ""}`).join("\n");
+  const summary = [loadSummary, parsed.failureExcerpt || raw.split(/\r?\n/).filter((line) => /^# (tests|pass|fail|duration)/.test(line)).join("\n") || raw.slice(-3000)].filter(Boolean).join("\n");
   return {
     testId: executorArtifactId("EVD", runId, suffix),
     label,

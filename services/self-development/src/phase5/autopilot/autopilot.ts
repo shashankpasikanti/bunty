@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createBuntyId, type BuntyId } from "../../../../../packages/contracts/src/ids.js";
 import { ledgerPath, onTornTailRecovered, readLedger } from "../../audit-ledger.js";
+import { workOrderRunFacts } from "../../run-facts.js";
 import type { SelfDevInput } from "../../cli-input.js";
 import type { AttemptDisposition } from "../../repair-gate.js";
 import { recordInterruptedRun, runInterruption } from "../../run-state.js";
@@ -395,7 +396,9 @@ class AutopilotRun {
     this.say(say.runFinished(run.status, run.modelCalls));
     if (run.disposition) {
       this.evidence.push(`DISPOSITION: ${run.disposition}`);
-      this.say(say.disposition(run.disposition));
+      const facts = workOrderRunFacts(this.root, workId);
+      this.evidence.push(`RUN_FACTS: ${workId} candidates ${facts.CANDIDATES_PRODUCED} produced / ${facts.CANDIDATES_REVERTED} reverted, surviving patch ${facts.SURVIVING_PATCH ? "YES" : "NO"}, model repair ${facts.MODEL_REPAIR_ATTEMPTED ? "YES" : "NO"} (${facts.SOURCE})`);
+      this.say(say.disposition(run.disposition, facts));
     }
     const synced = await this.syncNow();
     return "outcome" in synced ? synced : "CONTINUE";
@@ -733,7 +736,9 @@ class AutopilotRun {
         this.say(say.runFinished(run.status, run.modelCalls));
         if (run.disposition) {
           this.evidence.push(`DISPOSITION: ${run.disposition}`);
-          this.say(say.disposition(run.disposition));
+          const facts = workOrderRunFacts(this.root, workId);
+          this.evidence.push(`RUN_FACTS: ${workId} candidates ${facts.CANDIDATES_PRODUCED} produced / ${facts.CANDIDATES_REVERTED} reverted, surviving patch ${facts.SURVIVING_PATCH ? "YES" : "NO"}, model repair ${facts.MODEL_REPAIR_ATTEMPTED ? "YES" : "NO"} (${facts.SOURCE})`);
+          this.say(say.disposition(run.disposition, facts));
         }
         const synced = await this.syncNow();
         return "outcome" in synced ? synced : "CONTINUE";

@@ -532,6 +532,7 @@ export function harnessHaltCode(entries: readonly { readonly event: string; read
   if (refusedIndex === -1) return null;
   const refused = entries[refusedIndex]!.data as { status?: string; redactions?: readonly string[] };
   if (refused.status !== "EMPTY" || (refused.redactions ?? []).length > 0) return null;
+  if (entries.slice(0, refusedIndex).some((entry) => entry.event === "CANDIDATE_PRODUCED")) return null;
   const run = entries.slice(0, refusedIndex).filter((entry) => entry.event === "EXECUTOR_RUN").at(-1)?.data as { executorOutcome?: string } | undefined;
   return run?.executorOutcome === "BUDGET_EXHAUSTED" || run?.executorOutcome === "INCONCLUSIVE" ? "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE" : null;
 }

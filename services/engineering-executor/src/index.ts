@@ -4,6 +4,7 @@ export * from "./path-policy.js";
 export * from "./budget.js";
 export * from "./workspace.js";
 export * from "./test-runner.js";
+export * from "./test-failure-parser.js";
 export * from "./tools.js";
 export * from "./inspector.js";
 export * from "./patch-policy.js";

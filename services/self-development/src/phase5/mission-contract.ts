@@ -5,6 +5,7 @@ import { scopeViolation } from "../protected-boundary.js";
 import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility, scopeBeyondGrant, scopeHash, type MissionScopeGrant } from "../scope-authorization.js";
 import { WORK_ORDER_LIMITS, type WorkOrderSlice, type WorkOrderStatus } from "../work-order.js";
 import { isProjectId } from "./error-intelligence.js";
+import { MAX_MISSION_ENVIRONMENT_RECOVERIES } from "./mission-limits.js";
 
 export const MISSION_STATUSES = ["DRAFT", "PLANNED", "APPROVED", "RUNNING", "CHECKPOINTED", "PARTIALLY_VERIFIED", "VERIFYING", "REVIEW", "HUMAN_APPROVAL", "COMPLETE", "BLOCKED", "FAILED", "CANCELLED"] as const;
 export type MissionStatus = (typeof MISSION_STATUSES)[number];
@@ -106,8 +107,7 @@ export interface ImplementationReplannedWork {
 
 export type SupersededWork = ContractSupersededWork | HarnessRetriedWork | ImplementationReplannedWork;
 
-/** Environment recoveries allowed per work order before a human must decide (DEC-036). */
-export const MAX_MISSION_ENVIRONMENT_RECOVERIES = 2;
+export { MAX_MISSION_ENVIRONMENT_RECOVERIES };
 
 /**
  * DEC-036: the work order's verification was interrupted by the host or environment, not failed by the change. The same

@@ -4,7 +4,8 @@ import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids
 import { estimateContextTokens } from "../../../packages/context/src/index.js";
 import type { CanonicalAcceptanceContract, CanonicalAcceptanceCriterion } from "../../engineering-executor/src/index.js";
 import { acceptanceMode, classifyCriterion } from "./acceptance-evidence.js";
-import { protectedMatch } from "./protected-boundary.js";
+import { readAuthority, requiredDependencies } from "./dependency-context.js";
+import { protectedMatch, type ProtectedCategory } from "./protected-boundary.js";
 import type { ScopeGrant } from "./scope-authorization.js";
 import { keywordsOf, type RepoFileEntry, type RepositoryIndex } from "./repo-index.js";
 import { requirementIdentity } from "./test-identity.js";
@@ -39,6 +40,18 @@ export interface SelectedContextFile {
   readonly why: string;
   readonly score: number;
   readonly tokens: number;
+  /** The work order builds on this file; without it the model call does not start (DEC-042). */
+  readonly REQUIRED?: true;
+  /** A write rule protects the file: it is context only and every write layer still rejects edits to it. */
+  readonly PROTECTED_FROM_WRITE?: ProtectedCategory;
+}
+
+export interface RequiredDependencyStatus {
+  readonly PATH: string;
+  readonly SOURCE: "GOAL_REFERENCE";
+  readonly PHRASE: string;
+  readonly STATUS: "INCLUDED" | "MISSING";
+  readonly REASON: string;
 }
 
 export interface RejectedContextFile {
@@ -57,6 +70,8 @@ export interface ContextRecord {
   readonly PACKAGE_STRUCTURE: readonly PackageStructure[];
   readonly TOKEN_ESTIMATE: number;
   readonly LIMITS: ContextLimits;
+  /** Absent in context records written before DEC-042. */
+  readonly REQUIRED_DEPENDENCIES?: readonly RequiredDependencyStatus[];
 }
 
 const splitIdentifier = (value: string): string[] =>
@@ -184,7 +199,7 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
   let tokens = 0;
   const byPath = new Map(index.files.map((file) => [file.path, file]));
 
-  const trySelect = (path: string, role: ContextRole, why: string, score: number): void => {
+  const trySelect = (path: string, role: ContextRole, why: string, score: number, flags: Pick<SelectedContextFile, "REQUIRED" | "PROTECTED_FROM_WRITE"> = {}): void => {
     if (selected.some((item) => item.path === path)) return;
     if (selected.length >= limits.maxFiles) {
       rejected.push({ path, why: `file cap of ${limits.maxFiles} reached` });
@@ -201,8 +216,27 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
       return;
     }
     tokens += cost;
-    selected.push({ path, role, why, score, tokens: cost });
+    selected.push({ path, role, why, score, tokens: cost, ...flags });
   };
+
+  const required: RequiredDependencyStatus[] = [];
+  for (const dependency of requiredDependencies(order, index)) {
+    const base = { PATH: dependency.path, SOURCE: dependency.source, PHRASE: dependency.phrase };
+    const content = byPath.has(dependency.path) ? readFile(dependency.path) : undefined;
+    if (content === undefined) {
+      required.push({ ...base, STATUS: "MISSING", REASON: byPath.has(dependency.path) ? "not readable at the indexed revision" : "does not exist at the indexed revision" });
+      continue;
+    }
+    const decision = readAuthority(dependency.path, content, closure);
+    if (decision.authority === "READ_DENIED") {
+      rejected.push({ path: dependency.path, why: `required dependency, read denied: ${decision.reason}` });
+      required.push({ ...base, STATUS: "MISSING", REASON: `read denied: ${decision.reason}` });
+      continue;
+    }
+    trySelect(dependency.path, "READ_ONLY_DEPENDENCY", `required dependency ("${dependency.phrase}" in the work order); ${decision.reason}; read-only, never modify`, 0, { REQUIRED: true, ...(decision.protectedFromWrite ? { PROTECTED_FROM_WRITE: decision.protectedFromWrite } : {}) });
+    const included = selected.some((item) => item.path === dependency.path);
+    required.push({ ...base, STATUS: included ? "INCLUDED" : "MISSING", REASON: included ? decision.reason : ([...rejected].reverse().find((item) => item.path === dependency.path)?.why ?? "not selected") });
+  }
 
   const scored = index.files
     .filter((file) => file.kind === "SOURCE" || file.kind === "TEST")
@@ -224,7 +258,10 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
 
   for (const editable of selected.filter((item) => item.role === "EDITABLE")) {
     for (const dependency of byPath.get(editable.path)?.imports ?? []) {
-      if (!inScope(order, dependency)) trySelect(dependency, "READ_ONLY_DEPENDENCY", `imported by ${editable.path}; read-only`, 0);
+      if (inScope(order, dependency)) continue;
+      const decision = readAuthority(dependency, readFile(dependency), closure);
+      if (decision.authority === "READ_DENIED") rejected.push({ path: dependency, why: `imported by ${editable.path}, read denied: ${decision.reason}` });
+      else trySelect(dependency, "READ_ONLY_DEPENDENCY", `imported by ${editable.path}; read-only`, 0, decision.protectedFromWrite ? { PROTECTED_FROM_WRITE: decision.protectedFromWrite } : {});
     }
     for (const test of index.testsBySource[editable.path] ?? []) {
       if (!inScope(order, test)) trySelect(test, "READ_ONLY_TEST", `existing test of ${editable.path}; read-only conventions`, 0);
@@ -257,6 +294,7 @@ export function buildContextRecord(index: RepositoryIndex, order: WorkOrder, rea
     PACKAGE_STRUCTURE: structure,
     TOKEN_ESTIMATE: tokens,
     LIMITS: limits,
+    REQUIRED_DEPENDENCIES: required,
   };
 }
 

@@ -1,0 +1,26 @@
+file:///workspace/dist/services/self-development/src/environment-recovery.js:9
+export const MAX_ENVIRONMENT_RECOVERIES = MAX_MISSION_ENVIRONMENT_RECOVERIES;
+                                          ^
+
+ReferenceError: Cannot access 'MAX_MISSION_ENVIRONMENT_RECOVERIES' before initialization
+    at file:///workspace/dist/services/self-development/src/environment-recovery.js:9:43
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.23.3
+Γ£û dist/tests/p5-mission-lifecycle.test.js (1322.687231ms)
+Γä╣ tests 1
+Γä╣ suites 0
+Γä╣ pass 0
+Γä╣ fail 1
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 1346.529251
+
+Γ£û failing tests:
+
+test at dist/tests/p5-mission-lifecycle.test.js:1:1
+Γ£û dist/tests/p5-mission-lifecycle.test.js (1322.687231ms)
+  'test failed'

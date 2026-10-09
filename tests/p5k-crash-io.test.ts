@@ -13,6 +13,7 @@ import { AuditLedger, LedgerCorruptionError, ledgerPath, onTornTailRecovered, re
 import { LedgerMarkedModelAdapter, pendingModelCalls } from "../services/self-development/src/model-call-ledger.js";
 import { protectedMatch } from "../services/self-development/src/protected-boundary.js";
 import { classifyNoCandidate, providerFailureCode } from "../services/self-development/src/repair-gate.js";
+import { evaluateRootCause } from "../services/self-development/src/root-cause.js";
 import { recordInterruptedRun, runInterruption } from "../services/self-development/src/run-state.js";
 import { CheckpointError, CheckpointStore, DEFAULT_RETRY_BUDGET, MissionStateError, MissionStore, buildFailureRecord, classifyAutopilotFailure, classifyControllerFailure, classifyExecutorError, codeForError, decideRetry, emptyMissionState, isSupportedHumanAction } from "../services/self-development/src/phase5/index.js";
 
@@ -255,6 +256,9 @@ describe("P5K provider failure matrix (DEC-041)", () => {
   it("10. without provider evidence an empty change stays a harness stop; truncated output and budget exhaustion are harness stops", () => {
     const empty = { status: "EMPTY", reason: "no change", redactions: [] } as never;
     assert.equal(classifyNoCandidate(failedResult("tool error"), empty).code, "EMPTY_PATCH");
+    const zeroCandidates = evaluateRootCause([]);
+    assert.deepEqual([zeroCandidates.CANDIDATE_STATE, zeroCandidates.CANDIDATES_PRODUCED], ["NO_CANDIDATE_PRODUCED", 0]);
+    assert.equal(classifyNoCandidate(failedResult("tool error"), empty, undefined, zeroCandidates).code, "EMPTY_PATCH", "an empty change is a harness stop only when zero candidates were produced");
     const truncated = { outcome: "INCONCLUSIVE", stop: { class: "HARNESS", code: "MODEL_OUTPUT_TRUNCATED", detail: "cut off" }, budget: { modelCalls: 1 } } as unknown as ExecutorResult;
     assert.deepEqual([classifyNoCandidate(truncated).disposition, classifyNoCandidate(truncated).code], ["HARNESS_RECOVERY", "MODEL_OUTPUT_TRUNCATED"]);
     const budget = { outcome: "BUDGET_EXHAUSTED", budget: { modelCalls: 4, exhausted: "model calls" } } as unknown as ExecutorResult;

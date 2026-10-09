@@ -1,0 +1,15 @@
+Γû╢ CAP-MSN-002 mission lifecycle
+  Γ£ö AC-01 applies every documented legal mission transition (13.883799ms)
+  Γ£ö AC-02 rejects undocumented transitions and exits from terminal states (24.678587ms)
+  Γ£ö AC-03 checkpointing a running mission persists its full state (1.708372ms)
+  Γ£ö AC-04 resumes from a reloaded checkpoint without losing evidence (0.522953ms)
+  Γ£ö AC-05 keeps mission identity immutable across transitions and resume (0.508851ms)
+Γ£ö CAP-MSN-002 mission lifecycle (44.138448ms)
+Γä╣ tests 5
+Γä╣ suites 1
+Γä╣ pass 5
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 1746.134187

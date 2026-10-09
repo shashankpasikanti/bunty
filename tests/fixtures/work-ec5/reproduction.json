@@ -1,0 +1,52 @@
+{
+  "WORK_ID": "WORK-EC5ED3C6C365B5B08B",
+  "RUN_ID": "RUN-SDB1BA62781CEAEC7C",
+  "MISSION_ID": "MSN-BB45E23FF307AD665F",
+  "SLICE_ID": "SLC-BE86ED82BE4A4F4F53",
+  "REVISION": "216d60b5fcbee9e18a7c86e903ea3e44d66ec184",
+  "PURPOSE": "Read-only reproduction of the focused-test failure of the attempt-2 candidate left compiled in the run worktree. No model call, no mission or ledger change, the worktree mounted read-only.",
+  "MODEL_CALLS": 0,
+  "IMAGE": "bunty-executor-node22:1",
+  "NODE_VERSION": "v22.23.3",
+  "COMMANDS": [
+    "docker run --rm --network none --memory 512m --cpus 1 -v <worktree>:/workspace:ro -v <repo>/node_modules:/workspace/node_modules:ro --tmpfs /tmp -w /workspace -e CI=1 -e NODE_ENV=test bunty-executor-node22:1 node --test --test-reporter=tap dist/tests/p5-mission-lifecycle.test.js",
+    "the same with --test-reporter=spec"
+  ],
+  "EXIT_CODE": 1,
+  "CANDIDATE_FILES_SHA256": {
+    "dist/tests/p5-mission-lifecycle.test.js": "6edc0eaa62b5e1d2ad08bfa68b1b4d8936e3db432b29448ec3cf0e5291826091",
+    "dist/services/self-development/src/phase5/capabilities/mission-lifecycle.js": "b5e64566739e4b0554f8bb70fae45ff9eeda3c33219a3b342a26240852598833"
+  },
+  "LOGS": {
+    "artifacts/remediation/DEC-042/WORK-EC5-reproduction.tap.log": "5a5b7ef363f409f546b1aa46a79ed60a39e2c3704c706523033805e91d4a901c",
+    "artifacts/remediation/DEC-042/WORK-EC5-reproduction.spec.log": "78307dfff59bc6bf5f1c247efc37679d02e4b6eb428be15d1a16f50d4f2bb911"
+  },
+  "FAILURE": {
+    "KIND": "MODULE_LOAD_ERROR",
+    "ERROR": "ReferenceError: Cannot access 'MAX_MISSION_ENVIRONMENT_RECOVERIES' before initialization",
+    "AT": "dist/services/self-development/src/environment-recovery.js:9:43",
+    "ASSERTIONS_RUN": 0,
+    "WHY_NOT_IN_EXECUTOR_EVIDENCE": "node --test prints a file-level load error as '# ' comment lines before the 'not ok' line; parseTapOutput kept only the 'not ok' YAML block, so the error text was discarded."
+  },
+  "IMPORT_CYCLE": [
+    "services/self-development/src/phase5/mission-contract.ts",
+    "services/self-development/src/scope-authorization.ts",
+    "services/self-development/src/phase5/mission-store.ts",
+    "services/self-development/src/phase5/incident-registry.ts",
+    "services/self-development/src/anti-thrashing.ts",
+    "services/self-development/src/environment-recovery.ts",
+    "services/self-development/src/phase5/mission-contract.ts"
+  ],
+  "ROOT_CAUSE_CLASS": "HARNESS_DEFECT",
+  "ROOT_CAUSE_STATUS": "PROVEN",
+  "ROOT_CAUSE": "A value import cycle in protected self-development code: environment-recovery.ts reads MAX_MISSION_ENVIRONMENT_RECOVERIES from mission-contract.ts at module evaluation, and mission-contract.ts reaches environment-recovery.ts through scope-authorization, mission-store, incident-registry and anti-thrashing. Any module graph whose entry is mission-contract.ts throws before a single test runs. The work order requires building on mission-contract.ts and both files are outside ALLOWED_SCOPE, so no candidate could pass; the existing suite never loads mission-contract.ts first.",
+  "CONFIRMATION": {
+    "WHAT": "The same two compiled candidate files replayed read-only over a build of the same tree with only the cycle broken (new leaf module phase5/mission-limits.ts); assembled in a throwaway copy, the run worktree untouched.",
+    "LOG": "artifacts/remediation/DEC-042/WORK-EC5-after-cycle-fix.spec.log",
+    "LOG_SHA256": "14900b8f74c2421f5eaacecd63359044a0b752aee343f1711c35814505b451f2",
+    "EXIT_CODE": 0,
+    "RESULT": "5 tests, 5 pass: AC-01, AC-02, AC-03, AC-04, AC-05",
+    "CANDIDATE_ADOPTED": false
+  },
+  "NOT_THE_CAUSE": "The omission of mission-contract.ts from model context: the executor read it with its own tool and the candidate imports MISSION_TRANSITIONS, createMission and MISSION_STATUSES correctly. The omission is still a context defect and is fixed separately."
+}

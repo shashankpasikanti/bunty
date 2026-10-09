@@ -1,3 +1,5 @@
+import { candidateSentence, type RunFacts } from "../../run-facts.js";
+
 /**
  * Operator-facing wording for the autopilot. Plain, short sentences; routine success may sound light, security and
  * failure stops stay serious. Internal IDs are never required to read these lines; they stay in the evidence block.
@@ -70,7 +72,13 @@ export const operatorMessages = {
   environmentRepeated: () => "Your machine is repeatedly interrupting verification. Work is saved.",
   staleBaseReplay: () => "The proposal was built on an older version of BUNTY. I am applying the same patch to the current version and verifying it again; no model call is needed.",
   staleBaseConflict: (reason: string) => `The proposal was built on an older version of BUNTY and cannot be replayed safely: ${reason} No model call was made. You decide: plan a fresh work order with node scripts/bunty.mjs replan --as USR-<YOU> --mission <MISSION_ID> --reason "...", or node scripts/bunty.mjs cancel --as USR-<YOU> --mission <MISSION_ID>.`,
-  disposition: (disposition: string) => DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`,
+  /** With the run's facts (DEC-042) the text says what happened to its candidates instead of assuming it. */
+  disposition: (disposition: string, facts?: RunFacts) => {
+    const base = DISPOSITION_WORDS[disposition] ?? `The run ended as ${disposition}.`;
+    if (!facts) return base;
+    if (disposition === "HARNESS_RECOVERY" && facts.CANDIDATES_PRODUCED > 0) return `The run stopped on a test-harness problem recorded in the focused-test evidence. ${candidateSentence(facts)}`;
+    return `${base.replace(/ No model repair was attempted\.$/, "")} ${candidateSentence(facts)}`;
+  },
 };
 
 const DISPOSITION_WORDS: Readonly<Record<string, string>> = {

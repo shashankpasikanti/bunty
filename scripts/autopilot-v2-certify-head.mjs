@@ -5,7 +5,7 @@
  *
  *   0. tags: bunty-autopilot-v1-stable still at its recorded commit; bunty-autopilot-v2-stable absent or already at S
  *   1. S = HEAD, tracked tree clean (runtime churn files excepted)   6. node scripts/autopilot-certify.mjs --v2 (RUN A/B/C/D)
- *   2. npm run build + every Phase 5 shard (p5a..p5k)                7. node scripts/self-dev.mjs attest --revision S (Docker)
+ *   2. npm run build + every Phase 5 shard (p5a..p5l)                7. node scripts/self-dev.mjs attest --revision S (Docker)
  *   3. frozen core blobs at S equal AUTOPILOT_V2_BASELINE.json      8. HEAD still S and tree still clean, else STALE
  *   4. npm run check                                                 9. manifest + tag bunty-autopilot-v2-stable -> S
  *   5. npm run security
@@ -46,6 +46,7 @@ const PHASE5_SHARDS = [
   "p5k-state-matrix",
   "p5k-git-matrix",
   "p5k-resource-matrix",
+  "p5l-dependency-context",
 ];
 const CERT_COUNTERS = ["UNEXPECTED_CURSOR_INTERVENTIONS", "UNEXPECTED_MANUAL_STEPS", "BLIND_MODEL_RETRIES", "DUPLICATE_WORK_ORDERS", "LOST_CHECKPOINTS", "STATE_DIVERGENCE", "CROSS_PROJECT_CONTAMINATION", "STALE_APPROVAL_REQUESTS"];
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -194,6 +195,8 @@ const manifest = {
   STALE: stale,
   BASELINE: BASELINE_PATH,
   BASELINE_SHA256: existsSync(join(repoRoot, BASELINE_PATH)) ? sha256(readFileSync(join(repoRoot, BASELINE_PATH))) : null,
+  BASELINE_REVISION: existsSync(join(repoRoot, BASELINE_PATH)) ? (JSON.parse(readFileSync(join(repoRoot, BASELINE_PATH), "utf8")).REVISION ?? null) : null,
+  BASELINE_DECISION: existsSync(join(repoRoot, BASELINE_PATH)) ? (JSON.parse(readFileSync(join(repoRoot, BASELINE_PATH), "utf8")).DECISION ?? null) : null,
   ATTESTATION_ID: attestation?.attestationId ?? null,
   E2E_RUN_A: runResult("RUN_A"),
   E2E_RUN_B: runResult("RUN_B"),

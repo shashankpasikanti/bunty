@@ -21,3 +21,7 @@ export * from "./test-identity.js";
 export * from "./acceptance-evidence.js";
 export * from "./workspace-janitor.js";
 export * from "./certification.js";
+export * from "./dependency-context.js";
+export * from "./candidate-evidence.js";
+export * from "./root-cause.js";
+export * from "./run-facts.js";

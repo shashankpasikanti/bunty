@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { redactSandboxOutput } from "../../sandbox/src/docker-sandbox-runner.js";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
 import type { ModelAdapter, ModelMessage } from "../../../intelligence/models/src/model-adapter.js";
@@ -15,7 +17,8 @@ import { classifyMissionRelation, loadMissionHistory } from "./mission-history.j
 import { applyEdits, parseModelProposal, patchLimits, type AppliedEdit, type ModelProposal } from "./patch-policy.js";
 import { isTestFile, PolicyViolation } from "./path-policy.js";
 import { executorRoot, resolveEngineeringProject, type ExecutionProfile } from "./project-registry.js";
-import { buildTestRunRecord, detectTestSandbox, mergeShardRecords, testRunPassed, type TestSandbox } from "./test-runner.js";
+import { buildTestRunRecord, detectTestSandbox, mergeShardRecords, testRunPassed, type SandboxRunResult, type TestSandbox } from "./test-runner.js";
+import { FOCUSED_OUTPUT_LIMIT, parseTestFailures, testFailureSignature } from "./test-failure-parser.js";
 import { ExecutorToolbox } from "./tools.js";
 import {
   executorArtifactId,
@@ -24,6 +27,8 @@ import {
   executorTaskId,
   runKeyOf,
   type AcceptanceCriterion,
+  type CandidateOutcome,
+  type CandidateRecord,
   type CandidateRepair,
   type CanonicalAcceptanceContract,
   type ExecutorEvent,
@@ -35,9 +40,11 @@ import {
   type ExecutorStageName,
   type ExecutorStageState,
   type FileChangeRecord,
+  type FocusedTestEvidence,
   type MissionClassification,
   type MissionHistoryMatch,
   type MissionTask,
+  type PromptContextFile,
   type RootCauseRecord,
   type StagedValidation,
   type TestRunRecord,
@@ -103,6 +110,10 @@ const systemPrompt = [
   'Respond with JSON only: {"rootCause":{"summary":string,"affectedFiles":[string],"reasoning":string,"confidence":number},"edits":[{"file":string,"search":string,"replace":string,"reason":string}]}',
 ].join("\n");
 
+/** A required read-only dependency larger than this is refused rather than cut, so the model never sees a partial contract. */
+const REQUIRED_CONTEXT_BYTES = 64_000;
+const CANDIDATE_FILE_BYTES = 200_000;
+
 const featureSystemPrompt = [
   "You are the planning and patch-proposal component of BUNTY's bounded engineering executor for FEATURE, ENHANCEMENT, UX_IMPROVEMENT, REFACTOR and PERFORMANCE missions.",
   "You cannot run tools, commands, shells or network requests. You only return one JSON object.",
@@ -161,6 +172,8 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
   let lastApplied: readonly AppliedEdit[] = [];
   let appliedChanges: readonly AppliedChange[] = [];
   let stop: ExecutorStop | undefined;
+  const candidates: CandidateRecord[] = [];
+  let promptContext: PromptContextFile[] | undefined;
 
   const emit = async (stage: ExecutorStageName, state: ExecutorStageState, detail: string, refs: readonly string[] = []) => {
     currentStage = stage;
@@ -238,6 +251,8 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       completedAt: new Date().toISOString(),
       ...(error ? { error } : {}),
       ...(stop ? { stop } : {}),
+      ...(candidates.length > 0 ? { candidates } : {}),
+      ...(promptContext ? { promptContext } : {}),
     };
     if (deps.writeEvidenceFile !== false) writeEvidence(input, result);
     return result;
@@ -439,10 +454,29 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     }
     criteria = [...derivation.criteria];
     featureTasks = initialFeatureTasks(runId, criteria);
-    const selected = selectFeatureFiles(box, report, classification.intent, (file) => featureScopeViolation(file, scope, box.writePolicy) === undefined);
+    const matched = selectFeatureFiles(box, report, classification.intent, (file) => featureScopeViolation(file, scope, box.writePolicy) === undefined);
+    const required: SelectedFile[] = [];
+    for (const item of input.readOnlyContext ?? []) {
+      let content: string | undefined;
+      try {
+        content = box.readFile(item.path, REQUIRED_CONTEXT_BYTES + 1);
+      } catch (error) {
+        content = undefined;
+        problemFound = `CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY: ${item.path} could not be read (${(error as Error).message})`;
+      }
+      if (content !== undefined && content.length > REQUIRED_CONTEXT_BYTES) problemFound = `CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY: ${item.path} exceeds ${REQUIRED_CONTEXT_BYTES} bytes and would be cut`;
+      if (content === undefined || content.length > REQUIRED_CONTEXT_BYTES) {
+        stop = { class: "HARNESS", code: "CONTEXT_INCOMPLETE_REQUIRED_DEPENDENCY", detail: problemFound };
+        await emit("INSPECTING_REPOSITORY", "FAILED", `${problemFound}; no model call is made.`, [inspectionId]);
+        await skipRemaining("REPRODUCING_PROBLEM", "Not run: a required read-only dependency is missing from the model context.");
+        return finish("INCONCLUSIVE", problemFound);
+      }
+      required.push({ path: item.path, content, reason: `required dependency, read-only, never modify: ${item.reason}`, editable: false });
+    }
+    const selected = [...required, ...matched.filter((file) => !required.some((item) => item.path === file.path))];
     setTask("INSPECT", { status: "PASSED", evidence: [inspectionId, historyId], scope: selected.map((file) => file.path).join(", ") || "no matching files" });
     await emit("INSPECTING_REPOSITORY", "PASSED", `${label} mission (history: ${history?.relation}). Inspected ${report.fileCount} files; ${selected.length} relevant file(s): ${selected.map((file) => file.path).join(", ") || "none"}.${sourceNote}`, [inspectionId, historyId]);
-    if (selected.filter((file) => !/(^|\/)(test|tests)\//.test(file.path)).length === 0) {
+    if (matched.filter((file) => !/(^|\/)(test|tests)\//.test(file.path)).length === 0 && required.length === 0) {
       problemFound = "Needs clarification: no file in the approved scope matches the request.";
       await skipRemaining("REPRODUCING_PROBLEM", "Not run: BUNTY could not locate the code this request refers to.");
       return finish("NEEDS_CLARIFICATION");
@@ -493,6 +527,8 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       addEvidence({ id: executorArtifactId("EVD", runId, "REPAIRSEED"), type: "CODE_CHANGE", title: "Earlier candidate restored for incremental repair", summary: `${repair.files.map((file) => file.path).join(", ")} restored on top of ${space.sourceCommit.slice(0, 10)}; repair evidence: ${repair.evidence.join(" | ").slice(0, 1200)}`, refs: [] });
     }
     const maxTokens = featureMaxTokens(scope.maxChangedLines);
+    promptContext = selected.map((file) => ({ path: file.path, editable: file.editable, required: required.some((item) => item.path === file.path), reason: file.reason, bytes: file.content.length }));
+    addEvidence({ id: executorArtifactId("EVD", runId, "PROMPTCTX"), type: "INSPECTION", title: "Model prompt context", summary: promptContext.map((file) => `${file.path} (${file.editable ? "editable" : "read-only"}${file.required ? ", required dependency" : ""}, ${file.bytes} bytes)`).join(", ").slice(0, 1500) || "no files", refs: promptContext.map((file) => file.path) });
     const messages: ModelMessage[] = [{ role: "user", content: repair ? `${featurePrompt(input.goal, classification, criteria, report, selected, profile, input.acceptance)}\n\n${repairPrompt(repair, box)}` : featurePrompt(input.goal, classification, criteria, report, selected, profile, input.acceptance) }];
     let proposal = await proposeFeature(model, budget, messages, deniedModelRequests, maxTokens);
     plan = { summary: proposal.plan.summary, gap: proposal.plan.gap };
@@ -515,6 +551,37 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     setTask("CRITERIA", { status: "PASSED", evidence: [acceptanceId, planId] });
     await emit("ANALYZING_ROOT_CAUSE", "PASSED", `Plan: ${proposal.plan.summary} (expected ${proposal.plan.expectedFiles} file(s), ~${proposal.plan.expectedChangedLines} lines).`, [acceptanceId, planId]);
 
+    const recordCandidate = (attemptNumber: number, outcome: CandidateOutcome, extra: { readonly focusedTest?: FocusedTestEvidence; readonly regressionTestId?: BuntyId<"EVD">; readonly reverted: boolean; readonly revertReason?: string }) => {
+      const files = appliedChanges.map((change) => {
+        let content = "";
+        try {
+          content = box.readFile(change.path, CANDIDATE_FILE_BYTES);
+        } catch {
+          content = "";
+        }
+        return { path: change.path, created: change.created, changedLines: change.changedLines, content };
+      });
+      const candidateSha256 = createHash("sha256").update(JSON.stringify([...files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.content]))).digest("hex");
+      const previousCandidate = candidates.at(-1);
+      candidates.push({
+        attempt: attemptNumber,
+        candidateSha256,
+        files,
+        outcome,
+        ...(extra.focusedTest ? { focusedTest: extra.focusedTest } : {}),
+        ...(extra.regressionTestId ? { regressionTestId: extra.regressionTestId } : {}),
+        reverted: extra.reverted,
+        ...(extra.revertReason ? { revertReason: extra.revertReason } : {}),
+        ...(previousCandidate ? { repairOfAttempt: previousCandidate.attempt } : {}),
+      });
+    };
+    const focusedEvidence = (attemptNumber: number, record: TestRunRecord, raw: SandboxRunResult): FocusedTestEvidence => {
+      const stdout = redactSandboxOutput(raw.stdout).slice(0, FOCUSED_OUTPUT_LIMIT);
+      const stderr = redactSandboxOutput(raw.stderr).slice(0, FOCUSED_OUTPUT_LIMIT);
+      const failures = testRunPassed(record) ? [] : parseTestFailures(stdout, stderr, record.exitCode);
+      return { testId: record.testId, attempt: attemptNumber, command: record.command, exitCode: record.exitCode, timedOut: record.timedOut, durationMs: record.durationMs, isolation: record.isolation, stdout, stderr, failures, failureSignature: testFailureSignature(failures) };
+    };
+
     let attempt = 0;
     for (;;) {
       attempt += 1;
@@ -535,6 +602,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
         const lines = appliedChanges.reduce((sum, change) => sum + change.changedLines, 0);
         const exceeded = changeBudget.measure(files, lines);
         if (exceeded) {
+          recordCandidate(attempt, "CHANGE_LIMIT_EXCEEDED", { reverted: false });
           await emit("APPLYING_PATCH", "FAILED", `Stopped: ${exceeded}. The candidate is preserved in the worktree for review.`);
           await skipRemaining("TESTING", "Not run: the change exceeded its declared scope.");
           return finish("REQUIRES_REVIEW", exceeded);
@@ -548,14 +616,18 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
         budget.checkRuntime();
         if (proofFiles.length === 0) {
           feedback = "No new or updated test file proves the acceptance criteria. Add a test file in the allowed test location with tests named after each NAMED_TEST criterion id.";
+          recordCandidate(attempt, "NO_PROOF_TEST", { reverted: true, revertReason: "no new or updated test proves the acceptance criteria" });
         } else {
           const focusedRun = await box.runTests(proofFiles);
           const focused = buildTestRunRecord(runId, `TESTFOC${attempt}`, `Focused acceptance tests (attempt ${attempt})`, focusedRun.command, focusedRun.result, box.root, profile);
+          const focusedDetail = focusedEvidence(attempt, focused, focusedRun.result);
           testsRun.push(focused);
           addEvidence({ id: focused.testId, type: "BUILD_TEST", title: focused.label, summary: summarizeTest(focused), refs: proofFiles });
           if (!testRunPassed(focused)) {
             errors.observe(focused.failingTests.map((name) => ({ name })), executorTaskId(runId, "TESTING"), { baseline: false, baselineSignatures });
-            const decision = changeBudget.assessAttempt([], 0, focused.failingTests.length > 0 ? focused.failingTests : [`exit ${focused.exitCode}`]);
+            const failureIdentity = focusedDetail.failures.map((item) => `${item.title}: ${item.kind} ${item.errorName ?? ""} ${item.error ?? ""} expected=${item.expected ?? ""} actual=${item.actual ?? ""}`.replace(/\s+/g, " ").slice(0, 400));
+            const decision = changeBudget.assessAttempt([], 0, failureIdentity.length > 0 ? failureIdentity : focused.failingTests.length > 0 ? focused.failingTests : [`exit ${focused.exitCode}`]);
+            recordCandidate(attempt, "FOCUSED_TEST_FAILED", { focusedTest: focusedDetail, reverted: true, revertReason: decision.action === "STOP" ? decision.reason : "focused acceptance tests failed" });
             if (decision.action === "STOP") {
               revertFeatureChanges(box, appliedChanges);
               appliedChanges = [];
@@ -563,7 +635,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
               return finish("REQUIRES_REVIEW", decision.reason);
             }
             feedback = `The acceptance tests failed: ${summarizeTest(focused)}`;
-            failureOutput = focused.outputExcerpt;
+            failureOutput = [describeFailures(focusedDetail), focused.outputExcerpt].filter(Boolean).join("\n").slice(0, 6000);
           } else {
             const selection = staged?.select(appliedChanges.map((change) => change.path), box.root);
             let regression: TestRunRecord;
@@ -580,11 +652,13 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
             const resolved = [...baselineSignatures].filter((signature) => !failing.has(signature)).length;
             const brokenRun = regression.timedOut || regression.exitCode === null || ((regression.tests ?? 0) === 0 && regression.exitCode !== 0);
             if (regression.timedOut && newFailures.length === 0) {
+              recordCandidate(attempt, "PASSED", { focusedTest: focusedDetail, regressionTestId: regression.testId, reverted: false });
               const reason = changeBudget.stop(`the ${selection ? `${selection.mode === "FULL" ? "full sharded" : "targeted"} regression (a shard)` : "full regression"} did not finish within the test timeout, so the candidate can neither be accepted nor blamed for a regression`);
               await emit("TESTING", "FAILED", `Stopped: ${reason}. The candidate is preserved in the worktree for review.`, [focused.testId, regression.testId]);
               return finish("REQUIRES_REVIEW", reason);
             }
             if (newFailures.length === 0 && !brokenRun) {
+              recordCandidate(attempt, "PASSED", { focusedTest: focusedDetail, regressionTestId: regression.testId, reverted: false });
               setTask("TESTS", { status: "PASSED", evidence: [focused.testId] });
               setTask("REGRESSION", { status: "PASSED", evidence: [regression.testId] });
               await emit("TESTING", "PASSED", `Acceptance tests and ${selection?.mode === "TARGETED" ? "targeted" : "full"} regression pass after attempt ${attempt}${regression.fail ? ` (${regression.fail} pre-existing failure(s) unchanged)` : ""}.`, [focused.testId, regression.testId]);
@@ -594,6 +668,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
             errors.observe(induced.map((name) => ({ name })), executorTaskId(runId, "TESTING"), { baseline: false, baselineSignatures });
             const decision = changeBudget.assessAttempt(induced, resolved, induced);
             for (const name of induced) errors.update(failureSignature({ name }), { status: "CANDIDATE_REJECTED", rootCause: "Introduced by the current candidate patch; candidate reverted." });
+            recordCandidate(attempt, "REGRESSION_INDUCED", { focusedTest: focusedDetail, regressionTestId: regression.testId, reverted: true, revertReason: decision.action === "STOP" ? decision.reason : `introduced ${induced.length} regression(s)` });
             revertFeatureChanges(box, appliedChanges);
             appliedChanges = [];
             if (decision.action === "STOP") {
@@ -816,6 +891,14 @@ async function collectFileChanges(toolbox: ExecutorToolbox, workspace: Workspace
     if (diff.length < 16_000) diff += `\ndiff --git a/${path} b/${path}\nnew file\n--- /dev/null\n+++ b/${path}\n${lines.map((line) => `+${line}`).join("\n")}`.slice(0, 16_000 - diff.length);
   }
   return { files, diff };
+}
+
+/** The parsed failure in plain words, so a repair sees the real error even when the TAP block only says "test failed". */
+function describeFailures(detail: FocusedTestEvidence): string {
+  return detail.failures
+    .map((item) => [`${item.title} [${item.kind}]`, item.errorName || item.error ? `${item.errorName ?? "Error"}: ${item.error ?? ""}` : "", item.expected !== undefined ? `expected: ${item.expected}` : "", item.actual !== undefined ? `actual: ${item.actual}` : "", item.location ? `at ${item.location}` : ""].filter(Boolean).join("; "))
+    .join("\n")
+    .slice(0, 3000);
 }
 
 function summarizeTest(test: TestRunRecord): string {

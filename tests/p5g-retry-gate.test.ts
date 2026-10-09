@@ -26,6 +26,7 @@ import { runWorkOrder } from "../services/self-development/src/orchestrator.js";
 import { protectedMatch, protectedDependencyClosure } from "../services/self-development/src/protected-boundary.js";
 import { EXECUTOR_RETRY_GATE_VERSION, classifyNoCandidate, classifyReviewedCandidate, repairEvidenceIssues, type AttemptClassification } from "../services/self-development/src/repair-gate.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
+import { evaluateRootCause } from "../services/self-development/src/root-cause.js";
 import type { VerificationResult } from "../services/self-development/src/verification.js";
 import type { ChangeReview } from "../services/self-development/src/change-review.js";
 import { WORK_ORDER_LIMITS, createWorkOrder, type WorkOrder, type WorkOrderDraft, type WorkOrderStatus } from "../services/self-development/src/work-order.js";
@@ -233,6 +234,9 @@ describe("DEC-035 retry gate: classification", () => {
     }
     const exhausted = classifyNoCandidate({ ...verifiedWithRegressionMetadata, outcome: "BUDGET_EXHAUSTED" } as ExecutorResult, { status: "EMPTY", reason: "no changes", redactions: [] } as never);
     assert.deepEqual([exhausted.disposition, exhausted.code], ["HARNESS_RECOVERY", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE"]);
+    const reverted = evaluateRootCause([{ attempt: 1, candidateSha256: "a".repeat(64), files: [{ path: "src/format.js", created: false, changedLines: 3, content: "x" }], outcome: "FOCUSED_TEST_FAILED", reverted: true }]);
+    const withoutSurvivor = classifyNoCandidate({ ...verifiedWithRegressionMetadata, outcome: "BUDGET_EXHAUSTED" } as ExecutorResult, { status: "EMPTY", reason: "no changes", redactions: [] } as never, undefined, reverted);
+    assert.deepEqual([withoutSurvivor.disposition, withoutSurvivor.code], ["HUMAN_DECISION", "NO_SURVIVING_PATCH"], "a reverted candidate is never reported as 'without candidate'");
     const environment = classifyNoCandidate({ ...verifiedWithRegressionMetadata, outcome: "INCONCLUSIVE", stop: { class: "ENVIRONMENT", code: "DOCKER_UNAVAILABLE", detail: "no docker" } } as ExecutorResult);
     assert.equal(environment.disposition, "ENVIRONMENT_RECOVERY");
     const secret = classifyNoCandidate(verifiedWithRegressionMetadata, { status: "REJECTED_SECRET_CONTENT", reason: "secret", redactions: ["KEY"] } as never);

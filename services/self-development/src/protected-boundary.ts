@@ -90,6 +90,8 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
   rule("GATE-SECURITY-TESTS-P5I", "SECURITY_GATE", "tests/p5i-", "stale-base proposal recovery governance tests (DEC-037)"),
   rule("GATE-SECURITY-TESTS-P5J", "SECURITY_GATE", "tests/p5j-", "autopilot stability, crash recovery and state consistency tests (DEC-038)"),
   rule("GATE-SECURITY-TESTS-P5K", "SECURITY_GATE", "tests/p5k-", "self-development control-plane readiness tests: human actions, governed merge, lease, cleanup, crash I/O and matrices (DEC-041)"),
+  rule("GATE-SECURITY-TESTS-P5L", "SECURITY_GATE", "tests/p5l-", "dependency context, candidate evidence, root-cause and run-fact truth tests (DEC-042)"),
+  rule("GATE-SECURITY-FIXTURE-WORK-EC5", "SECURITY_GATE", "tests/fixtures/work-ec5/", "WORK-EC5ED3C6C365B5B08B regression evidence (DEC-042); historical copies, never edited by a work order"),
   rule("GATE-HARNESS-REMEDIATIONS", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json", "registered harness defects that permit one SLICE_RETRY (DEC-035)"),
   rule("GATE-PROJECT-STATE", "APPROVAL_POLICY", ".bunty/", "project-local operational truth (DEC-034); changed by governed state sync, never by a work order"),
   rule("GATE-P5-ACCEPTANCE-SPECS", "APPROVAL_POLICY", "docs/self-improvement/BUNTY_ACCEPTANCE_SPECS.json", "acceptance criteria compiled into mission work orders"),

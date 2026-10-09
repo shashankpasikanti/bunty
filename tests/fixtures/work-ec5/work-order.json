@@ -1,0 +1,58 @@
+{
+  "WORK_ID": "WORK-EC5ED3C6C365B5B08B",
+  "GOAL": "Implement the CAP-MSN-002 mission lifecycle module with checkpoint and resume in services/self-development/src/phase5/capabilities/mission-lifecycle.ts, building on the existing mission contract (services/self-development/src/phase5/mission-contract.ts) without modifying it, and prove each acceptance criterion with one test in tests/p5-mission-lifecycle.test.ts.",
+  "REQUESTER": "USR-SHASHANK001",
+  "PROJECT_ID": "PRJ-PHASE1000",
+  "ACCEPTANCE_CRITERIA": [
+    "AC-01 The lifecycle module applies every transition in the documented mission state diagram: DRAFT to PLANNED, PLANNED to APPROVED, APPROVED to RUNNING, RUNNING to CHECKPOINTED and back, RUNNING to VERIFYING, VERIFYING to REVIEW, REVIEW to HUMAN_APPROVAL, HUMAN_APPROVAL to COMPLETE, BLOCKED to PLANNED, and the documented BLOCKED, FAILED and CANCELLED exits.",
+    "AC-02 The lifecycle module rejects every transition that is not in the documented state diagram, including any exit from the terminal states COMPLETE, FAILED and CANCELLED and BLOCKED directly to RUNNING, and a rejected transition leaves the mission unchanged.",
+    "AC-03 Checkpointing a RUNNING mission moves it to CHECKPOINTED and produces a serializable checkpoint record that holds the full mission state, including WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE.",
+    "AC-04 Resuming from a checkpoint record after it is serialized to JSON and parsed again returns the mission to RUNNING with the same WORK_IDS, RUN_IDS, INCIDENT_IDS and EVIDENCE as at the checkpoint.",
+    "AC-05 No transition, checkpoint or resume changes MISSION_ID, PROJECT_ID or CAPABILITY_ID, and resuming a checkpoint whose MISSION_ID differs from the mission is rejected.",
+    "Create services/self-development/src/phase5/capabilities/mission-lifecycle.ts",
+    "Create tests/p5-mission-lifecycle.test.ts"
+  ],
+  "ALLOWED_SCOPE": [
+    "services/self-development/src/phase5/capabilities/mission-lifecycle.ts",
+    "tests/p5-mission-lifecycle.test.ts"
+  ],
+  "PROHIBITED_SCOPE": [
+    "services/self-development/src/phase5/mission-contract.ts",
+    "services/self-development/src/phase5/mission-store.ts",
+    "services/self-development/src/phase5/continue-controller.ts",
+    "services/self-development/src/scope-authorization.ts",
+    "services/engineering-executor/",
+    "docs/"
+  ],
+  "RISK_LEVEL": "MEDIUM",
+  "MAX_FILES": 2,
+  "MAX_REPAIR_ATTEMPTS": 2,
+  "TEST_REQUIREMENTS": [
+    "AC-01 applies every documented legal mission transition",
+    "AC-02 rejects undocumented transitions and exits from terminal states",
+    "AC-03 checkpointing a running mission persists its full state",
+    "AC-04 resumes from a reloaded checkpoint without losing evidence",
+    "AC-05 keeps mission identity immutable across transitions and resume"
+  ],
+  "MODEL_BUDGET": {
+    "maxModelCalls": 6,
+    "maxInputTokens": 60000,
+    "maxCostUsd": 1
+  },
+  "TOOL_BUDGET": {
+    "maxRuntimeMs": 2400000,
+    "maxVerificationRuns": 3
+  },
+  "REQUIRES_HUMAN_APPROVAL": true,
+  "STATUS": "HUMAN_REVIEW_REQUIRED",
+  "CREATED_AT": "2026-10-09T02:33:13.662Z",
+  "MISSION_ID": "MSN-BB45E23FF307AD665F",
+  "SLICE": {
+    "SLICE_ID": "SLC-BE86ED82BE4A4F4F53",
+    "PARENT_MISSION_ID": "MSN-BB45E23FF307AD665F",
+    "INDEX": 1,
+    "COUNT": 2,
+    "DEPENDS_ON": null,
+    "INHERITED_ACCEPTANCE_IDS": []
+  }
+}

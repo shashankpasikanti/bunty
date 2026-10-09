@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectTestSandbox, engineeringProjects, runGit } from "../dist/services/engineering-executor/src/index.js";
-import { buildRepositoryIndex, parseFlags, protectedDependencyClosure, summarizeSweep, sweepWorkspace } from "../dist/services/self-development/src/index.js";
+import { buildRepositoryIndex, candidateSentence, parseFlags, protectedDependencyClosure, summarizeSweep, sweepWorkspace, workOrderRunFacts } from "../dist/services/self-development/src/index.js";
 import {
   FailurePatternStore,
   IncidentRegistry,
@@ -117,8 +117,19 @@ function print(outcome) {
   console.log(`BLOCKERS: ${state.BLOCKERS.length > 0 ? state.BLOCKERS.join(" | ") : "none"}`);
   console.log(`LAST_COMPLETED_MISSION: ${state.LAST_COMPLETED_MISSION ? `${state.LAST_COMPLETED_MISSION.MISSION_ID} ${state.LAST_COMPLETED_MISSION.STATUS}` : "none"}`);
   console.log(`LAST_RUN: ${state.LAST_RUN ? `${state.LAST_RUN.WORK_ID} ${state.LAST_RUN.WORK_STATUS}` : "none"}`);
+  if (state.LAST_RUN) console.log(`LAST_RUN_FACTS: ${runFactsLine(state.LAST_RUN.WORK_ID)}`);
   console.log(`LAST_ACCEPTED_COMMIT: ${state.LAST_ACCEPTED_COMMIT ? `${state.LAST_ACCEPTED_COMMIT.COMMIT_ID} (${state.LAST_ACCEPTED_COMMIT.WORK_ID})` : "none"}`);
   if (outcome.kind === "PLANNED") console.log("STOP: waiting for human approval. CONTINUE never executes a mission.");
+}
+
+/** Derived, read-only view of what a work order's runs did (DEC-042); the ledgers and incidents are never rewritten. */
+function runFactsLine(workId) {
+  try {
+    const facts = workOrderRunFacts(root, workId);
+    return `${candidateSentence(facts)} (derived from ${facts.SOURCE === "LEDGER" ? "the ledger" : facts.SOURCE === "EXECUTOR_EVIDENCE" ? "executor evidence; ledger predates DEC-042" : "the ledger; no candidate evidence"})`;
+  } catch (error) {
+    return `unavailable (${error instanceof Error ? error.message : String(error)})`;
+  }
 }
 
 function incidents() {
@@ -132,7 +143,11 @@ function incidents() {
     return;
   }
   if (sub === "list") {
-    for (const incident of registry.incidents()) console.log(`${incident.INCIDENT_ID} ${incident.SOURCE_KEY} — ${incident.FAILURES.length} failure(s): ${incident.CLASSES.join(", ")}${incident.HUMAN_REQUIRED ? " (human required)" : ""}`);
+    for (const incident of registry.incidents()) {
+      console.log(`${incident.INCIDENT_ID} ${incident.SOURCE_KEY} — ${incident.FAILURES.length} failure(s): ${incident.CLASSES.join(", ")}${incident.HUMAN_REQUIRED ? " (human required)" : ""}`);
+      const workId = incident.SOURCE_KEY.match(/\bWORK-[A-Z0-9]{10,}\b/)?.[0];
+      if (workId) console.log(`  RUN_FACTS: ${runFactsLine(workId)}`);
+    }
     return;
   }
   usage();

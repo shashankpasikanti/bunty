@@ -3,7 +3,7 @@ import type { ChangePackage } from "./change-package.js";
 import { detectHistoricalSuspension, type InterruptionEvidence } from "./host-suspend.js";
 import { isEnvironmentInterruption } from "./phase5/error-intelligence.js";
 import type { HarnessRemediation } from "./phase5/harness-remediations.js";
-import { MAX_MISSION_ENVIRONMENT_RECOVERIES } from "./phase5/mission-contract.js";
+import { MAX_MISSION_ENVIRONMENT_RECOVERIES } from "./phase5/mission-limits.js";
 
 /**
  * ENVIRONMENT_RECOVERY (DEC-036). A preserved candidate whose verification was interrupted by the host or environment is
@@ -89,7 +89,10 @@ export function preservedCandidateFor(input: { readonly workId: string; readonly
   if (status !== "HUMAN_REVIEW_REQUIRED") return { reason: `${workId} is ${status}; only a stopped work order is re-verified.` };
   if (entries.some((entry) => entry.event === "PATCH_REFUSED" && (((entry.data as { status?: string }).status === "REJECTED_SECRET_CONTENT") || ((entry.data as { redactions?: readonly string[] }).redactions ?? []).length > 0))) return { reason: `${workId} refused secret content; that is a security event, never an environment recovery.` };
   const patchIndex = entries.map((entry) => entry.event).lastIndexOf("PATCH_CREATED");
-  if (patchIndex === -1) return { reason: `${workId} never produced a candidate patch.` };
+  if (patchIndex === -1) {
+    const produced = entries.filter((entry) => entry.event === "CANDIDATE_PRODUCED").length;
+    return { reason: produced > 0 ? `${workId} produced ${produced} candidate patch${produced === 1 ? "" : "es"}, all reverted; no packaged patch survived to verify again.` : `${workId} has no packaged candidate patch (no PATCH_CREATED) to verify again.` };
+  }
   const changePackage = entries[patchIndex]!.data as ChangePackage;
   const run = entries.slice(0, patchIndex).filter((entry) => entry.event === "EXECUTOR_RUN").at(-1)?.data as { runId?: string } | undefined;
   if (typeof run?.runId !== "string" || !/^RUN-[A-Z0-9]{10,}$/.test(run.runId)) return { reason: `${workId} has no executor run for ${changePackage.PATCH_ID}.` };

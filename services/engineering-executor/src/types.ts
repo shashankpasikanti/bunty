@@ -147,6 +147,8 @@ export interface ExecutorInput {
    * base revision after the baseline is captured, and the model is asked only for edits that address the evidence.
    */
   readonly repairOf?: CandidateRepair;
+  /** Files the caller requires in the model prompt as read-only dependencies; write policy still rejects edits to them. */
+  readonly readOnlyContext?: readonly { readonly path: string; readonly reason: string }[];
 }
 
 export interface CandidateRepair {
@@ -326,6 +328,65 @@ export interface ExecutorResult {
   readonly completedAt: string;
   readonly error?: string;
   readonly stop?: ExecutorStop;
+  /** Every candidate the bounded-change loop applied, recorded before any revert (DEC-042). */
+  readonly candidates?: readonly CandidateRecord[];
+  /** Exactly the files whose content was placed in the model prompt. */
+  readonly promptContext?: readonly PromptContextFile[];
+}
+
+export interface PromptContextFile {
+  readonly path: string;
+  readonly editable: boolean;
+  readonly required: boolean;
+  readonly reason: string;
+  readonly bytes: number;
+}
+
+/** One failing test (or a file that failed to load) as reported by the test runner. */
+export interface TestFailureDetail {
+  readonly title: string;
+  readonly kind: "ASSERTION" | "LOAD_ERROR" | "TEST_ERROR" | "UNKNOWN";
+  readonly error?: string;
+  readonly errorName?: string;
+  readonly code?: string;
+  readonly expected?: string;
+  readonly actual?: string;
+  readonly operator?: string;
+  readonly location?: string;
+  readonly stack?: string;
+}
+
+/** The complete record of one focused acceptance-test run of a candidate. */
+export interface FocusedTestEvidence {
+  readonly testId: BuntyId<"EVD">;
+  readonly attempt: number;
+  readonly command: string;
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly durationMs: number;
+  readonly isolation: "DOCKER_SANDBOX" | "LOCAL_PROCESS";
+  /** Redacted, capped at FOCUSED_OUTPUT_LIMIT characters each. */
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly failures: readonly TestFailureDetail[];
+  /** Normalised identity of the failure: test titles, error names and expected/actual; empty when the run passed. */
+  readonly failureSignature: string;
+}
+
+export type CandidateOutcome = "PASSED" | "FOCUSED_TEST_FAILED" | "NO_PROOF_TEST" | "REGRESSION_INDUCED" | "CHANGE_LIMIT_EXCEEDED";
+
+export interface CandidateRecord {
+  readonly attempt: number;
+  /** sha256 over the sorted candidate files and their content. */
+  readonly candidateSha256: string;
+  readonly files: readonly { readonly path: string; readonly created: boolean; readonly changedLines: number; readonly content: string }[];
+  readonly outcome: CandidateOutcome;
+  readonly focusedTest?: FocusedTestEvidence;
+  readonly regressionTestId?: BuntyId<"EVD">;
+  readonly reverted: boolean;
+  readonly revertReason?: string;
+  /** True when this candidate was produced because an earlier candidate in the same run failed. */
+  readonly repairOfAttempt?: number;
 }
 
 const stageCodes: Readonly<Record<ExecutorStageName, string>> = {
