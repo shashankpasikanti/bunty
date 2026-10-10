@@ -18,6 +18,7 @@ import { MAX_MISSION_ENVIRONMENT_RECOVERIES, MISSION_DEFAULTS, OPEN_MISSION_STAT
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 import { writeFileAtomicSync } from "../atomic-file.js";
+import { acceptanceReadiness } from "./acceptance-spec-readiness.js";
 
 export const CANONICAL_REGISTRY_PATHS = {
   currentState: "docs/status/BUNTY_CURRENT_STATE.json",
@@ -435,6 +436,25 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   }
   const issues = validateMission(mission);
   if (issues.length > 0) return refuse(context, "REGISTRY_CONTRACT_INVALID", `Selected mission is invalid: ${issues.join(" ")}`, { missionId: mission.MISSION_ID });
+  if (mission.EXECUTION_PATH === "SELF_DEV_ENGINE") {
+    const readiness = acceptanceReadiness(context.root, mission, registries, { canonicalRegistryPaths: Object.values(CANONICAL_REGISTRY_PATHS) });
+    if (!readiness.ready) {
+      const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). Missing/invalid prerequisite: ${readiness.missing.join(" ")}`;
+      const next = store.commit(
+        "EXECUTION_READINESS_BLOCKED",
+        {
+          ...state,
+          CURRENT_MISSION: null,
+          NEXT_RECOMMENDED_MISSION: { MISSION_ID: mission.MISSION_ID, CAPABILITY_ID: mission.CAPABILITY_ID, BACKLOG_ID: mission.BACKLOG_ID },
+          PENDING_APPROVAL: null,
+          BLOCKERS: [message],
+        },
+        {},
+        { registryHash: registries.hash, capabilityId: mission.CAPABILITY_ID, backlogId: mission.BACKLOG_ID, executionReady: false, missing: readiness.missing, modelCalls: 0 },
+      );
+      return { kind: "REQUIRES_REGISTRY_UPDATE", state: next, selection, message: `${message} ${docsDecision("ACCEPTANCE_SPEC", "fix the committed acceptance specification or its cited source quotes")} Strategic recommendation preserved; no mission was persisted and MISSION_APPROVAL was not requested.` };
+    }
+  }
   const next = store.commit(
     "MISSION_PLANNED",
     {

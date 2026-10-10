@@ -1,14 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { BuntyId } from "../../../../packages/contracts/src/ids.js";
 import { engineeringProjects } from "../../../engineering-executor/src/project-registry.js";
-import { extractTestCases } from "../acceptance-evidence.js";
 import { MAX_INPUT_MODEL_CALLS, draftFromInput, type SelfDevInput } from "../cli-input.js";
-import { normalizeRepoPath, scopeViolation } from "../protected-boundary.js";
-import { ScopeAuthorizationError, isAuthorizablePath, resolveScopeGrant } from "../scope-authorization.js";
+import { ScopeAuthorizationError, resolveScopeGrant } from "../scope-authorization.js";
 import { ledgerPath, readLedger, verifyLedger } from "../audit-ledger.js";
-import { acceptanceIdTokens, requirementIdentity, testIdOf } from "../test-identity.js";
 import { WORK_ORDER_LIMITS, createWorkOrder, validateWorkOrder, type WorkOrder } from "../work-order.js";
 import { CANONICAL_REGISTRY_PATHS, draftPath, loadCanonicalRegistries, loadPolicyProject, workStateOf, type ControllerContext } from "./continue-controller.js";
 import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.js";
@@ -18,6 +15,7 @@ import { parentVerified, validateMission, type Mission, type MissionSlice, type 
 import { defaultSliceBounds, integratedCommits, nextSliceAction, planSlices, sliceGateIssues, sliceLabel, sliceProgress, supersessionFor, workOrderSliceFor, type SliceStatus, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStore } from "./mission-store.js";
 import { writeFileAtomicSync } from "../atomic-file.js";
+import { ACCEPTANCE_SPECS_PATH, acceptanceReadiness, titleCollisions, type AcceptanceCriterionSpec, type AcceptanceSource, type AcceptanceSpec } from "./acceptance-spec-readiness.js";
 
 /**
  * Mission -> work-order input compiler (DEC-032). Deterministic and model-free: criteria and tests come only from the
@@ -25,32 +23,8 @@ import { writeFileAtomicSync } from "../atomic-file.js";
  * canonical registries, and the result is validated exactly as `self-dev plan` validates it. It never approves,
  * plans or runs a work order.
  */
-export const ACCEPTANCE_SPECS_PATH = "docs/self-improvement/BUNTY_ACCEPTANCE_SPECS.json";
-
 export type WorkOrderDraftStatus = "READY" | "SLICED" | "NEEDS_HUMAN_INPUT" | "NEEDS_HUMAN_SCOPE_DECISION" | "NEEDS_HUMAN_DECOMPOSITION" | "REFUSED";
-
-export interface AcceptanceSource {
-  readonly doc: string;
-  readonly quote: string;
-}
-
-export interface AcceptanceCriterionSpec {
-  readonly ID: string;
-  readonly TOPIC: string;
-  readonly CRITERION: string;
-  readonly TEST: string;
-  readonly SOURCES: readonly AcceptanceSource[];
-}
-
-export interface AcceptanceSpec {
-  readonly CAPABILITY_ID: string;
-  readonly BACKLOG_ID: string;
-  readonly GOAL: string;
-  readonly DELIVERABLES: { readonly implementation: string; readonly test: string };
-  readonly MAX_FILES: number;
-  readonly PROHIBITED: readonly string[];
-  readonly CRITERIA: readonly AcceptanceCriterionSpec[];
-}
+export { ACCEPTANCE_SPECS_PATH, type AcceptanceCriterionSpec, type AcceptanceSource, type AcceptanceSpec };
 
 /** A work-order input that also carries its mission provenance; `self-dev plan` re-checks it against the mission store. */
 export interface MissionWorkOrderInput extends SelfDevInput {
@@ -98,51 +72,6 @@ export interface CompileOptions {
 /** Statuses after human approval in which another governed work order may be drafted. */
 const DRAFTABLE: readonly MissionStatus[] = ["APPROVED", "RUNNING", "PARTIALLY_VERIFIED"];
 
-const ID_GRAMMAR = /^AC-\d{2,3}$/;
-const SCOPE_CRITERIA = 2;
-const normalize = (text: string) => text.replace(/\r\n/g, "\n").replace(/\s+/g, " ").trim();
-
-function readSpecs(root: string): readonly AcceptanceSpec[] | string {
-  const path = join(root, ACCEPTANCE_SPECS_PATH);
-  if (!existsSync(path)) return `${ACCEPTANCE_SPECS_PATH} does not exist.`;
-  try {
-    const specs = (JSON.parse(readFileSync(path, "utf8")) as { specs?: unknown }).specs;
-    return Array.isArray(specs) ? (specs as AcceptanceSpec[]) : `${ACCEPTANCE_SPECS_PATH} has no specs list.`;
-  } catch (error) {
-    return `${ACCEPTANCE_SPECS_PATH} is not valid JSON (${(error as Error).message}).`;
-  }
-}
-
-/** Design docs named as "Design: <path>" in the notes of the given capability records. */
-function designDocs(records: readonly unknown[]): Set<string> {
-  const docs = new Set<string>();
-  for (const record of records) {
-    const notes = (record as { NOTES?: unknown }).NOTES;
-    if (typeof notes === "string") for (const match of notes.matchAll(/Design: ([\w./-]+\.(?:md|json))/g)) if (match[1]) docs.add(match[1]);
-  }
-  return docs;
-}
-
-/** Real (not quoted-fixture) test titles in tests/*.test.ts that already begin with one of the acceptance IDs. */
-function titleCollisions(root: string, ids: ReadonlySet<string>): string[] {
-  const directory = join(root, "tests");
-  if (!existsSync(directory)) return [];
-  const collisions: string[] = [];
-  for (const name of readdirSync(directory).filter((file) => file.endsWith(".test.ts")).sort()) {
-    for (const testCase of extractTestCases(`tests/${name}`, readFileSync(join(directory, name), "utf8"))) {
-      const id = testCase.title === undefined ? undefined : testIdOf(testCase.title);
-      if (id !== undefined && ids.has(id)) collisions.push(`${id} is already used by the test "${testCase.title}" in tests/${name}; full-regression output would carry the ID twice.`);
-    }
-  }
-  return collisions;
-}
-
-const inGrant = (path: string, grantPaths: readonly string[]) => grantPaths.some((entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)));
-
-function riskOf(mission: Mission): "LOW" | "MEDIUM" | undefined {
-  return mission.RISK.LEVEL === "LOW" || mission.RISK.LEVEL === "MEDIUM" ? mission.RISK.LEVEL : undefined;
-}
-
 /**
  * Compiles the current mission into a complete work-order input. Fails closed: REFUSED for a mission that is not the
  * current, valid, human-approved one; NEEDS_HUMAN_SCOPE_DECISION when a deliverable lies outside the approved scope;
@@ -169,72 +98,22 @@ export function compileWorkOrderDraft(root: string, missionId: string | undefine
   } catch (error) {
     return outcome("REFUSED", [(error as Error).message]);
   }
-  const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
-  const backlog = registries.backlog.find((item) => item.ID === mission.BACKLOG_ID);
-  if (!capability) return outcome("NEEDS_HUMAN_INPUT", [`${mission.CAPABILITY_ID} is not in the capability registry.`]);
-  if (!backlog || !backlog.CAPABILITY_REFS.includes(mission.CAPABILITY_ID)) return outcome("NEEDS_HUMAN_INPUT", [`Backlog item ${mission.BACKLOG_ID} does not exist or does not reference ${mission.CAPABILITY_ID}.`]);
-  const specs = readSpecs(root);
-  if (typeof specs === "string") return outcome("NEEDS_HUMAN_INPUT", [specs]);
-  const spec = specs.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
-  if (!spec) return outcome("NEEDS_HUMAN_INPUT", [`No committed acceptance spec for ${mission.CAPABILITY_ID} in ${ACCEPTANCE_SPECS_PATH}; a human must author its acceptance criteria from the design docs. Criteria are never guessed.`]);
-
-  const missing: string[] = [];
-  if (spec.BACKLOG_ID !== mission.BACKLOG_ID) missing.push(`The acceptance spec is for backlog ${spec.BACKLOG_ID}, but the mission is for ${mission.BACKLOG_ID}.`);
-  if (typeof spec.GOAL !== "string" || spec.GOAL.trim().length < 12 || spec.GOAL.length > WORK_ORDER_LIMITS.maxGoalLength) missing.push("The acceptance spec GOAL is missing or outside the work-order length limits.");
-  const criteria: readonly AcceptanceCriterionSpec[] = Array.isArray(spec.CRITERIA) ? spec.CRITERIA : [];
-  if (criteria.length === 0) missing.push(`The acceptance spec for ${spec.CAPABILITY_ID} lists no criteria.`);
-  const numbers = criteria.map((item) => Number(ID_GRAMMAR.test(item.ID) ? item.ID.slice(3) : Number.NaN));
-  if (numbers.some((number, position) => position > 0 && !(number > numbers[position - 1]!))) missing.push("Acceptance IDs must be listed in strictly ascending canonical order; slices keep that order.");
-  const siblings = registries.capabilities.filter((item) => backlog.CAPABILITY_REFS.includes(item.CAPABILITY_ID));
-  const allowedDocs = new Set([...designDocs([capability, ...siblings]), ...Object.values(CANONICAL_REGISTRY_PATHS)]);
-  const texts = new Map<string, string>();
-  const seen = new Set<string>();
-  for (const item of criteria) {
-    const id = item.ID;
-    if (typeof id !== "string" || !ID_GRAMMAR.test(id)) {
-      missing.push(`Acceptance ID ${JSON.stringify(id)} is not AC- followed by 2 or 3 digits.`);
-      continue;
-    }
-    if (seen.has(id)) missing.push(`${id} is used more than once; acceptance IDs must be unique.`);
-    seen.add(id);
-    for (const [field, text] of [["CRITERION", item.CRITERION], ["TEST", item.TEST]] as const) {
-      const identity = typeof text === "string" ? requirementIdentity(text) : undefined;
-      if (!identity || identity.kind !== "ID" || identity.id !== id || acceptanceIdTokens(text).length !== 1) missing.push(`${id}: ${field} must begin with "${id} " and carry no other acceptance ID.`);
-    }
-    if (typeof item.TOPIC !== "string" || item.TOPIC.trim() === "") missing.push(`${id}: TOPIC is missing.`);
-    const sources = Array.isArray(item.SOURCES) ? item.SOURCES : [];
-    if (sources.length === 0) missing.push(`${id}: no architecture source is cited, so the criterion cannot be derived.`);
-    for (const source of sources) {
-      if (!allowedDocs.has(source.doc)) {
-        missing.push(`${id}: ${source.doc} is not a design doc of ${mission.CAPABILITY_ID} or ${mission.BACKLOG_ID}, nor a canonical registry.`);
-        continue;
-      }
-      if (!texts.has(source.doc)) texts.set(source.doc, existsSync(join(root, source.doc)) ? normalize(readFileSync(join(root, source.doc), "utf8")) : "");
-      if (typeof source.quote !== "string" || source.quote.trim() === "" || !texts.get(source.doc)!.includes(normalize(source.quote))) missing.push(`${id}: architecture requirement missing: ${source.doc} does not contain "${source.quote}".`);
-    }
+  const readiness = acceptanceReadiness(root, mission, registries, { ...(closure ? { closure } : {}), canonicalRegistryPaths: Object.values(CANONICAL_REGISTRY_PATHS), checkDraftConflicts: false });
+  if (!readiness.ready) {
+    const scopeIssues = readiness.missing.filter((issue) => issue.includes("outside the mission's approved scope") || issue.includes("cannot be authorized") || issue.includes("not an unprotected test path"));
+    return outcome(scopeIssues.length > 0 ? "NEEDS_HUMAN_SCOPE_DECISION" : "NEEDS_HUMAN_INPUT", readiness.missing);
   }
-
-  const implementation = typeof spec.DELIVERABLES?.implementation === "string" ? normalizeRepoPath(spec.DELIVERABLES.implementation) : "";
-  const test = typeof spec.DELIVERABLES?.test === "string" ? normalizeRepoPath(spec.DELIVERABLES.test) : "";
-  const grantPaths = mission.SCOPE_GRANT?.PATHS ?? [];
-  const featureScope = engineeringProjects().find((item) => item.id === mission.RUNTIME_PROJECT_ID)?.profile.featureScope;
-  const scopeIssues: string[] = [];
-  if (implementation === "" || !inGrant(implementation, grantPaths)) scopeIssues.push(`Implementation ${implementation || "(none)"} is outside the mission's approved scope (${grantPaths.join(", ") || "no scope grant"}).`);
-  else if (!isAuthorizablePath(implementation, closure)) scopeIssues.push(`Implementation ${implementation} cannot be authorized by the P5-011 policy (protected, frozen, secret or a protected dependency).`);
-  if (test === "" || !featureScope?.testFilePattern.test(test) || scopeViolation(test, closure) !== undefined) scopeIssues.push(`Test file ${test || "(none)"} is not an unprotected test path of ${mission.RUNTIME_PROJECT_ID}.`);
-  const prohibited = Array.isArray(spec.PROHIBITED) ? spec.PROHIBITED.map(normalizeRepoPath) : [];
-  if (scopeIssues.length > 0) return outcome("NEEDS_HUMAN_SCOPE_DECISION", [...scopeIssues, ...missing]);
-
-  const risk = riskOf(mission);
-  if (!risk) missing.push(`Mission risk ${mission.RISK.LEVEL} is above what a work order permits (LOW or MEDIUM).`);
-  if (!Number.isInteger(spec.MAX_FILES) || spec.MAX_FILES < SCOPE_CRITERIA) missing.push("The acceptance spec MAX_FILES must cover both deliverables.");
-  if (missing.length > 0) return outcome("NEEDS_HUMAN_INPUT", missing);
-
-  const summary = criteria.map((item) => ({ id: item.ID, topic: item.TOPIC, sources: item.SOURCES.map((source) => source.doc) }));
+  const spec = readiness.spec!;
+  const criteria = readiness.criteria;
+  const implementation = readiness.implementation;
+  const test = readiness.test;
+  const prohibited = readiness.prohibited;
+  const summary = readiness.summary;
+  const risk = mission.RISK.LEVEL as "LOW" | "MEDIUM";
   const modelCalls = Math.min(mission.MODEL_POLICY.maxModelCalls, MAX_INPUT_MODEL_CALLS);
   const featureLimits = engineeringProjects().find((item) => item.id === mission.RUNTIME_PROJECT_ID)?.profile.featureScope;
   const cut = planSlices(
-    { missionId: mission.MISSION_ID, scopeHash: mission.SCOPE_HASH!, specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex"), acceptanceIds: criteria.map((item) => item.ID), implementation, test },
+    { missionId: mission.MISSION_ID, scopeHash: mission.SCOPE_HASH!, specSha256: readiness.specSha256!, acceptanceIds: criteria.map((item) => item.ID), implementation, test },
     defaultSliceBounds({ maxFiles: Math.min(spec.MAX_FILES, featureLimits?.maxFiles ?? WORK_ORDER_LIMITS.maxFiles), maxChangedLines: featureLimits?.maxChangedLines ?? 0, modelCalls, maxModelCalls: MAX_INPUT_MODEL_CALLS }),
   );
   if (cut.kind === "NEEDS_HUMAN_DECOMPOSITION") return outcome("NEEDS_HUMAN_DECOMPOSITION", cut.reasons.map((reason) => `Safe deterministic slicing is impossible: ${reason}`), { criteria: summary });
@@ -247,7 +126,7 @@ export function compileWorkOrderDraft(root: string, missionId: string | undefine
       if (action === "Create" && exists) problems.push(`${path} already exists, so its "Create" scope criterion cannot hold; a human must decide the scope (Modify) instead.`);
       if (action === "Modify" && !exists) problems.push(`${path} does not exist at HEAD, so its "Modify" scope criterion cannot hold; the earlier slice's accepted commit must be merged first.`);
     }
-    problems.push(...titleCollisions(root, new Set(selected.map((item) => item.ID))));
+    problems.push(...titleCollisions(root, new Set(selected.map((item) => item.ID)), [test]));
     if (problems.length > 0) return { status: "NEEDS_HUMAN_INPUT", missing: problems };
     const input: MissionWorkOrderInput = {
       goal: spec.GOAL,

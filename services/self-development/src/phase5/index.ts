@@ -12,6 +12,7 @@ export * from "./human-actions.js";
 export * from "./human-merge.js";
 export * from "./proposal-gate.js";
 export * from "./work-order-compiler.js";
+export * from "./acceptance-spec-readiness.js";
 export * from "./mission-slicer.js";
 export * from "./parent-verification.js";
 export * from "./autopilot/checkpoint.js";

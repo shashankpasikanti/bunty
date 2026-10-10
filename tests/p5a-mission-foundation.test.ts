@@ -9,6 +9,7 @@ import { AuditLedger } from "../services/self-development/src/audit-ledger.js";
 import { protectedMatch } from "../services/self-development/src/protected-boundary.js";
 import {
   AGENT_RECORD_FIELDS,
+  ACCEPTANCE_SPECS_PATH,
   CANONICAL_REGISTRY_PATHS,
   FailurePatternStore,
   IncidentRegistry,
@@ -83,6 +84,28 @@ function singleCandidateRoot(): string {
   });
   editJson(root, CANONICAL_REGISTRY_PATHS.policy, (json) => {
     json.area_directories.UX = ["packages/language/src/"];
+  });
+  editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+    json.specs.push({
+      CAPABILITY_ID: "CAP-UX-900",
+      BACKLOG_ID: "P5-900",
+      GOAL: "Implement the fixture label helper for the continue-controller readiness regression.",
+      DELIVERABLES: {
+        implementation: "packages/language/src/fixture-label-helper.ts",
+        test: "tests/p5-fixture-label-helper.test.ts",
+      },
+      MAX_FILES: 2,
+      PROHIBITED: ["services/self-development/src/phase5/continue-controller.ts", "services/engineering-executor/"],
+      CRITERIA: [
+        {
+          ID: "AC-01",
+          TOPIC: "fixture helper",
+          CRITERION: "AC-01 The fixture runtime implements the Fixture label helper capability recorded in the canonical registry.",
+          TEST: "AC-01 proves the fixture label helper",
+          SOURCES: [{ doc: "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json", quote: "Fixture label helper" }],
+        },
+      ],
+    });
   });
   return root;
 }
@@ -296,7 +319,10 @@ describe("P5A CONTINUE controller", () => {
           assert.ok(["PROVEN", "COMPLETE"].includes(record.STATUS) || registries.policy.verification_level_order.indexOf(record.VERIFICATION_LEVEL) >= registries.policy.verification_level_order.indexOf("FULL_REGRESSION_VERIFIED"), `${candidate.capability.CAPABILITY_ID} -> ${dependency}`);
         }
       }
+      assert.ok(result.considered.every((candidate) => candidate.capability.CAPABILITY_ID !== "CAP-MSN-002"));
     }
+    const capMsn002 = registries.capabilities.find((capability) => capability.CAPABILITY_ID === "CAP-MSN-002")!;
+    assert.deepEqual([capMsn002.STATUS, capMsn002.VERIFICATION_LEVEL], ["COMPLETE", "PROVEN"]);
     assert.ok(registries.backlog.filter((item) => item.REQUIRES_FROZEN_CHANGE === "YES").every((item) => !("considered" in result) || result.considered.every((candidate) => candidate.backlog.ID !== item.ID)));
   });
 
@@ -357,6 +383,48 @@ describe("P5A CONTINUE controller", () => {
     assert.equal(linkMissionWork({ root }, mission.MISSION_ID, writeWorkOrder(root, "READY")).kind, "REFUSED");
     assert.equal(completeMission({ root }, mission.MISSION_ID, HUMAN).kind, "REFUSED");
     assert.equal(new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION?.STATUS, "PLANNED");
+  });
+
+  it("pre-approval readiness allows a candidate with a valid committed acceptance spec", () => {
+    const root = singleCandidateRoot();
+    const outcome = continueMission({ root });
+    const mission = planned(outcome);
+    const state = new MissionStore(root, "PRJ-BUNTY").load();
+    assert.equal(mission.CAPABILITY_ID, "CAP-UX-900");
+    assert.equal(state.CURRENT_MISSION?.MISSION_ID, mission.MISSION_ID);
+    assert.equal(state.PENDING_APPROVAL?.GATE, "MISSION_APPROVAL");
+    assert.equal(state.BLOCKERS.length, 0);
+  });
+
+  it("pre-approval readiness blocks a missing acceptance spec before mission persistence or approval", () => {
+    const root = singleCandidateRoot();
+    editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+      json.specs = json.specs.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900");
+    });
+    const outcome = continueMission({ root });
+    assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /EXECUTION_READY=NO/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /No committed acceptance spec for CAP-UX-900/);
+    const state = new MissionStore(root, "PRJ-BUNTY").load();
+    assert.equal(state.CURRENT_MISSION, null);
+    assert.equal(state.PENDING_APPROVAL, null);
+    assert.equal(state.NEXT_RECOMMENDED_MISSION?.CAPABILITY_ID, "CAP-UX-900");
+    assert.equal(existsSync(join(root, "artifacts", "self-dev")), false);
+    assert.ok(new MissionStore(root, "PRJ-BUNTY").history().some((entry) => entry.event === "EXECUTION_READINESS_BLOCKED"));
+  });
+
+  it("pre-approval readiness fails closed on an unverifiable source quote", () => {
+    const root = singleCandidateRoot();
+    editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+      const spec = json.specs.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+      spec.CRITERIA[0].SOURCES[0].quote = "Fixture quote that is not in the canonical registry";
+    });
+    const outcome = continueMission({ root });
+    assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /architecture requirement missing/);
+    const state = new MissionStore(root, "PRJ-BUNTY").load();
+    assert.equal(state.CURRENT_MISSION, null);
+    assert.equal(state.PENDING_APPROVAL, null);
   });
 
   it("has no execution path except the certified self-development engine", () => {

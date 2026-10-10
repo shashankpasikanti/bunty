@@ -35,6 +35,8 @@ const HUMAN = "USR-P5CTESTHUMAN1" as BuntyId<"USR">;
 const CAPABILITIES = "services/self-development/src/phase5/capabilities/";
 const IMPLEMENTATION = `${CAPABILITIES}mission-lifecycle.ts`;
 const TEST_FILE = "tests/p5-mission-lifecycle.test.ts";
+const CAP_GAP_IMPLEMENTATION = `${CAPABILITIES}capability-registry-runtime.ts`;
+const CAP_GAP_TEST_FILE = "tests/p5-capability-registry-runtime.test.ts";
 const AC_IDS = ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05", "AC-06", "AC-07", "AC-08", "AC-09", "AC-10"];
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -63,6 +65,21 @@ function missionDraft(overrides: Partial<MissionDraft> = {}): MissionDraft {
     createdAt: "2026-10-08T00:00:00.000Z",
     ...overrides,
   };
+}
+
+function capGapMissionDraft(overrides: Partial<MissionDraft> = {}): MissionDraft {
+  return missionDraft({
+    capabilityId: "CAP-GAP-001",
+    backlogId: "P5-006",
+    goal: "Capability registry runtime for the gap engine",
+    why: "Fixture for the CAP-GAP-001 acceptance contract.",
+    priority: "MEDIUM",
+    risk: "MEDIUM",
+    dependencies: [],
+    expectedScope: [CAPABILITIES],
+    registryHash: sha("p5c-cap-gap"),
+    ...overrides,
+  });
 }
 
 const approve = (mission: Mission) => transitionMission(mission, "APPROVED", { actor: HUMAN, nextAction: "prepare the work order" });
@@ -162,7 +179,7 @@ describe("P5 mission-to-work-order compiler", () => {
     assert.match(duplicate.missing.join(" "), /AC-01 is used more than once/);
     const collisionRoot = missionRoot(mission);
     mkdirSync(join(collisionRoot, "tests"));
-    writeFileSync(join(collisionRoot, "tests", "existing.test.ts"), 'import { it } from "node:test";\nit("AC-03 an older test already owns this ID", () => {});\n');
+    writeFileSync(join(collisionRoot, TEST_FILE), 'import { it } from "node:test";\nit("AC-03 an older test already owns this ID", () => {});\n');
     const collision = compileWorkOrderDraft(collisionRoot, mission.MISSION_ID, { closure });
     assert.equal(collision.status, "NEEDS_HUMAN_INPUT");
     assert.match(collision.missing.join(" "), /AC-03 is already used/);
@@ -314,5 +331,23 @@ describe("P5 mission-to-work-order compiler", () => {
     assert.ok(linked.kind === "RESUMED" && linked.mission.WORK_IDS.includes(order.WORK_ID));
     assert.equal(linked.kind === "RESUMED" && linked.mission.STATUS, "APPROVED");
     assert.equal(linkMissionWork({ root }, mission.MISSION_ID, undefined).kind, "REFUSED");
+  });
+
+  it("11. the current CAP-GAP-001 acceptance spec compiles into a valid READY work-order draft", async () => {
+    const mission = approve(createMission(capGapMissionDraft()));
+    const root = missionRoot(mission);
+    const closure = await committedClosure();
+    const prepared = prepareMissionWorkOrder({ root }, mission.MISSION_ID, closure);
+    assert.equal(prepared.compiled.status, "READY", prepared.compiled.missing.join(" | "));
+    assert.ok(prepared.compiled.input);
+    assert.equal(prepared.path, draftFile(root, mission.MISSION_ID));
+    const input = parseSelfDevInput(readFileSync(prepared.path!, "utf8"));
+    assert.deepEqual(input.scope, [CAP_GAP_IMPLEMENTATION, CAP_GAP_TEST_FILE]);
+    assert.deepEqual(input.criteria.flatMap((text) => /^AC-\d{2,3}(?=\s)/.exec(text)?.[0] ?? []), ["AC-01", "AC-02", "AC-03", "AC-04"]);
+    assert.equal(input.criteria.length, 6);
+    assert.equal(input.tests.length, 4);
+    const order = createWorkOrder(draftFromInput(input, HUMAN, "2026-10-08T00:00:00.000Z"));
+    const grant = resolveScopeGrant(root, order, closure);
+    assert.deepEqual(validateWorkOrder(order, closure, grant).issues, []);
   });
 });

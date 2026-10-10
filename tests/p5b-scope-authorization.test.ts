@@ -261,6 +261,11 @@ describe("P5-011 scope authorization", () => {
     writeFileSync(backlogFile, JSON.stringify(backlog));
     const capFile = join(root, CANONICAL_REGISTRY_PATHS.capabilities);
     const capabilities = JSON.parse(readFileSync(capFile, "utf8"));
+    for (const item of capabilities.capabilities) if (item.CAPABILITY_ID === "CAP-MSN-002") {
+      item.STATUS = "PLANNED";
+      item.VERIFICATION_LEVEL = "NONE";
+      item.EVIDENCE = [];
+    }
     for (const item of capabilities.capabilities) if (item.CAPABILITY_ID === "CAP-OPS-CHK-001") item.STATUS = "GATED";
     writeFileSync(capFile, JSON.stringify(capabilities));
     const outcome = continueMission({ root });
