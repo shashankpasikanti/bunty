@@ -314,7 +314,7 @@ class AutopilotRun {
       case "HUMAN_APPROVAL":
         return this.completionGate(mission);
       case "REVIEW":
-        if (outcome.state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", outcome.state.PENDING_APPROVAL.ACTION, say.decisionGate());
+        if (outcome.state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.workOrderDecisionGate(outcome.state.PENDING_APPROVAL.REF, null);
         return this.syncThenContinue(mission.STATUS);
       case "VERIFYING":
         return mission.SLICE_PLAN ? this.verifyParent(mission) : this.unslicedVerifying(mission, outcome.state);
@@ -490,14 +490,16 @@ class AutopilotRun {
   }
 
   private async unslicedVerifying(mission: Mission, state: MissionState): Promise<StepResult> {
-    if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") {
-      const stale = await this.recoverStaleBase(state.PENDING_APPROVAL.REF, null);
-      if (stale) return stale;
-      const invalid = await this.proposalGate(state.PENDING_APPROVAL.REF, null);
-      if (invalid) return invalid;
-      return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
-    }
+    if (state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.workOrderDecisionGate(state.PENDING_APPROVAL.REF, null);
     return this.syncThenContinue(mission.STATUS);
+  }
+
+  private async workOrderDecisionGate(workId: string, sliceId: string | null): Promise<StepResult> {
+    const stale = await this.recoverStaleBase(workId, sliceId);
+    if (stale) return stale;
+    const invalid = await this.proposalGate(workId, sliceId);
+    if (invalid) return invalid;
+    return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
   }
 
   /** Synchronises; continues only if the mission moved, so an unchanged mission cannot loop. */
@@ -760,15 +762,8 @@ class AutopilotRun {
       }
       case "RUNNING":
         return this.fail({ stage: "RUN", code: "RUN_INTERRUPTED", detail: `${workId} is recorded as RUNNING without a result; re-running it blindly could repeat model calls.`, evidenceKey: sha([workId, "RUNNING"]), workId, sliceId: slice?.slice.SLICE_ID ?? null });
-      case "PROPOSED": {
-        const stale = await this.recoverStaleBase(workId, slice?.slice.SLICE_ID ?? null);
-        if (stale) return stale;
-        const invalid = await this.proposalGate(workId, slice?.slice.SLICE_ID ?? null);
-        if (invalid) return invalid;
-        const synced = await this.syncNow();
-        if ("outcome" in synced) return synced;
-        return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", say.decisionGate(), say.decisionGate());
-      }
+      case "PROPOSED":
+        return this.workOrderDecisionGate(workId, slice?.slice.SLICE_ID ?? null);
       case "HUMAN_REVIEW_REQUIRED": {
         const pending = pendingEnvironmentRecovery(this.root, mission);
         if (pending?.WORK_ID === workId) return this.reverify(workId, pending.PATCH_ID, pending.CODE);

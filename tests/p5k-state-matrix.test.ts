@@ -147,6 +147,7 @@ describe("P5K state matrix: mission statuses (DEC-041)", () => {
     assert.equal(validateNextAction({ mission: running, nextAction: running.NEXT_ACTION, workOrderStatuses: { [workId]: "HUMAN_REVIEW_REQUIRED" } }).ok, true, "ENVIRONMENT_RESOURCE_BLOCKED recovery uses autopilot, not completion");
     assert.equal(validateNextAction({ mission: blocked, nextAction: blocked.NEXT_ACTION, workOrderStatuses: { [workId]: "HUMAN_REVIEW_REQUIRED" } }).ok, true, "HUMAN_REVIEW_REQUIRED recovery starts with an inspectable human action");
     assert.equal(validateNextAction({ mission: proposed, nextAction: proposed.NEXT_ACTION, workOrderStatuses: { [workId]: "PROPOSED" } }).ok, true, "PROPOSED/REVIEW emits the work-order decision gate");
+    assert.equal(validateNextAction({ mission: proposed, nextAction: proposed.NEXT_ACTION, workOrderStatuses: { [workId]: "PROPOSED" }, proposalGate: { valid: false, kind: "STALE", issues: ["The proposal is based on 266d51bca0fe; HEAD is 8c40baba163a."] } }).ok, false, "stale PROPOSED/REVIEW cannot emit the work-order decision gate");
     assert.equal(validateNextAction({ mission: proposed, nextAction: missionCompletionAction(mission.MISSION_ID), workOrderStatuses: { [workId]: "PROPOSED" } }).ok, false, "REVIEW cannot emit completion");
     assert.equal(validateNextAction({ mission: humanApproval, nextAction: humanApproval.NEXT_ACTION, workOrderStatuses: { [workId]: "ACCEPTED" } }).ok, true, "HUMAN_APPROVAL may emit completion once work is accepted");
   });

@@ -1,11 +1,13 @@
 import type { WorkOrderStatus } from "../work-order.js";
 import { humanCommand, referencedCommands, HUMAN_PLACEHOLDER } from "./human-actions.js";
 import { activeWorkIds, MISSION_TRANSITIONS, parentVerified, type Mission } from "./mission-contract.js";
+import type { ProposalGateResult } from "./proposal-gate.js";
 
 export interface NextActionValidationInput {
   readonly mission: Mission;
   readonly nextAction: string;
   readonly workOrderStatuses?: Readonly<Record<string, WorkOrderStatus>>;
+  readonly proposalGate?: ProposalGateResult;
 }
 
 export interface NextActionValidation {
@@ -37,6 +39,9 @@ export function validateNextAction(input: NextActionValidationInput): NextAction
   if (!first) return { ok: true, issues: [] };
   const issues: string[] = [];
   if (first.cli === "bunty" && first.command === "complete") issues.push(...completionCommandIssues(input.mission, input.workOrderStatuses));
+  if ((first.cli === "bunty" || first.cli === "self-dev") && first.command === "decide" && input.proposalGate && !input.proposalGate.valid) {
+    issues.push(`DEC-041 blocks work-order decision: ${input.proposalGate.kind}: ${input.proposalGate.issues.join(" ")}`);
+  }
   if (first.cli === "bunty" && first.command === "verify" && input.mission.SLICE_PLAN !== undefined && input.mission.STATUS !== "VERIFYING") {
     issues.push(`Mission ${input.mission.MISSION_ID} is ${input.mission.STATUS}; parent verification runs only from VERIFYING.`);
   }

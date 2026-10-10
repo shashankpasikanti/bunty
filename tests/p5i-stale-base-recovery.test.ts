@@ -453,6 +453,43 @@ describe("DEC-037 autopilot: the base is compared before the human gate", () => 
     assert.equal(mission.APPROVED_BY, HUMAN, "the mission approval is kept");
   });
 
+  it("2b. REVIEW with a stale pending work-order decision replays before approval is offered", async () => {
+    const { root, closure } = await liveLikeRoot();
+    const setup = fakeOps(root, closure, { proposalBase: HEAD });
+    const ready = await autopilot(root, setup.ops);
+    assert.equal(ready.outcome, "HUMAN_GATE", ready.messages.join("\n"));
+    assert.equal(ready.gate, "WORK_ORDER_DECISION");
+    const workId = workOf(current(root));
+    writeProposal(root, workId, OLD);
+
+    const recovery = fakeOps(root, closure, { proposalBase: OLD });
+    const result = await autopilot(root, recovery.ops);
+    assert.equal(result.outcome, "HUMAN_GATE", result.messages.join("\n"));
+    assert.equal(result.gate, "WORK_ORDER_DECISION", "approval is offered only after the replayed proposal is current");
+    assert.deepEqual(recovery.calls, ["replay"], "the same pending work order is replayed; no plan, run or model call");
+    assert.equal(result.modelCalls, 0);
+    assert.equal(workOf(current(root)), workId, "the same work order remains linked");
+    assert.equal(readOrder(root, workId).STATUS, "PROPOSED");
+    assert.ok(result.messages.includes(operatorMessages.staleBaseReplay()), result.messages.join("\n"));
+  });
+
+  it("2c. REVIEW with a stale pending work-order decision does not emit approval when replay conflicts", async () => {
+    const { root, closure } = await liveLikeRoot();
+    const setup = fakeOps(root, closure, { proposalBase: HEAD });
+    const ready = await autopilot(root, setup.ops);
+    assert.equal(ready.outcome, "HUMAN_GATE", ready.messages.join("\n"));
+    const workId = workOf(current(root));
+    writeProposal(root, workId, OLD);
+
+    const recovery = fakeOps(root, closure, { proposalBase: OLD, replays: ["CONFLICT"] });
+    const result = await autopilot(root, recovery.ops);
+    assert.equal(result.outcome, "BLOCKED", result.messages.join("\n"));
+    assert.deepEqual(recovery.calls, ["replay"]);
+    assert.notEqual(result.gate, "WORK_ORDER_DECISION");
+    assert.doesNotMatch(result.nextAction, /decide .*APPROVE\|REJECT/);
+    assert.ok(result.evidence.some((line) => line.includes("STALE_BASE_CONFLICT")), result.evidence.join("\n"));
+  });
+
   it("4. a conflict found by the replay stops for a human, classified STALE_BASE_CONFLICT, never TEST_DEFECT", async () => {
     const { root, closure } = await liveLikeRoot();
     const { ops, calls } = fakeOps(root, closure, { proposalBase: OLD, replays: ["CONFLICT"] });
