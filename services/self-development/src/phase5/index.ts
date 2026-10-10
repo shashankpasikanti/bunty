@@ -10,6 +10,7 @@ export * from "./continue-controller.js";
 export * from "./mission-replan.js";
 export * from "./human-actions.js";
 export * from "./next-action-validator.js";
+export * from "./capability-state-reconciliation.js";
 export * from "./human-merge.js";
 export * from "./proposal-gate.js";
 export * from "./work-order-compiler.js";

@@ -19,7 +19,8 @@ import { missionCompletionAction } from "./next-action-validator.js";
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 import { writeFileAtomicSync } from "../atomic-file.js";
-import { acceptanceReadiness } from "./acceptance-spec-readiness.js";
+import { ACCEPTANCE_SPECS_PATH, acceptanceReadiness, proposeAcceptanceSpecDraft } from "./acceptance-spec-readiness.js";
+import { capabilityStateProposalPath, writeCapabilityStateProposal } from "./capability-state-reconciliation.js";
 
 export const CANONICAL_REGISTRY_PATHS = {
   currentState: "docs/status/BUNTY_CURRENT_STATE.json",
@@ -440,6 +441,64 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   if (mission.EXECUTION_PATH === "SELF_DEV_ENGINE") {
     const readiness = acceptanceReadiness(context.root, mission, registries, { canonicalRegistryPaths: Object.values(CANONICAL_REGISTRY_PATHS) });
     if (!readiness.ready) {
+      const missingCommittedSpec = readiness.spec === null && readiness.missing.some((item) => item.includes(`No committed acceptance spec for ${mission.CAPABILITY_ID}`));
+      if (missingCommittedSpec) {
+        const proposal = proposeAcceptanceSpecDraft(context.root, mission, registries, { canonicalRegistryPaths: Object.values(CANONICAL_REGISTRY_PATHS) });
+        if (proposal.kind === "DRAFT") {
+          const draftDir = join(phase5Dir(context.root, mission.PROJECT_ID), "drafts");
+          mkdirSync(draftDir, { recursive: true });
+          const proposalRef = `artifacts/phase5/${mission.PROJECT_ID}/drafts/${mission.MISSION_ID}.acceptance-spec-proposal.json`;
+          writeFileAtomicSync(join(draftDir, `${mission.MISSION_ID}.acceptance-spec-proposal.json`), `${JSON.stringify({
+            SCHEMA: 1,
+            KIND: "ACCEPTANCE_SPEC_DRAFT_PROPOSAL",
+            STATUS: "DRAFT_HUMAN_REVIEW_REQUIRED",
+            CAPABILITY_ID: mission.CAPABILITY_ID,
+            BACKLOG_ID: mission.BACKLOG_ID,
+            MISSION_ID: mission.MISSION_ID,
+            TARGET: ACCEPTANCE_SPECS_PATH,
+            HUMAN_DECISION: {
+              APPROVE: `Review SPEC and commit it into ${ACCEPTANCE_SPECS_PATH}; BUNTY will validate the committed source quotes before creating a mission.`,
+              REJECT: "Do not commit SPEC; update the canonical design or registry source text and run continue again.",
+            },
+            MODEL_CALLS: proposal.modelCalls,
+            SOURCES: proposal.sources,
+            SPEC: proposal.spec,
+            VALIDATION: {
+              ready: proposal.readiness.ready,
+              specSha256: proposal.readiness.specSha256,
+              criteria: proposal.readiness.summary,
+            },
+          }, null, 2)}\n`);
+          const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). No committed acceptance spec exists, so BUNTY generated a bounded DRAFT acceptance-contract proposal at ${proposalRef} with ${proposal.spec.CRITERIA.length} source-backed criteria and ${proposal.modelCalls} model calls. APPROVE by reviewing and committing SPEC into ${ACCEPTANCE_SPECS_PATH}; REJECT by editing the canonical design/registry sources instead.`;
+          const next = store.commit(
+            "ACCEPTANCE_SPEC_DRAFT_PROPOSED",
+            {
+              ...state,
+              CURRENT_MISSION: null,
+              NEXT_RECOMMENDED_MISSION: { MISSION_ID: mission.MISSION_ID, CAPABILITY_ID: mission.CAPABILITY_ID, BACKLOG_ID: mission.BACKLOG_ID },
+              PENDING_APPROVAL: null,
+              BLOCKERS: [message],
+            },
+            {},
+            { registryHash: registries.hash, capabilityId: mission.CAPABILITY_ID, backlogId: mission.BACKLOG_ID, proposal: proposalRef, executionReady: false, modelCalls: proposal.modelCalls },
+          );
+          return { kind: "REQUIRES_REGISTRY_UPDATE", state: next, selection, message: `${message} ${docsDecision("ACCEPTANCE_SPEC", `APPROVE by committing the proposed SPEC from ${proposalRef}, or REJECT by updating the canonical sources`)} Strategic recommendation preserved; no mission was persisted and MISSION_APPROVAL was not requested.` };
+        }
+        const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). BUNTY could not safely draft an acceptance contract from canonical sources: ${proposal.missing.join(" ")}`;
+        const next = store.commit(
+          "EXECUTION_READINESS_BLOCKED",
+          {
+            ...state,
+            CURRENT_MISSION: null,
+            NEXT_RECOMMENDED_MISSION: { MISSION_ID: mission.MISSION_ID, CAPABILITY_ID: mission.CAPABILITY_ID, BACKLOG_ID: mission.BACKLOG_ID },
+            PENDING_APPROVAL: null,
+            BLOCKERS: [message],
+          },
+          {},
+          { registryHash: registries.hash, capabilityId: mission.CAPABILITY_ID, backlogId: mission.BACKLOG_ID, executionReady: false, missing: proposal.missing, modelCalls: proposal.modelCalls },
+        );
+        return { kind: "REQUIRES_REGISTRY_UPDATE", state: next, selection, message: `${message} ${docsDecision("ACCEPTANCE_SPEC", "add or correct canonical design source quotes before BUNTY can draft criteria")} Strategic recommendation preserved; no mission was persisted and MISSION_APPROVAL was not requested.` };
+      }
       const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). Missing/invalid prerequisite: ${readiness.missing.join(" ")}`;
       const next = store.commit(
         "EXECUTION_READINESS_BLOCKED",
@@ -790,8 +849,13 @@ export function completeMission(context: ControllerContext, missionId: string | 
     statuses[workId] = item.order.STATUS;
   }
   let completed: Mission;
+  const proposalPath = capabilityStateProposalPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
   try {
-    completed = transitionMission(mission, "COMPLETE", { actor: actor.actor, workOrderStatuses: statuses, nextAction: CAPABILITY_UNCHANGED });
+    completed = transitionMission(mission, "COMPLETE", {
+      actor: actor.actor,
+      workOrderStatuses: statuses,
+      nextAction: `Capability state proposal pending: ${proposalPath}. ${docsDecision("CAPABILITY_STATE", "review the proposed STATUS, VERIFICATION_LEVEL and evidence update")}`,
+    });
   } catch (error) {
     return refuse(context, "MISSION_STATE_MISMATCH", (error as Error).message, { missionId: mission.MISSION_ID });
   }
@@ -804,6 +868,8 @@ export function completeMission(context: ControllerContext, missionId: string | 
     BLOCKERS: [],
     CLOSED_MISSIONS: [...state.CLOSED_MISSIONS, completed.MISSION_ID],
   }, { MISSION_ID: completed.MISSION_ID }, { mission: completed });
+  const completionEntry = store.ledger.entries().at(-1);
+  writeCapabilityStateProposal(context.root, completed, { completedBy: actor.actor ?? "USR-UNKNOWN", missionCompletedSeq: completionEntry?.seq ?? 0 });
   return { kind: "RESUMED", mission: completed, state: next };
 }
 

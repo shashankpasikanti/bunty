@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { maxBehaviourCriteria } from "../../../engineering-executor/src/acceptance.js";
 import { engineeringProjects } from "../../../engineering-executor/src/project-registry.js";
 import { extractTestCases } from "../acceptance-evidence.js";
 import { MAX_INPUT_MODEL_CALLS } from "../cli-input.js";
@@ -71,10 +72,16 @@ export interface AcceptanceReadinessOptions {
   readonly checkDraftConflicts?: boolean;
 }
 
+export type AcceptanceSpecDraftProposal =
+  | { readonly kind: "DRAFT"; readonly spec: AcceptanceSpec; readonly readiness: AcceptanceReadiness; readonly sources: readonly string[]; readonly modelCalls: 0 }
+  | { readonly kind: "HUMAN_DOCS_DECISION"; readonly missing: readonly string[]; readonly modelCalls: 0 };
+
 const ID_GRAMMAR = /^AC-\d{2,3}$/;
 const SCOPE_CRITERIA = 2;
 const normalize = (text: string) => text.replace(/\r\n/g, "\n").replace(/\s+/g, " ").trim();
 const inGrant = (path: string, grantPaths: readonly string[]) => grantPaths.some((entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)));
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "capability";
+const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? [])].filter((word) => !["capability", "mission", "fixture", "design", "notes", "partial", "implemented"].includes(word));
 
 function readSpecs(root: string): readonly AcceptanceSpec[] | string {
   const path = join(root, ACCEPTANCE_SPECS_PATH);
@@ -119,29 +126,10 @@ function riskOf(mission: Mission): "LOW" | "MEDIUM" | undefined {
   return mission.RISK.LEVEL === "LOW" || mission.RISK.LEVEL === "MEDIUM" ? mission.RISK.LEVEL : undefined;
 }
 
-export function acceptanceReadiness(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions): AcceptanceReadiness {
-  const missing: string[] = [];
+function readinessForSpec(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions, spec: AcceptanceSpec, baseMissing: readonly string[] = []): AcceptanceReadiness {
+  const missing: string[] = [...baseMissing];
   const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
   const backlog = registries.backlog.find((item) => item.ID === mission.BACKLOG_ID);
-  if (!capability) missing.push(`${mission.CAPABILITY_ID} is not in the capability registry.`);
-  if (!backlog || !backlog.CAPABILITY_REFS.includes(mission.CAPABILITY_ID)) missing.push(`Backlog item ${mission.BACKLOG_ID} does not exist or does not reference ${mission.CAPABILITY_ID}.`);
-
-  const specs = readSpecs(root);
-  if (typeof specs === "string") return { ready: false, missing: [...missing, specs], spec: null, criteria: [], summary: [], implementation: "", test: "", prohibited: [], specSha256: null };
-  const spec = specs.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
-  if (!spec) {
-    return {
-      ready: false,
-      missing: [...missing, `No committed acceptance spec for ${mission.CAPABILITY_ID} in ${ACCEPTANCE_SPECS_PATH}; a human must author its acceptance criteria from the design docs. Criteria are never guessed.`],
-      spec: null,
-      criteria: [],
-      summary: [],
-      implementation: "",
-      test: "",
-      prohibited: [],
-      specSha256: null,
-    };
-  }
 
   if (spec.BACKLOG_ID !== mission.BACKLOG_ID) missing.push(`The acceptance spec is for backlog ${spec.BACKLOG_ID}, but the mission is for ${mission.BACKLOG_ID}.`);
   if (typeof spec.GOAL !== "string" || spec.GOAL.trim().length < 12 || spec.GOAL.length > WORK_ORDER_LIMITS.maxGoalLength) missing.push("The acceptance spec GOAL is missing or outside the work-order length limits.");
@@ -212,4 +200,113 @@ export function acceptanceReadiness(root: string, mission: Mission, registries: 
 
   const summary = criteria.map((item) => ({ id: item.ID, topic: item.TOPIC, sources: item.SOURCES.map((source) => source.doc) }));
   return { ready: missing.length === 0, missing, spec, criteria, summary, implementation, test, prohibited, specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex") };
+}
+
+export function acceptanceReadiness(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions): AcceptanceReadiness {
+  const missing: string[] = [];
+  const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
+  const backlog = registries.backlog.find((item) => item.ID === mission.BACKLOG_ID);
+  if (!capability) missing.push(`${mission.CAPABILITY_ID} is not in the capability registry.`);
+  if (!backlog || !backlog.CAPABILITY_REFS.includes(mission.CAPABILITY_ID)) missing.push(`Backlog item ${mission.BACKLOG_ID} does not exist or does not reference ${mission.CAPABILITY_ID}.`);
+
+  const specs = readSpecs(root);
+  if (typeof specs === "string") return { ready: false, missing: [...missing, specs], spec: null, criteria: [], summary: [], implementation: "", test: "", prohibited: [], specSha256: null };
+  const spec = specs.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
+  if (!spec) {
+    return {
+      ready: false,
+      missing: [...missing, `No committed acceptance spec for ${mission.CAPABILITY_ID} in ${ACCEPTANCE_SPECS_PATH}; a human must author its acceptance criteria from the design docs. Criteria are never guessed.`],
+      spec: null,
+      criteria: [],
+      summary: [],
+      implementation: "",
+      test: "",
+      prohibited: [],
+      specSha256: null,
+    };
+  }
+
+  return readinessForSpec(root, mission, registries, options, spec, missing);
+}
+
+function quoteCandidates(root: string, docs: readonly string[], keywords: readonly string[]): { readonly doc: string; readonly quote: string; readonly score: number }[] {
+  const candidates: { doc: string; quote: string; score: number }[] = [];
+  for (const doc of docs) {
+    const path = join(root, doc);
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+    const segments = text
+      .split(/\n+/)
+      .flatMap((line) => normalize(line.replace(/^[-*]\s*/, "").replace(/^\*\*([^*]+)\.\*\*\s*/, "$1. ")).split(/(?<=[.!?])\s+/))
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 40 && item.length <= 260 && !item.startsWith("|"));
+    for (const quote of segments) {
+      const lower = quote.toLowerCase();
+      const score = keywords.filter((word) => lower.includes(word)).length;
+      if (score > 0) candidates.push({ doc, quote, score });
+    }
+  }
+  const seen = new Set<string>();
+  return candidates
+    .sort((a, b) => b.score - a.score || a.quote.length - b.quote.length || a.doc.localeCompare(b.doc))
+    .filter((item) => {
+      const key = normalize(item.quote).toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+function topicOf(quote: string): string {
+  const words = quote.replace(/`/g, "").match(/[A-Za-z][A-Za-z0-9-]*/g)?.filter((word) => word.length > 3).slice(0, 5) ?? [];
+  return words.length > 0 ? words.join(" ") : "canonical requirement";
+}
+
+export function proposeAcceptanceSpecDraft(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions): AcceptanceSpecDraftProposal {
+  const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
+  const backlog = registries.backlog.find((item) => item.ID === mission.BACKLOG_ID);
+  if (!capability || !backlog || !backlog.CAPABILITY_REFS.includes(mission.CAPABILITY_ID)) {
+    return { kind: "HUMAN_DOCS_DECISION", missing: [`${mission.CAPABILITY_ID}/${mission.BACKLOG_ID} is not linked in the canonical registries.`], modelCalls: 0 };
+  }
+  const ownDocs = [...designDocs([capability])].sort();
+  const siblings = registries.capabilities.filter((item) => item.CAPABILITY_ID !== mission.CAPABILITY_ID && backlog.CAPABILITY_REFS.includes(item.CAPABILITY_ID));
+  const siblingDocs = [...designDocs(siblings)].filter((doc) => !ownDocs.includes(doc)).sort();
+  const docs = [...ownDocs, ...siblingDocs];
+  if (docs.length === 0) {
+    return { kind: "HUMAN_DOCS_DECISION", missing: [`No Design: <path>.md source is recorded for ${mission.CAPABILITY_ID} or sibling capabilities in ${mission.BACKLOG_ID}; add canonical design text before drafting acceptance criteria.`], modelCalls: 0 };
+  }
+  const capName = (capability as { NAME?: unknown }).NAME;
+  const backlogTitle = (backlog as { TITLE?: unknown }).TITLE;
+  const keywords = wordsOf([mission.CAPABILITY_ID, typeof capName === "string" ? capName : "", mission.BACKLOG_ID, typeof backlogTitle === "string" ? backlogTitle : "", (capability as { NOTES?: string }).NOTES ?? ""].join(" "));
+  const ownCandidates = quoteCandidates(root, ownDocs, keywords);
+  const candidates = [...ownCandidates, ...quoteCandidates(root, siblingDocs, keywords)].slice(0, maxBehaviourCriteria);
+  if (candidates.length === 0) {
+    return { kind: "HUMAN_DOCS_DECISION", missing: [`Canonical docs ${docs.join(", ")} contain no extractable source quote for ${mission.CAPABILITY_ID}; add explicit, verbatim requirements for the capability before drafting acceptance criteria.`], modelCalls: 0 };
+  }
+  const name = typeof capName === "string" && capName.trim() ? capName.trim() : mission.CAPABILITY_ID;
+  const fileSlug = slug(name);
+  const implementationRoot = mission.EXPECTED_SCOPE.find((item) => item.endsWith("/")) ?? mission.EXPECTED_SCOPE[0] ?? "services/self-development/src/phase5/capabilities/";
+  const implementation = `${implementationRoot.replace(/\/?$/, "/")}${fileSlug}.ts`;
+  const spec: AcceptanceSpec = {
+    CAPABILITY_ID: mission.CAPABILITY_ID,
+    BACKLOG_ID: mission.BACKLOG_ID,
+    GOAL: `Implement ${name} (${mission.CAPABILITY_ID}) for ${mission.BACKLOG_ID} using only the source-backed acceptance contract approved by a human.`,
+    DELIVERABLES: { implementation, test: `tests/p5-${fileSlug}.test.ts` },
+    MAX_FILES: 2,
+    PROHIBITED: ["docs/", "services/self-development/src/phase5/continue-controller.ts", "services/self-development/src/phase5/mission-contract.ts", "services/self-development/src/scope-authorization.ts", "services/engineering-executor/"],
+    CRITERIA: candidates.map((source, index) => {
+      const id = `AC-${String(index + 1).padStart(2, "0")}`;
+      const topic = topicOf(source.quote);
+      return {
+        ID: id,
+        TOPIC: topic,
+        CRITERION: `${id} ${source.quote}`,
+        TEST: `${id} proves ${topic.toLowerCase()} from the canonical design source`,
+        SOURCES: [{ doc: source.doc, quote: source.quote }],
+      };
+    }),
+  };
+  const readiness = readinessForSpec(root, mission, registries, options, spec);
+  if (!readiness.ready) return { kind: "HUMAN_DOCS_DECISION", missing: readiness.missing, modelCalls: 0 };
+  return { kind: "DRAFT", spec, readiness, sources: [...new Set(candidates.map((item) => item.doc))], modelCalls: 0 };
 }

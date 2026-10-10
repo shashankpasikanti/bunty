@@ -23,6 +23,7 @@ import {
   buildFailureRecord,
   cancelMission,
   capabilityDoneLabel,
+  capabilityStateProposalPath,
   completeMission,
   continueMission,
   createMission,
@@ -399,7 +400,7 @@ describe("P5A CONTINUE controller", () => {
     assert.equal(state.BLOCKERS.length, 0);
   });
 
-  it("pre-approval readiness blocks a missing acceptance spec before mission persistence or approval", () => {
+  it("pre-approval readiness reports missing canonical docs when no acceptance spec can be drafted", () => {
     const root = singleCandidateRoot();
     editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
       json.specs = json.specs.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900");
@@ -407,13 +408,62 @@ describe("P5A CONTINUE controller", () => {
     const outcome = continueMission({ root });
     assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
     assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /EXECUTION_READY=NO/);
-    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /No committed acceptance spec for CAP-UX-900/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /could not safely draft an acceptance contract/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /No Design: <path>\.md source is recorded/);
     const state = new MissionStore(root, "PRJ-BUNTY").load();
     assert.equal(state.CURRENT_MISSION, null);
     assert.equal(state.PENDING_APPROVAL, null);
     assert.equal(state.NEXT_RECOMMENDED_MISSION?.CAPABILITY_ID, "CAP-UX-900");
     assert.equal(existsSync(join(root, "artifacts", "self-dev")), false);
     assert.ok(new MissionStore(root, "PRJ-BUNTY").history().some((entry) => entry.event === "EXECUTION_READINESS_BLOCKED"));
+  });
+
+  it("pre-approval readiness drafts a source-backed acceptance-spec proposal without creating a mission", () => {
+    const root = singleCandidateRoot();
+    editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+      json.specs = json.specs.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900");
+    });
+    writeFileSync(
+      join(root, "docs", "agents", "FIXTURE_ACCEPTANCE.md"),
+      [
+        "# Fixture acceptance",
+        "",
+        "Label helper returns canonical labels for UI entries before a work step is acknowledged.",
+        "Label helper reports missing labels without changing persisted mission state.",
+      ].join("\n"),
+    );
+    editJson(root, CANONICAL_REGISTRY_PATHS.capabilities, (json) => {
+      const capability = json.capabilities.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+      capability.NOTES = "Design: docs/agents/FIXTURE_ACCEPTANCE.md.";
+    });
+    const outcome = continueMission({ root });
+    assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /DRAFT acceptance-contract proposal/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /APPROVE by reviewing and committing SPEC/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /REJECT by editing the canonical design\/registry sources/);
+    const state = new MissionStore(root, "PRJ-BUNTY").load();
+    assert.equal(state.CURRENT_MISSION, null);
+    assert.equal(state.PENDING_APPROVAL, null);
+    assert.equal(state.NEXT_RECOMMENDED_MISSION?.CAPABILITY_ID, "CAP-UX-900");
+    assert.equal(existsSync(join(root, "artifacts", "self-dev")), false);
+    assert.ok(new MissionStore(root, "PRJ-BUNTY").history().some((entry) => entry.event === "ACCEPTANCE_SPEC_DRAFT_PROPOSED"));
+    const proposalPath = join(root, "artifacts", "phase5", "PRJ-BUNTY", "drafts", `${state.NEXT_RECOMMENDED_MISSION!.MISSION_ID}.acceptance-spec-proposal.json`);
+    assert.equal(existsSync(proposalPath), true);
+    const proposal = JSON.parse(readFileSync(proposalPath, "utf8"));
+    assert.equal(proposal.STATUS, "DRAFT_HUMAN_REVIEW_REQUIRED");
+    assert.equal(proposal.MODEL_CALLS, 0);
+    assert.equal(proposal.TARGET, ACCEPTANCE_SPECS_PATH);
+    assert.equal(proposal.SPEC.CAPABILITY_ID, "CAP-UX-900");
+    assert.ok(proposal.SPEC.CRITERIA.length > 0);
+    assert.ok(proposal.SPEC.CRITERIA.length <= 6);
+    const sourceText = readFileSync(join(root, "docs", "agents", "FIXTURE_ACCEPTANCE.md"), "utf8").replace(/\s+/g, " ");
+    for (const criterion of proposal.SPEC.CRITERIA) {
+      assert.equal(criterion.SOURCES.length, 1);
+      assert.equal(criterion.SOURCES[0].doc, "docs/agents/FIXTURE_ACCEPTANCE.md");
+      assert.ok(sourceText.includes(criterion.SOURCES[0].quote.replace(/\s+/g, " ")));
+    }
+    const committed = JSON.parse(readFileSync(join(root, ACCEPTANCE_SPECS_PATH), "utf8"));
+    assert.equal(committed.specs.some((item: any) => item.CAPABILITY_ID === "CAP-UX-900"), false);
   });
 
   it("pre-approval readiness fails closed on an unverifiable source quote", () => {
@@ -517,7 +567,16 @@ describe("P5A CONTINUE controller", () => {
     assert.equal(completeMission({ root }, mission.MISSION_ID, { actor: "SVC-IMPLEMENTER01", authMode: "development" }).kind, "REFUSED");
     const done = planned(completeMission({ root }, mission.MISSION_ID, HUMAN));
     assert.equal(done.STATUS, "COMPLETE");
-    assert.match(done.NEXT_ACTION, /Capability state is unchanged/);
+    assert.match(done.NEXT_ACTION, /Capability state proposal pending/);
+    const capabilityProposalPath = capabilityStateProposalPath(root, done.PROJECT_ID, done.MISSION_ID);
+    assert.equal(existsSync(capabilityProposalPath), true);
+    const capabilityProposal = JSON.parse(readFileSync(capabilityProposalPath, "utf8"));
+    assert.equal(capabilityProposal.KIND, "CAPABILITY_STATE_UPDATE_PROPOSAL");
+    assert.equal(capabilityProposal.STATUS, "DRAFT_HUMAN_REVIEW_REQUIRED");
+    assert.equal(capabilityProposal.CAPABILITY_ID, "CAP-UX-900");
+    assert.equal(capabilityProposal.MODEL_CALLS, 0);
+    assert.equal(capabilityProposal.PROPOSED.VERIFICATION_LEVEL, "IMPLEMENTED");
+    assert.ok(capabilityProposal.MISSING_FOR_PROVEN.some((item: string) => item.includes("PATCH evidence is missing")));
     const state = new MissionStore(root, "PRJ-BUNTY").load();
     assert.equal(state.CURRENT_MISSION, null);
     assert.equal(state.LAST_COMPLETED_MISSION?.MISSION_ID, mission.MISSION_ID);
