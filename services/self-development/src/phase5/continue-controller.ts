@@ -15,6 +15,7 @@ import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.j
 import { IncidentRegistry, incidentEntry, phase5Dir } from "./incident-registry.js";
 import { HARNESS_REMEDIATIONS_PATH, loadHarnessRemediations, remediationFor, reverifyRemediations, type HarnessRemediation } from "./harness-remediations.js";
 import { MAX_MISSION_ENVIRONMENT_RECOVERIES, MISSION_DEFAULTS, OPEN_MISSION_STATUSES, activeWorkIds, capabilityDoneLabel, createMission, linkWorkOrder, parentVerified, resumeAfterEnvironmentInterruption, retrySliceAfterHarnessDefect, transitionMission, validateMission, type EnvironmentRecovery, type ExecutionPath, type HarnessRetriedWork, type Mission, type MissionLevel, type MissionStatus, type ParentVerification } from "./mission-contract.js";
+import { missionCompletionAction } from "./next-action-validator.js";
 import { nextSliceAction, sliceGateIssues, sliceLabel, sliceProgress, type SliceWorkState } from "./mission-slicer.js";
 import { MissionStateError, MissionStore, type MissionState } from "./mission-store.js";
 import { writeFileAtomicSync } from "../atomic-file.js";
@@ -674,7 +675,13 @@ function syncSlices(context: ControllerContext & SliceGate, mission: Mission): {
   const action = nextSliceAction(mission, progress, parentVerified(mission));
   const current = progress.find((item) => item.status !== "ACCEPTED");
   if (!current) {
-    if (["VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(mission.STATUS)) return { mission: { ...mission, NEXT_ACTION: action }, pending: parentVerified(mission) ? undefined : { GATE: "PARENT_VERIFICATION", REF: mission.MISSION_ID, ACTION: action } };
+    if (parentVerified(mission)) {
+      const completeAction = missionCompletionAction(mission.MISSION_ID);
+      const ready = ["APPROVED", "PARTIALLY_VERIFIED"].includes(mission.STATUS) ? moveSliced(mission, "VERIFYING", completeAction) : mission;
+      const updated = stepTo(ready, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], completeAction);
+      return { mission: updated, pending: { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: completeAction } };
+    }
+    if (["VERIFYING", "REVIEW", "HUMAN_APPROVAL"].includes(mission.STATUS)) return { mission: { ...mission, NEXT_ACTION: action }, pending: { GATE: "PARENT_VERIFICATION", REF: mission.MISSION_ID, ACTION: action } };
     return { mission: moveSliced(mission, "VERIFYING", action), pending: { GATE: "PARENT_VERIFICATION", REF: mission.MISSION_ID, ACTION: action } };
   }
   if (current.status === "IN_PROGRESS") {
@@ -740,7 +747,7 @@ export function syncMission(context: ControllerContext, gate: SliceGate = {}): C
     updated = synced.mission;
     pending = synced.pending ?? pending;
   } else if (statuses.length > 0 && statuses.every((status) => status === "ACCEPTED")) {
-    updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${mission.MISSION_ID}`);
+    updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], missionCompletionAction(mission.MISSION_ID));
     pending = { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: updated.NEXT_ACTION };
   } else if (statuses.includes("PROPOSED")) {
     updated = stepTo(updated, latest.verified ? ["VERIFYING", "REVIEW"] : ["VERIFYING"], `Human work-order decision required: node scripts/self-dev.mjs decide --as USR-<REVIEWER> --roles REVIEWER --work ${latest.order.WORK_ID} --decision APPROVE|REJECT`);
@@ -862,7 +869,7 @@ export function verifyParentMission(context: ControllerContext, missionId: strin
   let updated: Mission = { ...mission, SLICE_PLAN: { ...plan, PARENT_VERIFICATION: verification } };
   let pending: MissionState["PENDING_APPROVAL"];
   if (passed) {
-    const action = `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${mission.MISSION_ID}`;
+    const action = missionCompletionAction(mission.MISSION_ID);
     updated = stepTo(updated, ["VERIFYING", "REVIEW", "HUMAN_APPROVAL"], action);
     pending = { GATE: "MISSION_COMPLETION", REF: mission.MISSION_ID, ACTION: action };
   } else {

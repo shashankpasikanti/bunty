@@ -34,6 +34,7 @@ import {
   readWorkOrderEvidence,
   recoveryFor,
   runAutopilot,
+  syncMission,
   transitionMission,
   type AttestationFact,
   type AutopilotOps,
@@ -215,6 +216,41 @@ function humanIntegratesSliceOne(root: string, integrated: Set<string>): void {
 const evidenceValue = (result: AutopilotResult, key: string) => result.evidence.find((line) => line.startsWith(`${key}: `))?.slice(key.length + 2);
 
 describe("P5 autonomous run controller (DEC-034)", () => {
+  it("0. REVIEW with a proposed work order stops at the decision gate, not completion", async () => {
+    const mission = approved({ capabilityId: "CAP-GAP-001", backlogId: "P5-006", dependencies: [], goal: "Capability registry runtime fixture", why: "Fixture for premature completion prevention." });
+    const root = missionRoot(mission);
+    const closure = await committedClosure();
+    const order = {
+      WORK_ID: "WORK-P5EREVIEW0001" as BuntyId<"WORK">,
+      GOAL: "Fixture proposed work order",
+      REQUESTER: HUMAN,
+      PROJECT_ID: mission.RUNTIME_PROJECT_ID,
+      ACCEPTANCE_CRITERIA: ["AC-01 fixture criterion"],
+      ALLOWED_SCOPE: [IMPLEMENTATION],
+      PROHIBITED_SCOPE: [],
+      RISK_LEVEL: "LOW",
+      MAX_FILES: 1,
+      MAX_REPAIR_ATTEMPTS: 1,
+      TEST_REQUIREMENTS: ["fixture"],
+      MODEL_BUDGET: { maxModelCalls: 1, maxInputTokens: 1000, maxCostUsd: 0.01 },
+      TOOL_BUDGET: { maxRuntimeMs: 1000, maxVerificationRuns: 1 },
+      REQUIRES_HUMAN_APPROVAL: true,
+      STATUS: "PROPOSED",
+      CREATED_AT: AT,
+      MISSION_ID: mission.MISSION_ID,
+    } as WorkOrder;
+    writeOrder(root, order, "PROPOSED", [["EXECUTOR_RUN", { WORK_ID: order.WORK_ID }, { runId: "RUN-P5EREVIEW0001" }], ["VERIFIED", { WORK_ID: order.WORK_ID }, {}]]);
+    assert.equal(linkMissionWork({ root }, mission.MISSION_ID, order.WORK_ID).kind, "RESUMED");
+    const review = syncMission({ root });
+    assert.ok(review.kind === "RESUMED");
+    assert.equal(review.mission.STATUS, "REVIEW");
+    const { ops, calls } = fakeOps(root, closure);
+    const result = await autopilot(root, ops);
+    assert.equal(result.gate, "WORK_ORDER_DECISION", result.messages.join("\n"));
+    assert.doesNotMatch(result.nextAction, /bunty\.mjs complete/);
+    assert.deepEqual(calls, []);
+  });
+
   it("1/3/12/20. fresh mission: slices, plans, links and runs slice 1, then stops for the human decision", async () => {
     const { mission, root, closure, refusedOrder } = await liveLikeRoot();
     const refusedFiles = [join(root, "artifacts", "self-dev", refusedOrder.WORK_ID, "work-order.json"), ledgerPath(root, refusedOrder.WORK_ID)];

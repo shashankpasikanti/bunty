@@ -31,11 +31,13 @@ import {
   emptyMissionState,
   isSupportedHumanAction,
   linkMissionWork,
+  missionCompletionAction,
   recoveryFor,
   replanEligibility,
   runAutopilot,
   supersededWorkIds,
   transitionMission,
+  validateNextAction,
   type AttestationFact,
   type AutopilotOps,
   type Mission,
@@ -66,7 +68,7 @@ const MISSION_EXITS: Readonly<Record<MissionStatus, { readonly actor: "AUTOPILOT
   CHECKPOINTED: { actor: "AUTOPILOT", commands: ["AUTOPILOT"] },
   PARTIALLY_VERIFIED: { actor: "AUTOPILOT", commands: ["AUTOPILOT", "MERGE", "CANCEL"] },
   VERIFYING: { actor: "AUTOPILOT", commands: ["AUTOPILOT", "CANCEL"] },
-  REVIEW: { actor: "HUMAN", commands: ["COMPLETE", "CANCEL"] },
+  REVIEW: { actor: "AUTOPILOT", commands: ["SYNC", "CANCEL"] },
   HUMAN_APPROVAL: { actor: "HUMAN", commands: ["COMPLETE", "CANCEL"] },
   BLOCKED: { actor: "HUMAN", commands: ["REPLAN", "VERIFY", "CANCEL"] },
   COMPLETE: { actor: "NONE", commands: [] },
@@ -133,6 +135,20 @@ describe("P5K state matrix: mission statuses (DEC-041)", () => {
       assert.doesNotMatch(source, new RegExp(`STATUS: "${status}"[^=]`), `${status} is never written directly`);
     }
     assert.equal(createMission({ projectId: "PRJ-BUNTY", runtimeProjectId: "PRJ-PHASE1000", capabilityId: "CAP-MSN-002", backlogId: "P5-008", goal: "g", why: "w", priority: "MEDIUM", risk: "MEDIUM", dependencies: [], expectedScope: [CAPABILITIES], executionPath: "SELF_DEV_ENGINE", registryHash: "a".repeat(64), createdAt: AT }).STATUS, "PLANNED", "a mission is created PLANNED, never DRAFT");
+  });
+
+  it("3b. emitted NEXT_ACTION commands are executable from their emitted state unless a prior human decision is named", () => {
+    const workId = "WORK-P5KNEXTACTION1" as BuntyId<"WORK">;
+    const mission = transitionMission(createMission({ projectId: "PRJ-BUNTY", runtimeProjectId: "PRJ-PHASE1000", capabilityId: "CAP-GAP-001", backlogId: "P5-006", goal: "Capability registry runtime fixture", why: "Fixture for NEXT_ACTION validation.", priority: "MEDIUM", risk: "LOW", dependencies: [], expectedScope: [CAPABILITIES], executionPath: "SELF_DEV_ENGINE", registryHash: sha("p5k-next-action"), createdAt: AT }), "APPROVED", { actor: HUMAN, nextAction: "x" });
+    const running = { ...mission, STATUS: "RUNNING" as const, WORK_IDS: [workId], NEXT_ACTION: "node scripts/bunty.mjs autopilot --as USR-<YOU>" };
+    const proposed = { ...running, STATUS: "REVIEW" as const, NEXT_ACTION: `Human work-order decision required: node scripts/self-dev.mjs decide --as USR-<REVIEWER> --roles REVIEWER --work ${workId} --decision APPROVE|REJECT` };
+    const blocked = { ...running, STATUS: "BLOCKED" as const, NEXT_ACTION: `Human decision: inspect the evidence (node scripts/bunty.mjs incidents list), then node scripts/bunty.mjs replan --as USR-<YOU> --mission ${mission.MISSION_ID} --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission ${mission.MISSION_ID} --reason ....` };
+    const humanApproval = { ...running, STATUS: "HUMAN_APPROVAL" as const, NEXT_ACTION: missionCompletionAction(mission.MISSION_ID) };
+    assert.equal(validateNextAction({ mission: running, nextAction: running.NEXT_ACTION, workOrderStatuses: { [workId]: "HUMAN_REVIEW_REQUIRED" } }).ok, true, "ENVIRONMENT_RESOURCE_BLOCKED recovery uses autopilot, not completion");
+    assert.equal(validateNextAction({ mission: blocked, nextAction: blocked.NEXT_ACTION, workOrderStatuses: { [workId]: "HUMAN_REVIEW_REQUIRED" } }).ok, true, "HUMAN_REVIEW_REQUIRED recovery starts with an inspectable human action");
+    assert.equal(validateNextAction({ mission: proposed, nextAction: proposed.NEXT_ACTION, workOrderStatuses: { [workId]: "PROPOSED" } }).ok, true, "PROPOSED/REVIEW emits the work-order decision gate");
+    assert.equal(validateNextAction({ mission: proposed, nextAction: missionCompletionAction(mission.MISSION_ID), workOrderStatuses: { [workId]: "PROPOSED" } }).ok, false, "REVIEW cannot emit completion");
+    assert.equal(validateNextAction({ mission: humanApproval, nextAction: humanApproval.NEXT_ACTION, workOrderStatuses: { [workId]: "ACCEPTED" } }).ok, true, "HUMAN_APPROVAL may emit completion once work is accepted");
   });
 });
 

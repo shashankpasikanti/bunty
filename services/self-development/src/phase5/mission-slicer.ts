@@ -4,6 +4,7 @@ import { maxBehaviourCriteria } from "../../../engineering-executor/src/acceptan
 import { runGit } from "../../../engineering-executor/src/workspace.js";
 import type { WorkOrder, WorkOrderSlice, WorkOrderStatus } from "../work-order.js";
 import { MAX_MISSION_SLICES, type Mission, type MissionSlice, type SlicePlan, type SupersededWork } from "./mission-contract.js";
+import { missionCompletionAction } from "./next-action-validator.js";
 
 /**
  * Bounded mission slicing (DEC-033). Deterministic and model-free: a mission whose canonical acceptance contract exceeds
@@ -178,13 +179,15 @@ export function sliceGateIssues(mission: Mission, slice: WorkOrderSlice | undefi
 }
 
 /** The single next step of a sliced mission, so nobody has to remember which slice comes next. */
-export function nextSliceAction(mission: Pick<Mission, "MISSION_ID" | "SLICE_PLAN">, progress: readonly SliceProgress[], parentPassed: boolean): string {
+export function nextSliceAction(mission: Pick<Mission, "MISSION_ID" | "SLICE_PLAN" | "STATUS">, progress: readonly SliceProgress[], parentPassed: boolean): string {
   const id = mission.MISSION_ID;
   const current = progress.find((item) => item.status !== "ACCEPTED");
   if (!current) {
     const unmerged = progress.find((item) => !item.integrated);
     if (unmerged) return `Human: merge the accepted ${unmerged.label} (${unmerged.slice.WORK_ID}) with node scripts/bunty.mjs merge --as USR-<HUMAN> --work ${unmerged.slice.WORK_ID}, then run parent verification at the new HEAD: node scripts/bunty.mjs verify --mission ${id} (the autopilot attests the new HEAD and runs it too: node scripts/bunty.mjs autopilot --as USR-<HUMAN>)`;
-    return parentPassed ? `Human completion required: node scripts/bunty.mjs complete --as USR-<HUMAN> --mission ${id}` : `All ${progress.length} slices are ACCEPTED. Run parent-level verification of the full acceptance contract: node scripts/bunty.mjs verify --mission ${id}`;
+    if (!parentPassed) return `All ${progress.length} slices are ACCEPTED. Run parent-level verification of the full acceptance contract: node scripts/bunty.mjs verify --mission ${id}`;
+    if (mission.STATUS !== "HUMAN_APPROVAL") return `Parent verification PASS is recorded for ${id}; run node scripts/bunty.mjs sync to advance ${mission.STATUS} to HUMAN_APPROVAL before completion.`;
+    return missionCompletionAction(id);
   }
   if (current.status === "READY") return `${current.label} (${current.slice.ACCEPTANCE_IDS[0]}..${current.slice.ACCEPTANCE_IDS.at(-1)}) is next: node scripts/bunty.mjs prepare --mission ${id}; review the slice draft, then node scripts/self-dev.mjs plan --as USR-<HUMAN> --input <draft>; then node scripts/bunty.mjs link --mission ${id}`;
   if (current.status === "IN_PROGRESS") return `${current.label} is in progress as ${current.slice.WORK_ID} (${current.work?.status ?? "unknown"}): node scripts/self-dev.mjs run --as USR-<HUMAN> --work ${current.slice.WORK_ID}, then the human decision, then node scripts/bunty.mjs sync`;

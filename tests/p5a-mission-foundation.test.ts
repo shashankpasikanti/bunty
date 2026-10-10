@@ -35,13 +35,16 @@ import {
   loadIncidentSeed,
   loadLessons,
   loadRoleRegistry,
+  completionCommandIssues,
   missionIdFor,
+  missionCompletionAction,
   patternsFromLessons,
   retrySafety,
   seedEntries,
   selectNextMission,
   syncMission,
   transitionMission,
+  validateNextAction,
   validateAgent,
   validateAgentRegistry,
   validateFailureRecord,
@@ -502,10 +505,14 @@ describe("P5A CONTINUE controller", () => {
     assert.equal(review.STATUS, "REVIEW");
     assert.equal(review.RUN_IDS.length, 1);
     assert.equal(completeMission({ root }, mission.MISSION_ID, HUMAN).kind, "REFUSED");
+    assert.throws(() => transitionMission(review, "COMPLETE", { actor: HUMAN.actor, workOrderStatuses: { [workId]: "PROPOSED" }, nextAction: "x" }), /cannot move from REVIEW to COMPLETE/);
+    assert.equal(validateNextAction({ mission: review, nextAction: missionCompletionAction(review.MISSION_ID), workOrderStatuses: { [workId]: "PROPOSED" } }).ok, false);
+    assert.match(completionCommandIssues(review, { [workId]: "PROPOSED" }).join(" "), /HUMAN_APPROVAL.*not ACCEPTED/);
     setWorkStatus(root, workId, "ACCEPTED");
     AuditLedger.forWorkOrder(root, workId).append("DECISION_APPROVED", { WORK_ID: workId, COMMIT_ID: "abc1234def5678" }, { acceptedBranch: `bunty/accepted/${workId}` });
     const awaiting = planned(syncMission({ root }));
     assert.equal(awaiting.STATUS, "HUMAN_APPROVAL");
+    assert.equal(validateNextAction({ mission: awaiting, nextAction: missionCompletionAction(awaiting.MISSION_ID), workOrderStatuses: { [workId]: "ACCEPTED" } }).ok, true);
     assert.equal(new MissionStore(root, "PRJ-BUNTY").load().LAST_ACCEPTED_COMMIT?.COMMIT_ID, "abc1234def5678");
     assert.equal(completeMission({ root }, mission.MISSION_ID, { actor: "SVC-IMPLEMENTER01", authMode: "development" }).kind, "REFUSED");
     const done = planned(completeMission({ root }, mission.MISSION_ID, HUMAN));

@@ -27,6 +27,7 @@ import {
   type ParentVerificationProbe,
 } from "../continue-controller.js";
 import { activeWorkIds, parentVerified, type Mission } from "../mission-contract.js";
+import { explainInvalidNextAction, missionCompletionAction } from "../next-action-validator.js";
 import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "../human-actions.js";
 import { blockedMissionAction } from "../mission-replan.js";
 import { refuseProposalAtGate, type ProposalGateResult } from "../proposal-gate.js";
@@ -310,9 +311,11 @@ class AutopilotRun {
       }
       case "CHECKPOINTED":
         return mission.SLICE_PLAN ? this.executeSliced(mission) : this.executeUnsliced(mission);
-      case "REVIEW":
       case "HUMAN_APPROVAL":
-        return this.stop("HUMAN_GATE", "MISSION_COMPLETION", say.completionGate(), say.completionGate());
+        return this.completionGate(mission);
+      case "REVIEW":
+        if (outcome.state.PENDING_APPROVAL?.GATE === "WORK_ORDER_DECISION") return this.stop("HUMAN_GATE", "WORK_ORDER_DECISION", outcome.state.PENDING_APPROVAL.ACTION, say.decisionGate());
+        return this.syncThenContinue(mission.STATUS);
       case "VERIFYING":
         return mission.SLICE_PLAN ? this.verifyParent(mission) : this.unslicedVerifying(mission, outcome.state);
       case "APPROVED":
@@ -512,6 +515,18 @@ class AutopilotRun {
     if (result.kind === "REFUSED") return this.refused(result, "SYNC");
     this.stage("SYNC", this.syncFromState(result.state));
     return result;
+  }
+
+  private completionGate(mission: Mission): Stop {
+    const statuses: Record<string, WorkOrderStatus> = {};
+    for (const workId of activeWorkIds(mission)) {
+      const state = workStateOf(this.root)(workId);
+      if (state) statuses[workId] = state.status;
+    }
+    const action = missionCompletionAction(mission.MISSION_ID);
+    const invalid = explainInvalidNextAction({ mission, nextAction: action, workOrderStatuses: statuses });
+    if (invalid) return this.stop("BLOCKED", "HUMAN_DECISION", `${invalid} Run ${humanCommand("SYNC")} to refresh the governed state before completing.`, say.humanDecision(invalid), "BLOCKED");
+    return this.stop("HUMAN_GATE", "MISSION_COMPLETION", action, action);
   }
 
   private async prepare(mission: Mission): Promise<ReturnType<typeof prepareMissionWorkOrder> | Stop> {
@@ -765,7 +780,7 @@ class AutopilotRun {
   }
 
   private async verifyParent(mission: Mission): Promise<StepResult> {
-    if (parentVerified(mission)) return this.stop("HUMAN_GATE", "MISSION_COMPLETION", say.completionGate(), say.completionGate());
+    if (parentVerified(mission)) return this.completionGate(mission);
     const integrated = await this.ops.isIntegrated();
     const progress = sliceProgress(mission.SLICE_PLAN!, workStateOf(this.root), integrated);
     const unmerged = progress.find((item) => item.status === "ACCEPTED" && !item.integrated);

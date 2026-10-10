@@ -26,15 +26,19 @@ import {
   emptyMissionState,
   linkMissionWork,
   linkWorkOrder,
+  missionCompletionAction,
+  nextSliceAction,
   planSlices,
   prepareMissionWorkOrder,
   readWorkOrderEvidence,
   sliceIdFor,
+  sliceProgress,
   sliceRunIssues,
   slicePlanIssues,
   supersessionFor,
   syncMission,
   transitionMission,
+  validateNextAction,
   validateMission,
   verifyParentMission,
   type Mission,
@@ -428,6 +432,30 @@ describe("P5 bounded mission slicer (DEC-033)", () => {
     assert.ok(completed.kind === "RESUMED");
     assert.equal(completed.mission.STATUS, "COMPLETE");
     assert.deepEqual([order1.WORK_ID, order2.WORK_ID].map((id) => (readWorkOrderEvidence(root, id) as { order: WorkOrder }).order.STATUS), ["ACCEPTED", "ACCEPTED"]);
+  });
+
+  it("10b. completion next actions are emitted only after HUMAN_APPROVAL", async () => {
+    const { root, mission, order1, order2, merged } = await sliceTwoLinked();
+    writeOrder(root, order2, "ACCEPTED", [acceptedBy(order2, C2)]);
+    const synced = syncMission({ root }, merged);
+    assert.ok(synced.kind === "RESUMED");
+    assert.equal(synced.mission.STATUS, "VERIFYING");
+    assert.equal(validateNextAction({ mission: synced.mission, nextAction: missionCompletionAction(mission.MISSION_ID), workOrderStatuses: { [order1.WORK_ID]: "ACCEPTED", [order2.WORK_ID]: "ACCEPTED" } }).ok, false);
+    assert.throws(() => transitionMission(synced.mission, "COMPLETE", { actor: HUMAN, workOrderStatuses: { [order1.WORK_ID]: "ACCEPTED", [order2.WORK_ID]: "ACCEPTED" }, nextAction: "x" }), /cannot move from VERIFYING to COMPLETE/);
+
+    const verified = verifyParentMission({ root }, mission.MISSION_ID, passingProbe());
+    assert.ok(verified.kind === "RESUMED");
+    const reviewFixture = { ...verified.mission, STATUS: "REVIEW" as const };
+    const progress = sliceProgress(reviewFixture.SLICE_PLAN!, () => ({ status: "ACCEPTED", commit: C1 }), () => true);
+    assert.doesNotMatch(nextSliceAction(reviewFixture, progress, true), /bunty\.mjs complete/);
+    assert.equal(validateNextAction({ mission: reviewFixture, nextAction: missionCompletionAction(mission.MISSION_ID), workOrderStatuses: { [order1.WORK_ID]: "ACCEPTED", [order2.WORK_ID]: "ACCEPTED" } }).ok, false);
+
+    new MissionStore(root, "PRJ-BUNTY").commit("LEGACY_REVIEW_FIXTURE", { ...loaded(root), CURRENT_MISSION: reviewFixture, PENDING_APPROVAL: null });
+    const repaired = syncMission({ root }, { isIntegrated: () => true });
+    assert.ok(repaired.kind === "RESUMED");
+    assert.equal(repaired.mission.STATUS, "HUMAN_APPROVAL");
+    assert.equal(loaded(root).PENDING_APPROVAL?.GATE, "MISSION_COMPLETION");
+    assert.match(repaired.mission.NEXT_ACTION, /bunty\.mjs complete --as USR-<YOU> --mission/);
   });
 
   it("11. the refused 10-AC work order stays a historical HUMAN_REVIEW_REQUIRED failure", async () => {
