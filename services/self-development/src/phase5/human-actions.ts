@@ -27,6 +27,7 @@ export const HUMAN_ACTIONS = {
   DECIDE: { ID: "DECIDE", CLI: "bunty", COMMAND: "decide", FLAGS: ["--as", "--decision", "--work", "--reason"], AUTHORITY: "USR" },
   MERGE: { ID: "MERGE", CLI: "bunty", COMMAND: "merge", FLAGS: ["--as", "--work"], AUTHORITY: "USR" },
   COMPLETE: { ID: "COMPLETE", CLI: "bunty", COMMAND: "complete", FLAGS: ["--as", "--mission"], AUTHORITY: "USR" },
+  CAPABILITY_STATE_APPLY: { ID: "CAPABILITY_STATE_APPLY", CLI: "bunty", COMMAND: "capability-state apply", FLAGS: ["--as", "--proposal", "--decision", "--reason"], AUTHORITY: "USR" },
   CANCEL: { ID: "CANCEL", CLI: "bunty", COMMAND: "cancel", FLAGS: ["--as", "--mission", "--reason"], AUTHORITY: "USR" },
   REPLAN: { ID: "REPLAN", CLI: "bunty", COMMAND: "replan", FLAGS: ["--as", "--mission", "--reason"], AUTHORITY: "USR" },
   INCIDENTS: { ID: "INCIDENTS", CLI: "bunty", COMMAND: "incidents list", FLAGS: [], AUTHORITY: "NONE" },
@@ -82,7 +83,7 @@ export function docsDecision(id: HumanDocsDecisionId, what: string): string {
 /** Every `node scripts/<cli>.mjs <command>` reference in a text, as [cli, command] pairs. */
 export function referencedCommands(text: string): readonly { readonly cli: HumanActionCli; readonly command: string }[] {
   const found: { cli: HumanActionCli; command: string }[] = [];
-  for (const match of text.matchAll(/node scripts\/(bunty|self-dev)\.mjs ([a-z][a-z-]*)(?: (import|continue|status|list|backfill)\b)?/g)) {
+  for (const match of text.matchAll(/node scripts\/(bunty|self-dev)\.mjs ([a-z][a-z-]*)(?: (apply|import|continue|status|list|backfill)\b)?/g)) {
     found.push({ cli: match[1] as HumanActionCli, command: match[3] ? `${match[2]} ${match[3]}` : match[2]! });
   }
   return found;

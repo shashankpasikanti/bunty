@@ -265,7 +265,7 @@ describe("DEC-037 engine: a stale PROPOSED candidate is replayed onto HEAD with 
     assert.deepEqual(related.relatedCommits, [accepted]);
   });
 
-  it("the live WORK-43ED case: HEAD moved past 10c9440 without touching the candidate files, so it is REPLAYABLE", async () => {
+  it("the historical WORK-43ED shape is replayable, while the live HEAD is classified from real overlap", async () => {
     const work43ed = (base: string) => ({ PATCH_ID: "PATCH-6794E49DF8B685F027", BASE_REVISION: base, FILES_CHANGED: [{ path: "services/self-development/src/phase5/capabilities/mission-lifecycle.ts", status: "A" }, { path: "tests/p5-mission-lifecycle.test.ts", status: "A" }] }) as unknown as ChangePackage;
     // The attestation sandbox has no BUNTY Git metadata, so the same history shape is always replayed in its own repository.
     const replica = mkdtempSync(join(tmpdir(), "bunty-p5i-work43ed-"));
@@ -297,8 +297,13 @@ describe("DEC-037 engine: a stale PROPOSED candidate is replayed onto HEAD with 
     if (live.exitCode !== 0) return;
     const head = live.stdout.trim();
     const analysis = await analyzeStaleBase({ repository: repoRoot, head, changePackage: work43ed("10c9440f474a0c0ecf1ac5626e9dd1d392020e6f"), missionRefs: ["WORK-43ED9B7229270BE4AA"] });
+    if (analysis.overlap.length > 0) {
+      assert.equal(analysis.status, "CONFLICT", analysis.reason);
+      assert.deepEqual([...analysis.overlap].sort(), ["services/self-development/src/phase5/capabilities/mission-lifecycle.ts", "tests/p5-mission-lifecycle.test.ts"]);
+      assert.match(analysis.reason, /HEAD changed candidate file/);
+      return;
+    }
     assert.equal(analysis.status, "REPLAYABLE", analysis.reason);
-    assert.deepEqual(analysis.overlap, []);
     assert.ok(analysis.changedFiles.length > 0);
   });
 

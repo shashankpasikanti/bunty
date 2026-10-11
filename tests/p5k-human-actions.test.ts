@@ -28,7 +28,7 @@ const commandKeys = (source: string): readonly string[] => {
   return block
     .split(/\r?\n/)
     .flatMap((line) => (/^[\sa-z,-]+$/.test(line) ? line.split(",") : [line]))
-    .flatMap((part) => part.trim().match(/^([a-z][a-z-]*)\s*(?::|,|$)/)?.[1] ?? []);
+    .flatMap((part) => part.trim().match(/^(?:"([a-z][a-z-]*)"|([a-z][a-z-]*))\s*(?::|,|$)/)?.slice(1, 3).filter(Boolean) ?? []);
 };
 
 /** Every source file whose strings can reach a human: the phase-5 controller, the autopilot and both CLIs. */

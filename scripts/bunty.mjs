@@ -36,6 +36,7 @@ import {
   docsDecision,
   humanCommand,
   humanMergeAcceptedWork,
+  applyCapabilityStateProposal,
   validateProposalAtHead,
   acquireProjectLease,
   breakUnverifiableLease,
@@ -79,6 +80,9 @@ function usage() {
   node scripts/bunty.mjs verify [--as USR-...] --mission MSN-...   parent-level verification of a sliced mission (DEC-033) at HEAD;
       after a FAILED parent verification, --as USR-... re-runs it at the current HEAD (DEC-041)
   node scripts/bunty.mjs complete --as USR-... --mission MSN-...   human completion (every work order ACCEPTED)
+  node scripts/bunty.mjs capability-state apply --as USR-... --proposal <path> --decision APPROVE|REJECT [--reason "..."]
+      governed human decision for a capability-state proposal; APPROVE applies the exact update only if the registry base
+      hash still matches, validates JSON, writes an audit record and changes only the target capability entry
   node scripts/bunty.mjs cancel --as USR-... --mission MSN-... [--reason "..."]   from any open status; refused while a work order runs
   node scripts/bunty.mjs replan --as USR-... --mission MSN-... --reason "..."
       re-plan a BLOCKED mission whose stopped work order recorded why it stopped (a halt, a refusal or a human REJECT) and
@@ -284,6 +288,48 @@ async function merge() {
   if (result.status === "REFUSED" || result.status === "MERGE_CONFLICT") process.exitCode = 1;
 }
 
+async function capabilityState() {
+  const [sub] = rest;
+  if (sub !== "apply") return usage();
+  // Dispatch is intentionally explicit for the DEC-041 command catalogue: sub === "apply".
+  if (!(sub === "apply")) return usage();
+  if (process.env.BUNTY_AUTH_MODE !== "development" || !/^USR-[A-Z0-9]{10,}$/.test(flags.as ?? "")) {
+    console.log("REFUSED: capability-state apply needs BUNTY_AUTH_MODE=development and a human --as USR-<ID>.");
+    process.exitCode = 1;
+    return;
+  }
+  if (!flags.proposal || !["APPROVE", "REJECT"].includes(flags.decision)) {
+    console.log("REFUSED: --proposal <path> and --decision APPROVE|REJECT are required.");
+    process.exitCode = 1;
+    return;
+  }
+  const result = applyCapabilityStateProposal({
+    root,
+    projectId: flags.project ?? "PRJ-BUNTY",
+    proposalPath: flags.proposal,
+    decision: flags.decision,
+    actor: flags.as,
+    ...(flags.reason ? { reason: flags.reason } : {}),
+    effectiveDate: new Date().toISOString().slice(0, 10),
+  });
+  if (result.status === "REFUSED") {
+    console.log(`REFUSED (${result.code}): ${result.issues.join(" ")}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (result.status === "REJECTED") {
+    console.log(`CAPABILITY_STATE: REJECTED ${result.capabilityId}`);
+    console.log(`AUDIT: ${result.auditPath}`);
+    return;
+  }
+  console.log(`CAPABILITY_STATE: APPLIED ${result.capabilityId}`);
+  console.log(`STATUS: ${result.before.STATUS} -> ${result.after.STATUS}`);
+  console.log(`VERIFICATION_LEVEL: ${result.before.VERIFICATION_LEVEL} -> ${result.after.VERIFICATION_LEVEL}`);
+  console.log(`EVIDENCE_COUNT: ${result.after.EVIDENCE.length}`);
+  console.log(`AUDIT: ${result.auditPath}`);
+  console.log("NEXT_ACTION: Run node scripts/bunty.mjs continue to select the next eligible capability.");
+}
+
 async function sweep(apply) {
   const report = await sweepWorkspace({ root, projectId: flags.project ?? "PRJ-BUNTY", apply });
   for (const item of report.items) if (item.action !== "KEPT" || flags.verbose === "true") console.log(`  ${item.action} ${item.class} ${item.kind} ${item.id} — ${item.reason}${item.detail ? ` (${item.detail})` : ""}`);
@@ -410,6 +456,7 @@ const commands = {
   verify: withLease(verify),
   link: withLease(async () => print(linkMissionWork(context, flags.mission, flags.work, { isIntegrated: await sliceIntegration(root) }))),
   complete: withLease(() => print(completeMission(context, currentMissionId(), actor()))),
+  "capability-state": withLease(capabilityState),
   cancel: withLease(() => print(cancelMission(context, flags.mission, actor(), flags.reason ?? ""))),
   replan: withLease(replan),
   incidents,

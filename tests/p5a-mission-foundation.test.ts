@@ -17,6 +17,7 @@ import {
   MissionStore,
   NEVER_DELEGATED,
   agentIdFor,
+  applyCapabilityStateProposal,
   approveMission,
   authActionsForRole,
   backfillIncidents,
@@ -36,6 +37,7 @@ import {
   loadIncidentSeed,
   loadLessons,
   loadRoleRegistry,
+  planBoundedCampaign,
   completionCommandIssues,
   missionIdFor,
   missionCompletionAction,
@@ -116,6 +118,10 @@ function singleCandidateRoot(): string {
 
 function registryHashes(root: string): string[] {
   return Object.values(CANONICAL_REGISTRY_PATHS).map((path) => sha(readFileSync(join(root, path), "utf8")));
+}
+
+function registryCapability(root: string, capabilityId: string): any {
+  return JSON.parse(readFileSync(join(root, CANONICAL_REGISTRY_PATHS.capabilities), "utf8")).capabilities.find((item: any) => item.CAPABILITY_ID === capabilityId);
 }
 
 function draft(overrides: Partial<MissionDraft> = {}): MissionDraft {
@@ -584,6 +590,61 @@ describe("P5A CONTINUE controller", () => {
     assert.deepEqual(registryHashes(root), before);
     const capability = loadCanonicalRegistries(root).capabilities.find((item) => item.CAPABILITY_ID === "CAP-UX-900")!;
     assert.deepEqual([capability.STATUS, capability.VERIFICATION_LEVEL], ["PLANNED", "NONE"]);
+  });
+
+  it("governed capability-state apply changes only the approved target entry and fails closed when stale", () => {
+    const root = singleCandidateRoot();
+    const before = registryHashes(root);
+    const mission = planned(continueMission({ root }));
+    planned(approveMission({ root }, mission.MISSION_ID, HUMAN));
+    const workId = writeWorkOrder(root, "PROPOSED");
+    planned(linkMissionWork({ root }, mission.MISSION_ID, workId));
+    setWorkStatus(root, workId, "ACCEPTED");
+    AuditLedger.forWorkOrder(root, workId).append("DECISION_APPROVED", { WORK_ID: workId, COMMIT_ID: "abc1234def5678" }, { acceptedBranch: `bunty/accepted/${workId}` });
+    planned(syncMission({ root }));
+    const done = planned(completeMission({ root }, mission.MISSION_ID, HUMAN));
+    const proposalPath = capabilityStateProposalPath(root, done.PROJECT_ID, done.MISSION_ID);
+    const rejected = applyCapabilityStateProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "REJECT", actor: HUMAN.actor, reason: "fixture rejection", effectiveDate: "2026-10-11", now: () => "2026-10-11T00:00:00.000Z" });
+    assert.equal(rejected.status, "REJECTED");
+    assert.deepEqual(registryHashes(root), before, "reject records an audit decision and changes no registry");
+
+    const applied = applyCapabilityStateProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: HUMAN.actor, effectiveDate: "2026-10-11", now: () => "2026-10-11T00:00:01.000Z" });
+    assert.equal(applied.status, "APPLIED", applied.status === "REFUSED" ? applied.issues.join(" ") : "");
+    assert.equal(applied.status === "APPLIED" && applied.capabilityId, "CAP-UX-900");
+    const changed = registryCapability(root, "CAP-UX-900");
+    assert.deepEqual([changed.STATUS, changed.VERIFICATION_LEVEL, changed.LAST_UPDATED], ["IMPLEMENTED", "IMPLEMENTED", "2026-10-11"]);
+    assert.ok(changed.EVIDENCE.includes(done.MISSION_ID));
+    const registry = JSON.parse(readFileSync(join(root, CANONICAL_REGISTRY_PATHS.capabilities), "utf8"));
+    assert.deepEqual(registry.capabilities.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900"), JSON.parse(readFileSync(join(repoRoot, CANONICAL_REGISTRY_PATHS.capabilities), "utf8")).capabilities.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900"));
+
+    const stale = applyCapabilityStateProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: HUMAN.actor, effectiveDate: "2026-10-11" });
+    assert.equal(stale.status, "REFUSED");
+    assert.equal(stale.status === "REFUSED" && stale.code, "PROPOSAL_STALE");
+    assert.equal(applyCapabilityStateProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: "SVC-IMPLEMENTER01", effectiveDate: "2026-10-11" }).status, "REFUSED");
+  });
+
+  it("bounded campaign proof stops at human gates, checkpoints progress in memory, and never selects completed capabilities again", () => {
+    const root = singleCandidateRoot();
+    editJson(root, CANONICAL_REGISTRY_PATHS.backlog, (json) => {
+      json.items.push({ ID: "P5-901", TITLE: "Second fixture helper", STATUS: "PLANNED", PRIORITY: "MEDIUM", CAPABILITY_REFS: ["CAP-UX-901"], EVIDENCE: [], NOTES: "test fixture" });
+    });
+    editJson(root, CANONICAL_REGISTRY_PATHS.capabilities, (json) => {
+      json.capabilities.push({ CAPABILITY_ID: "CAP-UX-901", NAME: "Second fixture helper", AREA: "UX", PARENT: null, STATUS: "PLANNED", VERIFICATION_LEVEL: "NONE", PRIORITY: "MEDIUM", EVIDENCE: [], DEPENDS_ON: [], BACKLOG_REFS: ["P5-901"], GAP_REFS: [], NOTES: "Design: docs/agents/FIXTURE_CAMPAIGN.md.", LAST_UPDATED: "2026-10-08" });
+    });
+    writeFileSync(join(root, "docs", "agents", "FIXTURE_CAMPAIGN.md"), "Second helper records checkpoint progress before resuming the next capability.\n");
+    editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+      json.specs = json.specs.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-901");
+    });
+    const registries = loadCanonicalRegistries(root);
+    const first = planBoundedCampaign({ root }, registries, { count: 3 });
+    assert.deepEqual([first.stop, first.missionPersisted, first.modelCalls], ["HUMAN_MISSION_DECISION", false, 0]);
+    const approved = { mission: ["CAP-UX-900", "CAP-UX-901"], workOrder: ["CAP-UX-900", "CAP-UX-901"], merge: ["CAP-UX-900", "CAP-UX-901"], capabilityState: ["CAP-UX-900", "CAP-UX-901"], acceptanceSpec: ["CAP-UX-901"] };
+    const campaign = planBoundedCampaign({ root }, registries, { count: 2, approvals: approved });
+    assert.equal(campaign.stop, "COUNT_REACHED");
+    assert.deepEqual(campaign.completed, ["CAP-UX-900", "CAP-UX-901"]);
+    assert.equal(campaign.steps.filter((item) => item.stage === "capability_state_proposal").length, 2);
+    assert.equal(campaign.steps.some((item) => item.stage === "acceptance_proposal" && item.capabilityId === "CAP-UX-901"), true);
+    assert.equal(new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION, null);
   });
 
   it("classifies a stopped work order into an incident and blocks the mission; a human may cancel it", () => {

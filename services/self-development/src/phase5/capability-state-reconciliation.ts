@@ -1,9 +1,11 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BuntyId } from "../../../../packages/contracts/src/ids.js";
 import { ledgerPath, readLedger } from "../audit-ledger.js";
 import { writeFileAtomicSync } from "../atomic-file.js";
 import type { WorkOrder } from "../work-order.js";
+import { humanCommand } from "./human-actions.js";
 import { phase5Dir } from "./incident-registry.js";
 import type { Mission } from "./mission-contract.js";
 
@@ -20,6 +22,7 @@ export interface CapabilityStateProposal {
   readonly BACKLOG_ID: string;
   readonly MISSION_ID: string;
   readonly TARGET: typeof CAPABILITY_REGISTRY_PATH;
+  readonly REGISTRY_SHA256: string;
   readonly PROPOSED: { readonly STATUS: ProposedCapabilityStatus; readonly VERIFICATION_LEVEL: ProposedVerificationLevel };
   readonly EVIDENCE: readonly string[];
   readonly MISSING_FOR_PROVEN: readonly string[];
@@ -31,6 +34,7 @@ export interface CapabilityStateProposal {
 type Entry = { readonly seq: number; readonly event: string; readonly ids: Readonly<Record<string, string | undefined>>; readonly data: unknown };
 
 const uniq = (items: readonly (string | null | undefined)[]) => [...new Set(items.filter((item): item is string => typeof item === "string" && item.trim() !== ""))];
+const sha256 = (text: string) => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 const idValues = (entries: readonly Entry[], key: string) => entries.flatMap((entry) => entry.ids[key] ?? []);
 const checkPassed = (entry: Entry | undefined, name: string) => ((entry?.data as { checks?: readonly { name?: string; status?: string }[] } | undefined)?.checks ?? []).some((check) => check.name === name && check.status === "PASS");
 const attestationId = (entry: Entry | undefined) => {
@@ -85,6 +89,7 @@ function evidenceForWork(root: string, workId: string): { readonly evidence: rea
 }
 
 export function buildCapabilityStateProposal(root: string, mission: Mission, input: { readonly completedBy: string; readonly missionCompletedSeq: number }): CapabilityStateProposal {
+  const registryText = readFileSync(join(root, CAPABILITY_REGISTRY_PATH), "utf8");
   const work = mission.WORK_IDS.map((workId) => evidenceForWork(root, workId));
   const evidence = uniq([
     ...work.flatMap((item) => item.evidence),
@@ -109,13 +114,14 @@ export function buildCapabilityStateProposal(root: string, mission: Mission, inp
     BACKLOG_ID: mission.BACKLOG_ID,
     MISSION_ID: mission.MISSION_ID,
     TARGET: CAPABILITY_REGISTRY_PATH,
+    REGISTRY_SHA256: sha256(registryText),
     PROPOSED: { STATUS: level === "PROVEN" ? "COMPLETE" : "IMPLEMENTED", VERIFICATION_LEVEL: level },
     EVIDENCE: evidence,
     MISSING_FOR_PROVEN: missing,
     NOTES: level === "PROVEN" ? `Promote ${mission.CAPABILITY_ID} to PROVEN after accepted work, full regression PASS, security PASS, end-to-end evidence and human mission completion by ${input.completedBy}.` : `Do not mark ${mission.CAPABILITY_ID} PROVEN yet; missing governed evidence is listed in MISSING_FOR_PROVEN.`,
     HUMAN_DECISION: {
-      APPROVE: `Review this proposal and update ${CAPABILITY_REGISTRY_PATH} only if the evidence is sufficient.`,
-      REJECT: "Leave the capability registry unchanged and record the missing evidence or governance decision.",
+      APPROVE: `Review this proposal, then apply it with ${humanCommand("CAPABILITY_STATE_APPLY", { as: "USR-<YOU>", proposal: "PATH", decision: "APPROVE" })}.`,
+      REJECT: `Leave the capability registry unchanged and record the decision with ${humanCommand("CAPABILITY_STATE_APPLY", { as: "USR-<YOU>", proposal: "PATH", decision: "REJECT", reason: "..." })}.`,
     },
     MODEL_CALLS: 0,
   };
@@ -127,4 +133,117 @@ export function writeCapabilityStateProposal(root: string, mission: Mission, inp
   mkdirSync(join(phase5Dir(root, mission.PROJECT_ID), "drafts"), { recursive: true });
   writeFileAtomicSync(path, `${JSON.stringify(proposal, null, 2)}\n`);
   return { path, proposal };
+}
+
+export type CapabilityStateApplyResult =
+  | { readonly status: "APPLIED"; readonly capabilityId: string; readonly registryPath: typeof CAPABILITY_REGISTRY_PATH; readonly before: { readonly STATUS: string; readonly VERIFICATION_LEVEL: string; readonly EVIDENCE: readonly string[]; readonly NOTES?: string; readonly LAST_UPDATED?: string }; readonly after: { readonly STATUS: string; readonly VERIFICATION_LEVEL: string; readonly EVIDENCE: readonly string[]; readonly NOTES: string; readonly LAST_UPDATED: string }; readonly auditPath: string }
+  | { readonly status: "REJECTED"; readonly capabilityId: string; readonly auditPath: string }
+  | { readonly status: "REFUSED"; readonly code: "PROPOSAL_INVALID" | "PROPOSAL_STALE" | "REGISTRY_UNREADABLE" | "CAPABILITY_NOT_FOUND" | "PROVEN_EVIDENCE_MISSING"; readonly issues: readonly string[] };
+
+function decisionAuditPath(root: string, projectId: BuntyId<"PRJ">): string {
+  return join(phase5Dir(root, projectId), "capability-state-decisions.jsonl");
+}
+
+function readProposal(path: string): CapabilityStateProposal {
+  return JSON.parse(readFileSync(path, "utf8")) as CapabilityStateProposal;
+}
+
+function validateProposal(proposal: CapabilityStateProposal): string[] {
+  const issues: string[] = [];
+  if (proposal.SCHEMA !== 1) issues.push("SCHEMA must be 1.");
+  if (proposal.KIND !== "CAPABILITY_STATE_UPDATE_PROPOSAL") issues.push("KIND must be CAPABILITY_STATE_UPDATE_PROPOSAL.");
+  if (proposal.STATUS !== "DRAFT_HUMAN_REVIEW_REQUIRED") issues.push("STATUS must be DRAFT_HUMAN_REVIEW_REQUIRED.");
+  if (proposal.TARGET !== CAPABILITY_REGISTRY_PATH) issues.push(`TARGET must be ${CAPABILITY_REGISTRY_PATH}.`);
+  if (!/^CAP-[A-Z0-9-]+$/.test(proposal.CAPABILITY_ID)) issues.push("CAPABILITY_ID is invalid.");
+  if (!/^MSN-[A-Z0-9]+$/.test(proposal.MISSION_ID)) issues.push("MISSION_ID is invalid.");
+  if (proposal.PROPOSED.STATUS === "COMPLETE" && proposal.PROPOSED.VERIFICATION_LEVEL !== "PROVEN") issues.push("COMPLETE requires VERIFICATION_LEVEL PROVEN.");
+  if (proposal.PROPOSED.VERIFICATION_LEVEL === "PROVEN" && proposal.MISSING_FOR_PROVEN.length > 0) issues.push(`PROVEN evidence is incomplete: ${proposal.MISSING_FOR_PROVEN.join(" ")}`);
+  if (!Array.isArray(proposal.EVIDENCE) || proposal.EVIDENCE.length === 0) issues.push("EVIDENCE must be non-empty.");
+  if (proposal.MODEL_CALLS !== 0) issues.push("MODEL_CALLS must be 0.");
+  if (!/^[0-9a-f]{64}$/.test(proposal.REGISTRY_SHA256)) issues.push("REGISTRY_SHA256 is missing or invalid.");
+  return issues;
+}
+
+function appendDecision(root: string, projectId: BuntyId<"PRJ">, record: unknown): string {
+  const auditPath = decisionAuditPath(root, projectId);
+  mkdirSync(join(phase5Dir(root, projectId)), { recursive: true });
+  appendFileSync(auditPath, `${JSON.stringify(record)}\n`);
+  return auditPath;
+}
+
+function replaceCapabilityLine(registryText: string, capabilityId: string, replacement: Record<string, unknown>): string | null {
+  const lines = registryText.split(/\r?\n/);
+  const index = lines.findIndex((line) => line.includes(`"CAPABILITY_ID": "${capabilityId}"`));
+  if (index < 0) return null;
+  if (!lines[index]!.includes("{") || !lines[index]!.includes("}")) {
+    let start = index;
+    while (start >= 0 && !lines[start]!.trimStart().startsWith("{")) start -= 1;
+    let end = index;
+    while (end < lines.length && !lines[end]!.trimStart().startsWith("}")) end += 1;
+    if (start < 0 || end >= lines.length) return null;
+    const suffix = lines[end]!.trimEnd().endsWith(",") ? "," : "";
+    const block = JSON.stringify(replacement, null, 2).split("\n").map((line) => `    ${line}`);
+    lines.splice(start, end - start + 1, `${block[0]}`, ...block.slice(1, -1), `${block.at(-1)}${suffix}`);
+    return lines.join("\n");
+  }
+  const suffix = lines[index]!.trimEnd().endsWith(",") ? "," : "";
+  lines[index] = `    ${JSON.stringify(replacement)}${suffix}`;
+  return lines.join("\n");
+}
+
+export function applyCapabilityStateProposal(input: { readonly root: string; readonly projectId: BuntyId<"PRJ">; readonly proposalPath: string; readonly decision: "APPROVE" | "REJECT"; readonly actor: string; readonly reason?: string; readonly effectiveDate: string; readonly now?: () => string }): CapabilityStateApplyResult {
+  if (!/^USR-[A-Z0-9]{10,}$/.test(input.actor)) return { status: "REFUSED", code: "PROPOSAL_INVALID", issues: ["A human USR identity is required."] };
+  let proposal: CapabilityStateProposal;
+  try {
+    proposal = readProposal(input.proposalPath);
+  } catch (error) {
+    return { status: "REFUSED", code: "PROPOSAL_INVALID", issues: [`Proposal cannot be read as JSON: ${(error as Error).message}`] };
+  }
+  const proposalIssues = validateProposal(proposal);
+  if (proposalIssues.length > 0) return { status: "REFUSED", code: proposalIssues.some((issue) => issue.includes("PROVEN evidence")) ? "PROVEN_EVIDENCE_MISSING" : "PROPOSAL_INVALID", issues: proposalIssues };
+  const at = input.now?.() ?? new Date().toISOString();
+  const audit = (record: Record<string, unknown>) => appendDecision(input.root, input.projectId, { SCHEMA: 1, KIND: "CAPABILITY_STATE_DECISION", AT: at, ACTOR: input.actor, PROPOSAL: input.proposalPath, CAPABILITY_ID: proposal.CAPABILITY_ID, DECISION: input.decision, ...record });
+  if (input.decision === "REJECT") return { status: "REJECTED", capabilityId: proposal.CAPABILITY_ID, auditPath: audit({ REASON: input.reason ?? "" }) };
+
+  const registryPath = join(input.root, CAPABILITY_REGISTRY_PATH);
+  let registryText: string;
+  try {
+    registryText = readFileSync(registryPath, "utf8");
+  } catch (error) {
+    return { status: "REFUSED", code: "REGISTRY_UNREADABLE", issues: [`Capability registry cannot be read: ${(error as Error).message}`] };
+  }
+  const currentHash = sha256(registryText);
+  if (currentHash !== proposal.REGISTRY_SHA256) return { status: "REFUSED", code: "PROPOSAL_STALE", issues: [`Registry changed since proposal: ${proposal.REGISTRY_SHA256} -> ${currentHash}.`] };
+  const registry = JSON.parse(registryText) as { capabilities?: Record<string, unknown>[] };
+  const capabilities = registry.capabilities;
+  const current = capabilities?.find((item) => item.CAPABILITY_ID === proposal.CAPABILITY_ID);
+  if (!current) return { status: "REFUSED", code: "CAPABILITY_NOT_FOUND", issues: [`${proposal.CAPABILITY_ID} is not in ${CAPABILITY_REGISTRY_PATH}.`] };
+  const before = {
+    STATUS: String(current.STATUS ?? ""),
+    VERIFICATION_LEVEL: String(current.VERIFICATION_LEVEL ?? ""),
+    EVIDENCE: Array.isArray(current.EVIDENCE) ? current.EVIDENCE.map(String) : [],
+    ...(typeof current.NOTES === "string" ? { NOTES: current.NOTES } : {}),
+    ...(typeof current.LAST_UPDATED === "string" ? { LAST_UPDATED: current.LAST_UPDATED } : {}),
+  };
+  const after = {
+    ...current,
+    STATUS: proposal.PROPOSED.STATUS,
+    VERIFICATION_LEVEL: proposal.PROPOSED.VERIFICATION_LEVEL,
+    EVIDENCE: uniq([...before.EVIDENCE, ...proposal.EVIDENCE]),
+    NOTES: proposal.NOTES,
+    LAST_UPDATED: input.effectiveDate,
+  };
+  const nextText = replaceCapabilityLine(registryText, proposal.CAPABILITY_ID, after);
+  if (nextText === null) return { status: "REFUSED", code: "CAPABILITY_NOT_FOUND", issues: [`Could not find a single-line registry entry for ${proposal.CAPABILITY_ID}.`] };
+  JSON.parse(nextText);
+  writeFileAtomicSync(registryPath, nextText.endsWith("\n") ? nextText : `${nextText}\n`);
+  const auditPath = audit({ RESULT: "APPLIED", BEFORE: before, AFTER: { STATUS: after.STATUS, VERIFICATION_LEVEL: after.VERIFICATION_LEVEL, EVIDENCE: after.EVIDENCE, NOTES: after.NOTES, LAST_UPDATED: after.LAST_UPDATED }, REGISTRY_SHA256_BEFORE: proposal.REGISTRY_SHA256, REGISTRY_SHA256_AFTER: sha256(nextText) });
+  return {
+    status: "APPLIED",
+    capabilityId: proposal.CAPABILITY_ID,
+    registryPath: CAPABILITY_REGISTRY_PATH,
+    before,
+    after: { STATUS: String(after.STATUS), VERIFICATION_LEVEL: String(after.VERIFICATION_LEVEL), EVIDENCE: after.EVIDENCE, NOTES: String(after.NOTES), LAST_UPDATED: String(after.LAST_UPDATED) },
+    auditPath,
+  };
 }

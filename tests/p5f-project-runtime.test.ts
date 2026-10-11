@@ -18,6 +18,7 @@ import {
   inspectProject,
   portabilityIssues,
   recordProjectRun,
+  selectRuntimeServices,
   type AutopilotResult,
   type BuntyProjectRecord,
 } from "../services/self-development/src/phase5/index.js";
@@ -149,6 +150,29 @@ describe("P5 project-local state, import and portfolio (DEC-034)", () => {
     assert.equal(readFileSync(join(shop, ".bunty", "CURRENT_STATE.json"), "utf8"), shopState, "continuing one project never touches another");
     assert.equal(new ProjectStateStore(shop, "PRJ-SHOP").read<{ RUNS: unknown[] }>("runHistory")!.RUNS.length, 0);
     assert.deepEqual(new PortfolioStore(root).state().PROJECTS.map((item) => item.PROJECT_ID), ["PRJ-CONNECT", "PRJ-SHOP"]);
+  });
+
+  it("selects the minimum runtime services for task class and never starts UI for backend-only work", () => {
+    const backend = selectRuntimeServices("BACKEND", { projectId: "PRJ-CONNECT", services: ["backend"], dependencies: ["backend"] });
+    assert.deepEqual([backend.status, backend.services], ["READY", ["backend"]]);
+    assert.equal(backend.services.includes("frontend"), false);
+    assert.equal(backend.services.includes("browser"), false);
+
+    assert.deepEqual(selectRuntimeServices("LIGHT", { projectId: "PRJ-CONNECT" }).services, []);
+    assert.deepEqual(selectRuntimeServices("BACKEND", { projectId: "PRJ-CONNECT", dependencies: ["backend", "database"] }).services, ["backend", "database"]);
+    assert.deepEqual(selectRuntimeServices("UI", { projectId: "PRJ-CONNECT", dependencies: ["api"] }).services, ["frontend", "backend", "browser"]);
+    assert.deepEqual(selectRuntimeServices("UNIT_TEST", { projectId: "PRJ-CONNECT", dependencies: ["backend"] }).services, ["backend", "test"]);
+    assert.deepEqual(selectRuntimeServices("E2E", { projectId: "PRJ-CONNECT", dependencies: ["database"] }).services, ["frontend", "backend", "database", "browser", "test"]);
+    assert.deepEqual(selectRuntimeServices("HEAVY_CERTIFICATION", { projectId: "PRJ-CONNECT", services: ["frontend", "backend", "docker"] }).services, ["docker", "test"]);
+    const unknown = selectRuntimeServices("BACKEND", { projectId: "PRJ-CONNECT", dependencies: ["backend", "queue" as any] });
+    assert.equal(unknown.status, "HUMAN_DECISION");
+    assert.match(unknown.issues.join(" "), /Unknown runtime dependency/);
+    assert.deepEqual(unknown.processPolicy, {
+      startOnlySelectedServices: true,
+      trackOnlyBuntyStartedProcesses: true,
+      cleanupOnlyBuntyOwnedProcesses: true,
+      neverKillUnrelatedUserProcesses: true,
+    });
   });
 
   it("20. NO_FALSE_DONE: run records never raise the verification level, and PRJ-BUNTY's committed .bunty/ is honest and portable", () => {
