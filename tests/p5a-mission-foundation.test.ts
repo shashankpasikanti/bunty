@@ -17,6 +17,7 @@ import {
   MissionStore,
   NEVER_DELEGATED,
   agentIdFor,
+  applyAcceptanceSpecProposal,
   applyCapabilityStateProposal,
   approveMission,
   authActionsForRole,
@@ -114,6 +115,31 @@ function singleCandidateRoot(): string {
     });
   });
   return root;
+}
+
+function draftableAcceptanceProposal(): { root: string; proposalPath: string; proposal: any; beforeSpecs: string } {
+  const root = singleCandidateRoot();
+  editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+    json.specs = json.specs.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900");
+  });
+  writeFileSync(
+    join(root, "docs", "agents", "FIXTURE_ACCEPTANCE.md"),
+    [
+      "# Fixture acceptance",
+      "",
+      "Label helper returns canonical labels for UI entries before a work step is acknowledged.",
+      "Label helper reports missing labels without changing persisted mission state.",
+    ].join("\n"),
+  );
+  editJson(root, CANONICAL_REGISTRY_PATHS.capabilities, (json) => {
+    const capability = json.capabilities.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+    capability.NOTES = "Design: docs/agents/FIXTURE_ACCEPTANCE.md.";
+  });
+  const outcome = continueMission({ root });
+  assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
+  const state = new MissionStore(root, "PRJ-BUNTY").load();
+  const proposalPath = join(root, "artifacts", "phase5", "PRJ-BUNTY", "drafts", `${state.NEXT_RECOMMENDED_MISSION!.MISSION_ID}.acceptance-spec-proposal.json`);
+  return { root, proposalPath, proposal: JSON.parse(readFileSync(proposalPath, "utf8")), beforeSpecs: readFileSync(join(root, ACCEPTANCE_SPECS_PATH), "utf8") };
 }
 
 function registryHashes(root: string): string[] {
@@ -445,8 +471,9 @@ describe("P5A CONTINUE controller", () => {
     const outcome = continueMission({ root });
     assert.equal(outcome.kind, "REQUIRES_REGISTRY_UPDATE");
     assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /DRAFT acceptance-contract proposal/);
-    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /APPROVE by reviewing and committing SPEC/);
-    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /REJECT by editing the canonical design\/registry sources/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /node scripts\/bunty\.mjs acceptance-spec apply/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /--decision APPROVE/);
+    assert.match(outcome.kind === "REQUIRES_REGISTRY_UPDATE" ? outcome.message : "", /--decision REJECT/);
     const state = new MissionStore(root, "PRJ-BUNTY").load();
     assert.equal(state.CURRENT_MISSION, null);
     assert.equal(state.PENDING_APPROVAL, null);
@@ -470,6 +497,45 @@ describe("P5A CONTINUE controller", () => {
     }
     const committed = JSON.parse(readFileSync(join(root, ACCEPTANCE_SPECS_PATH), "utf8"));
     assert.equal(committed.specs.some((item: any) => item.CAPABILITY_ID === "CAP-UX-900"), false);
+  });
+
+  it("governed acceptance-spec apply requires a human, applies the exact reviewed SPEC, and creates no mission before approval", () => {
+    const { root, proposalPath, proposal, beforeSpecs } = draftableAcceptanceProposal();
+    const rejected = applyAcceptanceSpecProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "REJECT", actor: HUMAN.actor, reason: "fixture rejection", now: () => "2026-10-11T00:00:00.000Z" });
+    assert.equal(rejected.status, "REJECTED");
+    assert.equal(readFileSync(join(root, ACCEPTANCE_SPECS_PATH), "utf8"), beforeSpecs, "REJECT records an audit decision and changes no acceptance spec");
+
+    assert.equal(applyAcceptanceSpecProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: "SVC-IMPLEMENTER01" }).status, "REFUSED");
+    assert.equal(new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION, null);
+
+    const applied = applyAcceptanceSpecProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: HUMAN.actor, now: () => "2026-10-11T00:00:01.000Z" });
+    assert.equal(applied.status, "APPLIED", applied.status === "REFUSED" ? applied.issues.join(" ") : "");
+    assert.equal(applied.status === "APPLIED" && applied.capabilityId, "CAP-UX-900");
+    const committed = JSON.parse(readFileSync(join(root, ACCEPTANCE_SPECS_PATH), "utf8"));
+    assert.deepEqual(committed.specs.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900"), proposal.SPEC, "APPROVE applies exactly the reviewed proposal SPEC");
+    assert.equal(new MissionStore(root, "PRJ-BUNTY").load().CURRENT_MISSION, null, "acceptance-spec approval never approves or creates the mission");
+
+    const next = continueMission({ root });
+    assert.equal(next.kind, "PLANNED");
+    assert.equal(planned(next).CAPABILITY_ID, "CAP-UX-900");
+  });
+
+  it("governed acceptance-spec apply fails closed for stale proposals and wrong capabilities", () => {
+    const stale = draftableAcceptanceProposal();
+    writeFileSync(join(stale.root, "docs", "agents", "FIXTURE_ACCEPTANCE.md"), "Label helper changed after review, so the old source quote is stale.\n");
+    const staleResult = applyAcceptanceSpecProposal({ root: stale.root, projectId: "PRJ-BUNTY", proposalPath: stale.proposalPath, decision: "APPROVE", actor: HUMAN.actor });
+    assert.equal(staleResult.status, "REFUSED");
+    assert.equal(staleResult.status === "REFUSED" && staleResult.code, "PROPOSAL_STALE");
+    assert.equal(JSON.parse(readFileSync(join(stale.root, ACCEPTANCE_SPECS_PATH), "utf8")).specs.some((item: any) => item.CAPABILITY_ID === "CAP-UX-900"), false);
+
+    const wrong = draftableAcceptanceProposal();
+    const wrongProposal = { ...wrong.proposal, SPEC: { ...wrong.proposal.SPEC, CAPABILITY_ID: "CAP-OTHER-001" } };
+    const wrongPath = join(wrong.root, "artifacts", "phase5", "PRJ-BUNTY", "drafts", "wrong-capability.acceptance-spec-proposal.json");
+    writeFileSync(wrongPath, `${JSON.stringify(wrongProposal, null, 2)}\n`);
+    const wrongResult = applyAcceptanceSpecProposal({ root: wrong.root, projectId: "PRJ-BUNTY", proposalPath: wrongPath, decision: "APPROVE", actor: HUMAN.actor });
+    assert.equal(wrongResult.status, "REFUSED");
+    assert.equal(wrongResult.status === "REFUSED" && wrongResult.code, "PROPOSAL_INVALID");
+    assert.equal(JSON.parse(readFileSync(join(wrong.root, ACCEPTANCE_SPECS_PATH), "utf8")).specs.some((item: any) => item.CAPABILITY_ID === "CAP-UX-900"), false);
   });
 
   it("pre-approval readiness fails closed on an unverifiable source quote", () => {

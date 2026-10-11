@@ -241,6 +241,97 @@
           ]
         }
       ]
+    },
+    {
+      "CAPABILITY_ID": "CAP-OPS-CHK-001",
+      "BACKLOG_ID": "P5-008",
+      "GOAL": "Implement Mission Checkpointing (CAP-OPS-CHK-001) for P5-008 using only the source-backed acceptance contract approved by a human.",
+      "DELIVERABLES": {
+        "implementation": "services/self-development/src/phase5/capabilities/mission-checkpointing.ts",
+        "test": "tests/p5-mission-checkpointing.test.ts"
+      },
+      "MAX_FILES": 2,
+      "PROHIBITED": [
+        "docs/",
+        "services/self-development/src/phase5/continue-controller.ts",
+        "services/self-development/src/phase5/mission-contract.ts",
+        "services/self-development/src/scope-authorization.ts",
+        "services/engineering-executor/"
+      ],
+      "CRITERIA": [
+        {
+          "ID": "AC-01",
+          "TOPIC": "They must replaceable unhealthy worker",
+          "CRITERION": "AC-01 They must be replaceable: an unhealthy worker is replaced without losing mission state.",
+          "TEST": "AC-01 proves they must replaceable unhealthy worker from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "They must be replaceable: an unhealthy worker is replaced without losing mission state."
+            }
+          ]
+        },
+        {
+          "ID": "AC-02",
+          "TOPIC": "Before operation claimed soak test",
+          "CRITERION": "AC-02 Before 24x7 operation is claimed, a soak test must show no lost mission state across forced worker kills, restarts and resource pressure.",
+          "TEST": "AC-02 proves before operation claimed soak test from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "Before 24x7 operation is claimed, a soak test must show no lost mission state across forced worker kills, restarts and resource pressure."
+            }
+          ]
+        },
+        {
+          "ID": "AC-03",
+          "TOPIC": "BUNTY Worker Lifecycle Operations",
+          "CRITERION": "AC-03 # BUNTY Worker Lifecycle and 24x7 Operations",
+          "TEST": "AC-03 proves bunty worker lifecycle operations from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "# BUNTY Worker Lifecycle and 24x7 Operations"
+            }
+          ]
+        },
+        {
+          "ID": "AC-04",
+          "TOPIC": "Mission state checkpoints evidence persisted",
+          "CRITERION": "AC-04 Mission state, checkpoints and evidence are persisted (queue, checkpoint store, audit ledger) before a step is acknowledged.",
+          "TEST": "AC-04 proves mission state checkpoints evidence persisted from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "Mission state, checkpoints and evidence are persisted (queue, checkpoint store, audit ledger) before a step is acknowledged."
+            }
+          ]
+        },
+        {
+          "ID": "AC-05",
+          "TOPIC": "Workers drained replaced schedule degradation",
+          "CRITERION": "AC-05 Workers are drained and replaced on a schedule or on degradation; draining finishes or checkpoints the current step first.",
+          "TEST": "AC-05 proves workers drained replaced schedule degradation from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "Workers are drained and replaced on a schedule or on degradation; draining finishes or checkpoints the current step first."
+            }
+          ]
+        },
+        {
+          "ID": "AC-06",
+          "TOPIC": "CAP-ERR-002 incidents CAP-MSN-001 CAP-MSN-002 missions",
+          "CRITERION": "AC-06 CAP-ERR-002 (incidents), CAP-MSN-001 and CAP-MSN-002 (missions), CAP-OPS-CHK-001 (checkpoints), and resource evidence for GAP-004.",
+          "TEST": "AC-06 proves cap-err-002 incidents cap-msn-001 cap-msn-002 missions from the canonical design source",
+          "SOURCES": [
+            {
+              "doc": "docs/agents/BUNTY_WORKER_LIFECYCLE.md",
+              "quote": "CAP-ERR-002 (incidents), CAP-MSN-001 and CAP-MSN-002 (missions), CAP-OPS-CHK-001 (checkpoints), and resource evidence for GAP-004."
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -15,6 +15,7 @@ export * from "./human-merge.js";
 export * from "./proposal-gate.js";
 export * from "./work-order-compiler.js";
 export * from "./acceptance-spec-readiness.js";
+export * from "./acceptance-spec-approval.js";
 export * from "./runtime-service-selection.js";
 export * from "./bounded-campaign.js";
 export * from "./mission-slicer.js";

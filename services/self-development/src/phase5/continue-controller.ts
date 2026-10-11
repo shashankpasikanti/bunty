@@ -457,8 +457,8 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
             MISSION_ID: mission.MISSION_ID,
             TARGET: ACCEPTANCE_SPECS_PATH,
             HUMAN_DECISION: {
-              APPROVE: `Review SPEC and commit it into ${ACCEPTANCE_SPECS_PATH}; BUNTY will validate the committed source quotes before creating a mission.`,
-              REJECT: "Do not commit SPEC; update the canonical design or registry source text and run continue again.",
+              APPROVE: humanCommand("ACCEPTANCE_SPEC_APPLY", { as: HUMAN_PLACEHOLDER, proposal: proposalRef, decision: "APPROVE" }),
+              REJECT: humanCommand("ACCEPTANCE_SPEC_APPLY", { as: HUMAN_PLACEHOLDER, proposal: proposalRef, decision: "REJECT", reason: "..." }),
             },
             MODEL_CALLS: proposal.modelCalls,
             SOURCES: proposal.sources,
@@ -469,7 +469,9 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
               criteria: proposal.readiness.summary,
             },
           }, null, 2)}\n`);
-          const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). No committed acceptance spec exists, so BUNTY generated a bounded DRAFT acceptance-contract proposal at ${proposalRef} with ${proposal.spec.CRITERIA.length} source-backed criteria and ${proposal.modelCalls} model calls. APPROVE by reviewing and committing SPEC into ${ACCEPTANCE_SPECS_PATH}; REJECT by editing the canonical design/registry sources instead.`;
+          const applyCommand = humanCommand("ACCEPTANCE_SPEC_APPLY", { as: HUMAN_PLACEHOLDER, proposal: proposalRef, decision: "APPROVE" });
+          const rejectCommand = humanCommand("ACCEPTANCE_SPEC_APPLY", { as: HUMAN_PLACEHOLDER, proposal: proposalRef, decision: "REJECT", reason: "..." });
+          const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). No committed acceptance spec exists, so BUNTY generated a bounded DRAFT acceptance-contract proposal at ${proposalRef} with ${proposal.spec.CRITERIA.length} source-backed criteria and ${proposal.modelCalls} model calls. APPROVE after review with ${applyCommand}; REJECT with ${rejectCommand}.`;
           const next = store.commit(
             "ACCEPTANCE_SPEC_DRAFT_PROPOSED",
             {
@@ -482,7 +484,7 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
             {},
             { registryHash: registries.hash, capabilityId: mission.CAPABILITY_ID, backlogId: mission.BACKLOG_ID, proposal: proposalRef, executionReady: false, modelCalls: proposal.modelCalls },
           );
-          return { kind: "REQUIRES_REGISTRY_UPDATE", state: next, selection, message: `${message} ${docsDecision("ACCEPTANCE_SPEC", `APPROVE by committing the proposed SPEC from ${proposalRef}, or REJECT by updating the canonical sources`)} Strategic recommendation preserved; no mission was persisted and MISSION_APPROVAL was not requested.` };
+          return { kind: "REQUIRES_REGISTRY_UPDATE", state: next, selection, message: `${message} Strategic recommendation preserved; no mission was persisted and MISSION_APPROVAL was not requested.` };
         }
         const message = `HUMAN_DOCS_DECISION: EXECUTION_READY=NO for ${mission.CAPABILITY_ID} (${mission.BACKLOG_ID}). BUNTY could not safely draft an acceptance contract from canonical sources: ${proposal.missing.join(" ")}`;
         const next = store.commit(

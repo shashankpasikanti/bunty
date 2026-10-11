@@ -28,6 +28,7 @@ export const HUMAN_ACTIONS = {
   MERGE: { ID: "MERGE", CLI: "bunty", COMMAND: "merge", FLAGS: ["--as", "--work"], AUTHORITY: "USR" },
   COMPLETE: { ID: "COMPLETE", CLI: "bunty", COMMAND: "complete", FLAGS: ["--as", "--mission"], AUTHORITY: "USR" },
   CAPABILITY_STATE_APPLY: { ID: "CAPABILITY_STATE_APPLY", CLI: "bunty", COMMAND: "capability-state apply", FLAGS: ["--as", "--proposal", "--decision", "--reason"], AUTHORITY: "USR" },
+  ACCEPTANCE_SPEC_APPLY: { ID: "ACCEPTANCE_SPEC_APPLY", CLI: "bunty", COMMAND: "acceptance-spec apply", FLAGS: ["--as", "--proposal", "--decision", "--reason"], AUTHORITY: "USR" },
   CANCEL: { ID: "CANCEL", CLI: "bunty", COMMAND: "cancel", FLAGS: ["--as", "--mission", "--reason"], AUTHORITY: "USR" },
   REPLAN: { ID: "REPLAN", CLI: "bunty", COMMAND: "replan", FLAGS: ["--as", "--mission", "--reason"], AUTHORITY: "USR" },
   INCIDENTS: { ID: "INCIDENTS", CLI: "bunty", COMMAND: "incidents list", FLAGS: [], AUTHORITY: "NONE" },

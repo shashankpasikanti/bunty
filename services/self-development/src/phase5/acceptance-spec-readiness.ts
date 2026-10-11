@@ -202,6 +202,10 @@ function readinessForSpec(root: string, mission: Mission, registries: RegistryLi
   return { ready: missing.length === 0, missing, spec, criteria, summary, implementation, test, prohibited, specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex") };
 }
 
+export function acceptanceReadinessForSpec(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions, spec: AcceptanceSpec, baseMissing: readonly string[] = []): AcceptanceReadiness {
+  return readinessForSpec(root, mission, registries, options, spec, baseMissing);
+}
+
 export function acceptanceReadiness(root: string, mission: Mission, registries: RegistryLike, options: AcceptanceReadinessOptions): AcceptanceReadiness {
   const missing: string[] = [];
   const capability = registries.capabilities.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
