@@ -14,7 +14,7 @@ import type { BaselineAttestation } from "../services/self-development/src/basel
 import type { ChangePackage } from "../services/self-development/src/change-package.js";
 import type { ChangeReview } from "../services/self-development/src/change-review.js";
 import { draftFromInput, type SelfDevInput } from "../services/self-development/src/cli-input.js";
-import { MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters } from "../services/self-development/src/environment-recovery.js";
+import { environmentRecoveryCountFor, MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters } from "../services/self-development/src/environment-recovery.js";
 import { HEARTBEAT_GAP_LIMIT_MS, detectHistoricalSuspension, detectProcessInterruption, detectSuspension, startHeartbeat, suspendGraceMs } from "../services/self-development/src/host-suspend.js";
 import { runWorkOrder } from "../services/self-development/src/orchestrator.js";
 import { protectedDependencyClosure, protectedMatch } from "../services/self-development/src/protected-boundary.js";
@@ -39,6 +39,7 @@ import {
   pendingEnvironmentRecovery,
   recoveryFor,
   reverifyRemediations,
+  remediationEvidenceIssues,
   runAutopilot,
   transitionMission,
   validateMission,
@@ -454,6 +455,26 @@ const historicalLedger = (workId: string): LedgerEvent[] => {
   ];
 };
 
+/** The live WORK-F31C shape: preserved patch, then npm SIGTERM in typecheck/build was recorded as a harness failure. */
+const sigtermHarnessLedger = (workId: string): LedgerEvent[] => {
+  const patch = { PATCH_ID: patchIdFor(workId), WORK_ID: workId, BASE_REVISION: HEAD, BRANCH: `bunty/${workId}`, FILES_CHANGED: [], patchSha256: sha(`patch:${workId}`) };
+  return [
+    ["EXECUTOR_RUN", { WORK_ID: workId }, { runId: "RUN-P5HSIGTERM0001", attempt: 1, executorOutcome: "VERIFIED", budget: { retries: 0 } }],
+    ["PATCH_CREATED", { WORK_ID: workId, PATCH_ID: patch.PATCH_ID }, patch],
+    ["CANDIDATE_PRESERVED", { WORK_ID: workId, PATCH_ID: patch.PATCH_ID }, { PATCH_ID: patch.PATCH_ID, patchSha256: patch.patchSha256, runId: "RUN-P5HSIGTERM0001", newPatch: false, modelCalls: 0 }],
+    ["VERIFIED", { WORK_ID: workId, PATCH_ID: patch.PATCH_ID }, { TEST_RUN_ID: "TRUN-P5HSIGTERM001", PATCH_ID: patch.PATCH_ID, checks: [
+      { name: "TYPECHECK", command: "npm run typecheck", status: "FAIL", exitCode: 1, timedOut: false, durationMs: 30_459, detail: "> bunty-phase-1@0.1.0 typecheck\n> tsc --noEmit\n\nnpm error command failed\nnpm error signal SIGTERM\nnpm error command sh -c tsc --noEmit" },
+      { name: "FULL_REGRESSION", command: "npm run build then 53 shard(s)", status: "FAIL", exitCode: 1, timedOut: false, durationMs: 7_786, tests: 0, pass: 0, fail: 0, failingTests: [], detail: "npm run build failed (exit 1); 0 of 53 shards ran; 0 tests in total, attested 662" },
+      { name: "SECURITY", status: "PASS", exitCode: 0, timedOut: false, durationMs: 15_164, detail: "passed" },
+      { name: "NAMED_TESTS", status: "PASS", exitCode: 0, timedOut: false, durationMs: 2_155, detail: "passed" },
+    ] }],
+    ["REVIEWED", { WORK_ID: workId }, { verdict: "CHANGES_REQUIRED" }],
+    ["REPAIR_REFUSED", { WORK_ID: workId }, { rule: "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE", disposition: "HARNESS_RECOVERY", code: "REGRESSION_HARNESS_FAILURE", modelCalls: 0 }],
+    ["HALTED", { WORK_ID: workId }, { reason: "NO_MODEL_CALL_WITHOUT_REPAIR_EVIDENCE", disposition: "HARNESS_RECOVERY", code: "REGRESSION_HARNESS_FAILURE" }],
+    ["USAGE_RECORDED", { WORK_ID: workId }, { modelCalls: 0, costUsd: 0, status: "HUMAN_REVIEW_REQUIRED" }],
+  ];
+};
+
 /** A DEC-036 engine stop: the engine itself recorded the interruption. */
 const engineInterruptedLedger = (workId: string): LedgerEvent[] => [
   ...historicalLedger(workId).slice(0, 4),
@@ -663,10 +684,38 @@ describe("DEC-036 autopilot: environment recovery keeps the work order and the p
     assert.ok("reason" in refused && /security event/.test(refused.reason));
   });
 
+  it("a registered SIGTERM harness remediation reuses the preserved patch with 0 model calls", () => {
+    const workId = "WORK-P5HSIGTERM0001";
+    const entries = sigtermHarnessLedger(workId).map(([event, , data]) => ({ event, data }));
+    const remediation: HarnessRemediation = { REMEDIATION_ID: "REM-HARNESS-904", DECISION: "DEC-036", CODE: "REGRESSION_HARNESS_FAILURE", ACTION: "REVERIFY_PRESERVED_CANDIDATE", WORK_IDS: [workId], PATCH_ID: patchIdFor(workId), REQUIRES_HARNESS_VERSION: EXECUTOR_RETRY_GATE_VERSION, SUMMARY: "fixture" };
+    assert.ok("reason" in preservedCandidateFor({ workId, status: "HUMAN_REVIEW_REQUIRED", entries, remediations: [], commandTimeoutMs: TIMEOUT }), "unresolved harness failure stays blocked");
+    const ok = preservedCandidateFor({ workId, status: "HUMAN_REVIEW_REQUIRED", entries, remediations: [remediation], commandTimeoutMs: TIMEOUT });
+    assert.ok(!("reason" in ok), JSON.stringify(ok));
+    assert.deepEqual([ok.changePackage.WORK_ID, ok.changePackage.PATCH_ID, ok.code, ok.remediationId, ok.interruption?.CODE], [workId, patchIdFor(workId), "REGRESSION_HARNESS_FAILURE", "REM-HARNESS-904", "VERIFICATION_INTERRUPTED"]);
+    assert.equal(workOrderCounters(entries).MODEL_CALLS, 0);
+    const recoveredTwiceForAnotherSignature = [
+      ...entries,
+      { event: "ENVIRONMENT_RECOVERY_STARTED", data: { code: "VERIFICATION_NOT_RUN" } },
+      { event: "VERIFIED", data: { PATCH_ID: patchIdFor(workId) } },
+      { event: "ENVIRONMENT_RECOVERY_STARTED", data: { code: "VERIFICATION_NOT_RUN" } },
+      { event: "VERIFIED", data: { PATCH_ID: patchIdFor(workId) } },
+    ];
+    assert.equal(workOrderCounters(recoveredTwiceForAnotherSignature).ENVIRONMENT_RECOVERY_COUNT, 2);
+    assert.equal(environmentRecoveryCountFor(recoveredTwiceForAnotherSignature, "REGRESSION_HARNESS_FAILURE", remediation.REMEDIATION_ID), 0, "anti-thrashing is per proven recovery signature");
+    const wrong = preservedCandidateFor({ workId, status: "HUMAN_REVIEW_REQUIRED", entries, remediations: [{ ...remediation, PATCH_ID: "PATCH-P5HWRONGPATCH1" }], commandTimeoutMs: TIMEOUT });
+    assert.ok("reason" in wrong && /not PATCH/.test(wrong.reason));
+  });
+
   it("the live registry names WORK-43ED and its preserved patch; the registry and the p5h tests are protected", () => {
     const live = loadHarnessRemediations(repoRoot).find((item) => item.REMEDIATION_ID === "REM-HARNESS-002")!;
     assert.deepEqual([live.ACTION, live.CODE, live.WORK_IDS, live.PATCH_ID, live.PRIOR_INCIDENT_ID, live.DECISION], ["REVERIFY_PRESERVED_CANDIDATE", "HOST_SUSPENDED", ["WORK-43ED9B7229270BE4AA"], "PATCH-5BD56EC577745C64E4", "INC-50159637E9F6ACEFD7", "DEC-036"]);
     assert.equal(live.REQUIRES_HARNESS_VERSION, EXECUTOR_RETRY_GATE_VERSION);
+    const sigterm = loadHarnessRemediations(repoRoot).find((item) => item.REMEDIATION_ID === "REM-HARNESS-003")!;
+    assert.deepEqual([sigterm.ACTION, sigterm.CODE, sigterm.WORK_IDS, sigterm.PATCH_ID, sigterm.PRIOR_INCIDENT_ID, sigterm.REMEDIATION_COMMIT, sigterm.BASELINE_ATTESTATION_ID], ["REVERIFY_PRESERVED_CANDIDATE", "REGRESSION_HARNESS_FAILURE", ["WORK-F31C7606845F02AD72"], "PATCH-538D18F55F17E8CFEB", "INC-FB557B5F1BB9693473", "5221ebf5b00f67e6ceb6fc0f51c9b9aa2f861b6a", "ATTEST-5221EBF5B00F-432B8D24"]);
+    assert.deepEqual(remediationEvidenceIssues(repoRoot, sigterm), []);
+    assert.ok(reverifyRemediations(loadHarnessRemediations(repoRoot), repoRoot).some((item) => item.REMEDIATION_ID === "REM-HARNESS-003"));
+    assert.equal(reverifyRemediations([{ ...sigterm, BASELINE_ATTESTATION_ID: "ATTEST-5221EBF5B00F-DEADBEEF" }], repoRoot).length, 0, "mismatched attestation evidence fails closed");
+    assert.equal(reverifyRemediations([{ ...sigterm, REMEDIATION_COMMIT: "0".repeat(40) }], repoRoot).length, 0, "stale or missing remediation commit fails closed");
     assert.ok(protectedMatch("tests/p5h-environment-recovery.test.ts"));
     assert.ok(protectedMatch("docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json"));
     const attempts = recordAttempt(createAttemptLedger(fixtureOrder(), { repairs: 1, modelCalls: 2 }), { executorOutcome: "PARTIAL", changedLines: "", failureSignatures: [], rootCause: "fixture", boundaryDenied: false, modelCalls: 0 });

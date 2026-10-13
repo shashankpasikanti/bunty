@@ -288,6 +288,7 @@ describe("DEC-035 retry accounting and limits", () => {
     assert.deepEqual(registry.map((item) => [item.REMEDIATION_ID, item.CODE, item.WORK_IDS]), [
       ["REM-HARNESS-001", "MODEL_OUTPUT_EXHAUSTED_WITHOUT_CANDIDATE", ["WORK-7B438BEC206BE7AF0F"]],
       ["REM-HARNESS-002", "HOST_SUSPENDED", ["WORK-43ED9B7229270BE4AA"]],
+      ["REM-HARNESS-003", "REGRESSION_HARNESS_FAILURE", ["WORK-F31C7606845F02AD72"]],
     ]);
   });
 });

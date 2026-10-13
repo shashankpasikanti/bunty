@@ -1,6 +1,6 @@
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { ChangePackage } from "./change-package.js";
-import { detectHistoricalSuspension, type InterruptionEvidence } from "./host-suspend.js";
+import { detectHistoricalProcessInterruption, detectHistoricalSuspension, type InterruptionEvidence } from "./host-suspend.js";
 import { isEnvironmentInterruption } from "./phase5/error-intelligence.js";
 import type { HarnessRemediation } from "./phase5/harness-remediations.js";
 import { MAX_MISSION_ENVIRONMENT_RECOVERIES } from "./phase5/mission-limits.js";
@@ -60,6 +60,23 @@ export function workOrderCounters(entries: readonly Entry[]): WorkOrderCounters 
       entries.filter((entry) => entry.event === "USAGE_RECORDED").reduce((sum, entry) => sum + ((entry.data as { modelCalls?: number }).modelCalls ?? 0), 0) +
       entries.filter((entry) => entry.event === "RUN_INTERRUPTED").reduce((sum, entry) => sum + ((entry.data as { executorModelCalls?: number }).executorModelCalls ?? 0), 0),
   };
+}
+
+export function environmentRecoveryCountFor(entries: readonly Entry[], code: string, remediationId?: string): number {
+  let count = 0;
+  let open = false;
+  for (const entry of entries) {
+    if (entry.event === "ENVIRONMENT_RECOVERY_STARTED") {
+      const data = entry.data as { code?: string; remediationId?: string | null };
+      open = data.code === code && (data.remediationId ?? null) === (remediationId ?? null);
+      continue;
+    }
+    if (entry.event === "VERIFIED" && open) {
+      count += 1;
+      open = false;
+    }
+  }
+  return count;
 }
 
 /** The engine's own environment halt (DEC-036 and later), or its repeated-interruption and verification-run limits. */
@@ -139,7 +156,7 @@ export function preservedCandidateFor(input: { readonly workId: string; readonly
   if (!remediation) return { reason: `${workId} did not stop on an environment interruption, and no registered remediation names it.` };
   if (remediation.PATCH_ID !== changePackage.PATCH_ID) return { reason: `${remediation.REMEDIATION_ID} names ${remediation.PATCH_ID ?? "no patch"}, not ${changePackage.PATCH_ID}.` };
   if (lastVerified?.PATCH_ID !== changePackage.PATCH_ID) return { reason: `${workId} has no verification record for ${changePackage.PATCH_ID}.` };
-  const interruption = detectHistoricalSuspension(lastVerified, input.commandTimeoutMs);
-  if (!interruption) return { reason: `${remediation.REMEDIATION_ID} is registered, but the ledger of ${workId} does not prove a host suspend.` };
+  const interruption = detectHistoricalSuspension(lastVerified, input.commandTimeoutMs) ?? detectHistoricalProcessInterruption(lastVerified, input.commandTimeoutMs);
+  if (!interruption) return { reason: `${remediation.REMEDIATION_ID} is registered, but the ledger of ${workId} does not prove an interrupted verification.` };
   return { ...base, code: remediation.CODE, interruption, remediationId: remediation.REMEDIATION_ID, ...(remediation.PRIOR_INCIDENT_ID ? { priorIncidentId: remediation.PRIOR_INCIDENT_ID } : {}) };
 }

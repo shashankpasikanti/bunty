@@ -328,8 +328,10 @@ function environmentRecoveryIssues(mission: Mission): string[] {
     if (!idOf(item.INCIDENT_ID, "INC") || !idOf(item.RECOVERED_BY, "USR") || (item.PRIOR_INCIDENT_ID !== undefined && !idOf(item.PRIOR_INCIDENT_ID, "INC"))) issues.push(`Environment recovery of ${item.WORK_ID} needs its incident and the human who decided it.`);
     if (item.REMEDIATION_ID !== undefined && !/^REM-HARNESS-\d{3}$/.test(item.REMEDIATION_ID)) issues.push(`Environment recovery of ${item.WORK_ID} names a malformed remediation.`);
   }
-  for (const workId of new Set(recoveries.map((item) => item.WORK_ID))) {
-    if (recoveries.filter((item) => item.WORK_ID === workId).length > MAX_MISSION_ENVIRONMENT_RECOVERIES) issues.push(`${workId} exceeds ${MAX_MISSION_ENVIRONMENT_RECOVERIES} environment recoveries; a human decides.`);
+  const recoveryKey = (item: EnvironmentRecovery) => `${item.WORK_ID}:${item.REMEDIATION_ID ?? item.CODE}`;
+  for (const key of new Set(recoveries.map(recoveryKey))) {
+    const matching = recoveries.filter((item) => recoveryKey(item) === key);
+    if (matching.length > MAX_MISSION_ENVIRONMENT_RECOVERIES) issues.push(`${matching[0]!.WORK_ID} exceeds ${MAX_MISSION_ENVIRONMENT_RECOVERIES} environment recoveries for ${matching[0]!.REMEDIATION_ID ?? matching[0]!.CODE}; a human decides.`);
   }
   return issues;
 }
@@ -548,8 +550,8 @@ export function resumeAfterEnvironmentInterruption(mission: Mission, recovery: E
   if (!idOf(context.actor, "USR") || recovery.RECOVERED_BY !== context.actor) throw new Error("An environment recovery requires the deciding human USR identity.");
   if (!idOf(mission.APPROVED_BY, "USR") || mission.SCOPE_HASH === undefined || mission.SCOPE_HASH !== scopeHash(mission.EXPECTED_SCOPE)) throw new Error(`Mission ${mission.MISSION_ID} lost its human approval or its scope changed; it cannot keep its approval (node scripts/bunty.mjs cancel).`);
   if (!activeWorkIds(mission).includes(recovery.WORK_ID)) throw new Error(`${recovery.WORK_ID} is not an active work order of ${mission.MISSION_ID}.`);
-  const previous = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === recovery.WORK_ID).length;
-  if (previous >= MAX_MISSION_ENVIRONMENT_RECOVERIES) throw new Error(`${recovery.WORK_ID} already used ${previous} environment recoveries; a human decides.`);
+  const previous = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === recovery.WORK_ID && item.CODE === recovery.CODE && (item.REMEDIATION_ID ?? null) === (recovery.REMEDIATION_ID ?? null)).length;
+  if (previous >= MAX_MISSION_ENVIRONMENT_RECOVERIES) throw new Error(`${recovery.WORK_ID} already used ${previous} environment recoveries for ${recovery.REMEDIATION_ID ?? recovery.CODE}; a human decides.`);
   return {
     ...mission,
     STATUS: mission.SLICE_PLAN !== undefined && context.anySliceAccepted ? "PARTIALLY_VERIFIED" : "RUNNING",

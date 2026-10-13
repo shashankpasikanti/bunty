@@ -8,7 +8,7 @@ import { scopeViolation } from "../protected-boundary.js";
 import { PHASE5_SCOPE_POLICY, phase5ScopeEligibility } from "../scope-authorization.js";
 import { acceptanceIdTokens } from "../test-identity.js";
 import type { WorkOrder } from "../work-order.js";
-import { environmentHaltCode, preservedCandidateFor, workOrderCounters } from "../environment-recovery.js";
+import { environmentHaltCode, environmentRecoveryCountFor, preservedCandidateFor, workOrderCounters } from "../environment-recovery.js";
 import { activeRunHolder, governedWorkOrder } from "../run-state.js";
 import { buildFailureRecord, isProjectId, type FailureRecord } from "./error-intelligence.js";
 import { HUMAN_PLACEHOLDER, docsDecision, humanCommand } from "./human-actions.js";
@@ -1119,14 +1119,15 @@ export function environmentRecoveryEligibility(root: string, mission: Mission): 
   if (!project) return { reason: `${evidence.order.PROJECT_ID} is not a registered engineering project.` };
   let remediations: readonly HarnessRemediation[];
   try {
-    remediations = reverifyRemediations(loadHarnessRemediations(root));
+    remediations = reverifyRemediations(loadHarnessRemediations(root), root);
   } catch (error) {
     return { reason: (error as Error).message };
   }
   const entries = readLedger(ledgerPath(root, workId));
   const candidate = preservedCandidateFor({ workId, status: evidence.order.STATUS, entries, remediations, commandTimeoutMs: project.profile.commandTimeoutMs });
   if ("reason" in candidate) return candidate;
-  const used = Math.max((mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === workId).length, workOrderCounters(entries).ENVIRONMENT_RECOVERY_COUNT);
+  const sameRecovery = (mission.ENVIRONMENT_RECOVERIES ?? []).filter((item) => item.WORK_ID === workId && item.CODE === candidate.code && (item.REMEDIATION_ID ?? null) === (candidate.remediationId ?? null)).length;
+  const used = Math.max(sameRecovery, environmentRecoveryCountFor(entries, candidate.code, candidate.remediationId));
   if (used >= MAX_MISSION_ENVIRONMENT_RECOVERIES) return { reason: `${workId} already used ${used} of ${MAX_MISSION_ENVIRONMENT_RECOVERIES} environment recoveries; a human decides.`, exhausted: true };
   const priorIncidentId = (candidate.priorIncidentId as BuntyId<"INC"> | undefined) ?? mission.INCIDENT_IDS.at(-1) ?? null;
   return {

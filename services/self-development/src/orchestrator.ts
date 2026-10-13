@@ -27,7 +27,7 @@ import { assessNextAttempt, changedLinesOf, createAttemptLedger, executorBudgetF
 import { classifyNoCandidate, classifyPathRejection, classifyReviewedCandidate, repairEvidenceIssues, type AttemptClassification, type AttemptDisposition } from "./repair-gate.js";
 import { decideChangePackage, implementerPrincipal, type ApprovalRecord } from "./approval-gate.js";
 import { AuditLedger, readLedger } from "./audit-ledger.js";
-import { MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters, type PreservedCandidate } from "./environment-recovery.js";
+import { environmentRecoveryCountFor, MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters, type PreservedCandidate } from "./environment-recovery.js";
 import { loadHarnessRemediations, reverifyRemediations, type HarnessRemediation } from "./phase5/harness-remediations.js";
 import { buildChangePackage, verifyPatchIntegrity, type ChangePackage } from "./change-package.js";
 import { reviewChange, type ChangeReview } from "./change-review.js";
@@ -179,7 +179,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
   if (options.reverify) {
     let remediations: readonly HarnessRemediation[];
     try {
-      remediations = reverifyRemediations(loadHarnessRemediations(root));
+      remediations = reverifyRemediations(loadHarnessRemediations(root), root);
     } catch (error) {
       ledger.append("REVERIFY_REFUSED", { WORK_ID: order.WORK_ID }, { reason: `remediation registry unreadable: ${(error as Error).message}`, modelCalls: 0 });
       return finish({ stopReason: `REVERIFY_REFUSED: remediation registry unreadable` });
@@ -189,9 +189,10 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       ledger.append("REVERIFY_REFUSED", { WORK_ID: order.WORK_ID }, { reason: found.reason, modelCalls: 0 });
       return finish({ stopReason: `REVERIFY_REFUSED: ${found.reason}` });
     }
+    const sameRecoveryCount = environmentRecoveryCountFor(readLedger(ledger.path), found.code, found.remediationId);
     const limit =
-      counters.ENVIRONMENT_RECOVERY_COUNT >= MAX_ENVIRONMENT_RECOVERIES
-        ? { code: "ENVIRONMENT_RECOVERY_EXHAUSTED", reason: `ENVIRONMENT_RECOVERY_EXHAUSTED: ${counters.ENVIRONMENT_RECOVERY_COUNT} of ${MAX_ENVIRONMENT_RECOVERIES} environment recoveries used` }
+      sameRecoveryCount >= MAX_ENVIRONMENT_RECOVERIES
+        ? { code: "ENVIRONMENT_RECOVERY_EXHAUSTED", reason: `ENVIRONMENT_RECOVERY_EXHAUSTED: ${sameRecoveryCount} of ${MAX_ENVIRONMENT_RECOVERIES} environment recoveries used for ${found.remediationId ?? found.code}` }
         : counters.VERIFICATION_RUN_COUNT >= order.TOOL_BUDGET.maxVerificationRuns
           ? { code: "VERIFICATION_RUN_LIMIT", reason: `VERIFICATION_RUN_LIMIT: ${counters.VERIFICATION_RUN_COUNT} of ${order.TOOL_BUDGET.maxVerificationRuns} verification runs used` }
           : undefined;

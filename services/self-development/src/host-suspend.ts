@@ -114,6 +114,7 @@ export const NO_HEARTBEAT: Heartbeat = { maxGapSince: () => 0, stop: () => undef
 
 interface RecordedCheck {
   readonly name?: string;
+  readonly command?: string;
   readonly status?: string;
   readonly exitCode?: number | null;
   readonly timedOut?: boolean;
@@ -142,4 +143,22 @@ export function detectHistoricalSuspension(verification: { readonly checks?: rea
     overshootMs: durationMs - commandTimeoutMs,
     detail: `host suspended: ${stalled.name ?? "a check"} ran ${durationMs} ms wall-clock against at most a ${commandTimeoutMs} ms command timeout; ${neverRan.map((check) => check.name ?? "a check").join(", ")} never executed`,
   };
+}
+
+/** Historical ledger shape for npm/Docker signal stops recorded before signal-aware verification accounting. */
+export function detectHistoricalProcessInterruption(verification: { readonly checks?: readonly RecordedCheck[] } | undefined, commandTimeoutMs: number): InterruptionEvidence | null {
+  for (const check of verification?.checks ?? []) {
+    if (typeof check.durationMs !== "number") continue;
+    const command = check.command ?? check.name;
+    const interrupted = detectProcessInterruption({
+      ...(command ? { command } : {}),
+      timeoutMs: commandTimeoutMs,
+      durationMs: check.durationMs,
+      exitCode: check.exitCode ?? null,
+      timedOut: check.timedOut === true,
+      ...(check.detail ? { stderr: check.detail } : {}),
+    });
+    if (interrupted) return interrupted;
+  }
+  return null;
 }

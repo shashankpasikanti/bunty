@@ -20,6 +20,20 @@
       "PRIOR_INCIDENT_ID": "INC-50159637E9F6ACEFD7",
       "REQUIRES_HARNESS_VERSION": 3,
       "SUMMARY": "The host suspended (Windows sleep) while TRUN-4DBC99DCA95D3F4DC2 verified PATCH-5BD56EC577745C64E4 of WORK-43ED9B7229270BE4AA. The frozen full-regression shard was recorded as a timed-out failure, SECURITY and NAMED_TESTS never started but were recorded as FAIL (runtime exhausted), and the gate classified that as POLICY_BLOCK / SECURITY_CHECK_FAILED. Executor retry-gate version 3 records unexecuted checks as NOT_RUN or INTERRUPTED, detects host suspend from timer overshoot and heartbeat gaps, classifies it as ENVIRONMENT_RECOVERY, and re-verifies the same preserved candidate with no model call."
+    },
+    {
+      "REMEDIATION_ID": "REM-HARNESS-003",
+      "DECISION": "DEC-036",
+      "CODE": "REGRESSION_HARNESS_FAILURE",
+      "ACTION": "REVERIFY_PRESERVED_CANDIDATE",
+      "WORK_IDS": ["WORK-F31C7606845F02AD72"],
+      "PATCH_ID": "PATCH-538D18F55F17E8CFEB",
+      "PRIOR_INCIDENT_ID": "INC-FB557B5F1BB9693473",
+      "REMEDIATION_COMMIT": "5221ebf5b00f67e6ceb6fc0f51c9b9aa2f861b6a",
+      "BASELINE_ATTESTATION_ID": "ATTEST-5221EBF5B00F-432B8D24",
+      "BASELINE_ATTESTATION_PROJECT": "PRJ-PHASE1000",
+      "REQUIRES_HARNESS_VERSION": 3,
+      "SUMMARY": "WORK-F31C7606845F02AD72 preserved PATCH-538D18F55F17E8CFEB, but its Docker verification was capped at 2g and npm reported SIGTERM from typecheck/build without TypeScript or test failure evidence. The harness classified that deterministic sandbox interruption as REGRESSION_HARNESS_FAILURE. Commit 5221ebf5b00f67e6ceb6fc0f51c9b9aa2f861b6a raises the PRJ-PHASE1000 Docker verification profile to 4g, records npm SIGTERM without compiler/test evidence as VERIFICATION_INTERRUPTED, stops later verification stages after an interruption, preserves timeout accounting, and is baseline-attested by ATTEST-5221EBF5B00F-432B8D24. The same preserved patch may be re-verified with no model call; the historical incident remains unchanged."
     }
   ]
 }
