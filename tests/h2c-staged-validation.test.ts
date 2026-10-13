@@ -165,6 +165,9 @@ describe("h2c REM-005 resource preflight", () => {
     assert.deepEqual(resourceThresholds({ BUNTY_PREFLIGHT_MIN_FREE_MB: "100", BUNTY_PREFLIGHT_MIN_DISK_MB: "abc" }), DEFAULT_RESOURCE_THRESHOLDS);
     assert.equal(resourceThresholds({ BUNTY_PREFLIGHT_MIN_FREE_MB: "4096" }).minFreePhysicalMb, 4096);
     assert.equal(resourceThresholds({}, "4g").minDockerMemoryMb, 4608);
+    const bunty = projects.find((item) => item.id === "PRJ-PHASE1000")!;
+    assert.equal(bunty.profile.sandbox.memory, "4g");
+    assert.equal(resourceThresholds({}, bunty.profile.sandbox.memory).minDockerMemoryMb, 4608);
     assert.equal(memoryMb("2g"), 2048);
     assert.equal(memoryMb("512m"), 512);
     assert.ok(Number.isNaN(memoryMb("lots")));

@@ -7,7 +7,7 @@ import {
   type SandboxRunResult,
   type TestSandbox,
 } from "../../engineering-executor/src/index.js";
-import { detectSuspension, NO_HEARTBEAT, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
+import { detectProcessInterruption, NO_HEARTBEAT, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -172,9 +172,10 @@ export async function runShardedSuite(options: ShardedRunOptions): Promise<Shard
     const timeoutMs = timeout();
     if (timeoutMs <= 0) return { prepare, shards: [], totals: empty, passed: false, refused: "runtime budget exhausted before preparing", ...(prepare.length === 0 ? { notRun: "RUNTIME_BUDGET_EXHAUSTED" as const } : {}) };
     const windowStart = now();
-    const result = { ...commandResult("PREPARE", command, await sandbox.run(worktree, command, timeoutMs, profile.env)), timeoutMs };
+    const run = await sandbox.run(worktree, command, timeoutMs, profile.env);
+    const result = { ...commandResult("PREPARE", command, run), timeoutMs };
     prepare.push(result);
-    interruption ??= detectSuspension({ command: result.command, timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) }) ?? undefined;
+    interruption ??= detectProcessInterruption({ command: result.command, timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart), stdout: run.stdout, stderr: run.stderr }) ?? undefined;
     if (result.exitCode !== 0 || result.timedOut) return { prepare, shards: [], totals: empty, passed: false, ...(interruption ? { interruption } : {}) };
   }
   const shards: ShardResult[] = [];
@@ -187,7 +188,7 @@ export async function runShardedSuite(options: ShardedRunOptions): Promise<Shard
     }
     const windowStart = now();
     const result = await sandbox.run(worktree, command, timeoutMs, profile.env);
-    interruption ??= detectSuspension({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) }) ?? undefined;
+    interruption ??= detectProcessInterruption({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart), stdout: result.stdout, stderr: result.stderr }) ?? undefined;
     const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
     shards.push({
       source,

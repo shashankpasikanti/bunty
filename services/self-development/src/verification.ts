@@ -18,7 +18,7 @@ import type { BaselineAttestation } from "./baseline-attestation.js";
 import type { ChangePackage } from "./change-package.js";
 import { acceptanceMode, collectAcceptanceEvidence, describeAcceptanceFailures, worktreeReader, type AcceptanceEvidence } from "./acceptance-evidence.js";
 import { describeUnmatched, matchTestRequirements, type RequirementMatch, type TestRunNames } from "./test-identity.js";
-import { detectSuspension, startHeartbeat, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
+import { detectProcessInterruption, startHeartbeat, type Heartbeat, type InterruptionEvidence } from "./host-suspend.js";
 import { runShardedSuite, type ShardResult, type TestManifest } from "./test-manifest.js";
 import type { WorkOrder } from "./work-order.js";
 
@@ -187,6 +187,7 @@ async function verifyWithHeartbeat(options: VerifyOptions, heartbeat: Heartbeat)
   };
 
   const run = async (name: CheckName, command: readonly string[]): Promise<VerificationCheck> => {
+    if (interruption) return notRun(name, command.join(" "));
     const violation = verificationCommandViolation(project, command);
     if (violation) return { name, status: "FAIL", command: command.join(" "), detail: `refused: ${violation}` };
     const remaining = deadline - now();
@@ -194,12 +195,13 @@ async function verifyWithHeartbeat(options: VerifyOptions, heartbeat: Heartbeat)
     const timeoutMs = Math.min(profile.commandTimeoutMs, remaining);
     const windowStart = now();
     const result = await sandbox.run(worktree, command, timeoutMs, profile.env);
-    const suspended = detectSuspension({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart) });
+    const output = `${result.stdout}\n${result.stderr}`;
+    const suspended = detectProcessInterruption({ command: command.join(" "), timeoutMs, durationMs: result.durationMs, exitCode: result.exitCode, timedOut: result.timedOut, maxHeartbeatGapMs: heartbeat.maxGapSince(windowStart), stdout: result.stdout, stderr: result.stderr });
     if (suspended) {
       interruption ??= suspended;
       return { name, status: "INTERRUPTED", command: command.join(" "), exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, interruption: suspended, detail: suspended.detail };
     }
-    const parsed = parseTapOutput(`${result.stdout}\n${result.stderr}`, worktree, profile);
+    const parsed = parseTapOutput(output, worktree, profile);
     testRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
     if (name === "NAMED_TESTS") acceptanceRuns.push({ passing: parsed.passingTests, failing: parsed.failingTests });
     const passed = result.exitCode === 0 && !result.timedOut && (parsed.fail ?? 0) === 0;
@@ -220,6 +222,7 @@ async function verifyWithHeartbeat(options: VerifyOptions, heartbeat: Heartbeat)
 
   let fullRegression: FullRegressionEvidence | undefined;
   const runFullRegression = async (): Promise<VerificationCheck> => {
+    if (interruption) return notRun("FULL_REGRESSION", "full regression");
     const staged = options.staged;
     if (!staged) return { name: "FULL_REGRESSION", status: "FAIL", detail: "no verified baseline attestation was supplied, so the complete regression cannot be run and compared" };
     const { attestation, manifest } = staged;

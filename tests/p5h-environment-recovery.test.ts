@@ -15,7 +15,7 @@ import type { ChangePackage } from "../services/self-development/src/change-pack
 import type { ChangeReview } from "../services/self-development/src/change-review.js";
 import { draftFromInput, type SelfDevInput } from "../services/self-development/src/cli-input.js";
 import { MAX_ENVIRONMENT_RECOVERIES, preservedCandidateFor, workOrderCounters } from "../services/self-development/src/environment-recovery.js";
-import { HEARTBEAT_GAP_LIMIT_MS, detectHistoricalSuspension, detectSuspension, startHeartbeat, suspendGraceMs } from "../services/self-development/src/host-suspend.js";
+import { HEARTBEAT_GAP_LIMIT_MS, detectHistoricalSuspension, detectProcessInterruption, detectSuspension, startHeartbeat, suspendGraceMs } from "../services/self-development/src/host-suspend.js";
 import { runWorkOrder } from "../services/self-development/src/orchestrator.js";
 import { protectedDependencyClosure, protectedMatch } from "../services/self-development/src/protected-boundary.js";
 import { EXECUTOR_RETRY_GATE_VERSION, classifyReviewedCandidate, classifyVerificationExecution, repairEvidenceIssues } from "../services/self-development/src/repair-gate.js";
@@ -67,7 +67,7 @@ const NEW_TEST = "tests/p5h-fixture-new.test.ts";
 const PASS_TAP = "ok 1 - AC-01 fixture behaviour works\n# tests 1\n# pass 1\n# fail 0\n";
 const FAIL_TAP = "not ok 1 - existing behaviour regressed\n  ---\n  error: 'expected 1'\n  ...\n# tests 1\n# pass 0\n# fail 1\n";
 
-type Step = Partial<Pick<SandboxRunResult, "exitCode" | "timedOut" | "durationMs" | "stdout">>;
+type Step = Partial<Pick<SandboxRunResult, "exitCode" | "timedOut" | "durationMs" | "stdout" | "stderr">>;
 type Kind = "TYPECHECK" | "BUILD" | "BASE_SHARD" | "NEW_SHARD" | "SECURITY" | "NAMED_TESTS";
 
 function kindOf(command: readonly string[]): Kind {
@@ -93,7 +93,7 @@ function scriptedSandbox(clock: { t: number }, script: Partial<Record<Kind, (tim
       const durationMs = step.durationMs ?? 1_000;
       clock.t += durationMs;
       const stdout = step.stdout ?? (kind === "TYPECHECK" || kind === "BUILD" || kind === "SECURITY" ? "ok" : PASS_TAP);
-      return { exitCode: step.exitCode === undefined ? 0 : step.exitCode, timedOut: step.timedOut ?? false, stdout, stderr: "", durationMs, isolation: "LOCAL_PROCESS" };
+      return { exitCode: step.exitCode === undefined ? 0 : step.exitCode, timedOut: step.timedOut ?? false, stdout, stderr: step.stderr ?? "", durationMs, isolation: "LOCAL_PROCESS" };
     },
   };
   return { sandbox, ran };
@@ -151,11 +151,46 @@ describe("DEC-036 host-suspend detection", () => {
     assert.equal(detectSuspension({ timeoutMs: TIMEOUT, durationMs: 3 * HOURS, exitCode: 0, timedOut: false }), null, "a command that completed is trusted");
     assert.equal(detectSuspension({ timeoutMs: TIMEOUT, durationMs: 1_000, exitCode: null, timedOut: true, maxHeartbeatGapMs: HEARTBEAT_GAP_LIMIT_MS + 1 })?.CODE, "HOST_SUSPENDED");
     assert.equal(detectSuspension({ timeoutMs: TIMEOUT, durationMs: 1_000, exitCode: null, timedOut: false })?.CODE, "VERIFICATION_INTERRUPTED");
+    assert.equal(detectProcessInterruption({ command: "npm run typecheck", timeoutMs: TIMEOUT, durationMs: 30_459, exitCode: 1, timedOut: false, stderr: "npm error signal SIGTERM\nnpm error command sh -c tsc --noEmit" })?.CODE, "VERIFICATION_INTERRUPTED");
+    assert.equal(detectProcessInterruption({ command: "npm run typecheck", timeoutMs: TIMEOUT, durationMs: TIMEOUT + 5_000, exitCode: null, timedOut: true, stderr: "npm error signal SIGTERM" }), null, "a real timeout keeps its timedOut=true accounting");
+    assert.equal(detectProcessInterruption({ command: "npm run typecheck", timeoutMs: TIMEOUT, durationMs: 30_459, exitCode: 1, timedOut: false, stderr: "src/x.ts(1,1): error TS2322: type mismatch\nnpm error signal SIGTERM" }), null, "compiler evidence stays a real failure");
     let t = 0;
     const heartbeat = startHeartbeat(() => t, 1_000_000);
     t = 2 * HOURS;
     assert.ok(heartbeat.maxGapSince(0) > HEARTBEAT_GAP_LIMIT_MS, "time without a heartbeat tick is a gap");
     heartbeat.stop();
+  });
+
+  it("a SIGTERMed npm typecheck without compiler evidence is interrupted and stops the later verification stages", async () => {
+    const { verification, ran } = await verifyScripted({
+      TYPECHECK: () => ({
+        exitCode: 1,
+        timedOut: false,
+        durationMs: 30_459,
+        stdout: "> bunty-phase-1@0.1.0 typecheck\n> tsc --noEmit\n",
+        stderr: "npm error path /workspace\nnpm error command failed\nnpm error signal SIGTERM\nnpm error command sh -c tsc --noEmit\n",
+      }),
+    });
+    assert.deepEqual(ran, ["TYPECHECK"]);
+    assert.equal(verification.interruption?.CODE, "VERIFICATION_INTERRUPTED");
+    assert.equal(check(verification, "TYPECHECK")?.status, "INTERRUPTED");
+    assert.equal(check(verification, "TYPECHECK")?.timedOut, false);
+    for (const name of ["FULL_REGRESSION", "SECURITY", "NAMED_TESTS"] as const) {
+      assert.equal(check(verification, name)?.status, "NOT_RUN", name);
+      assert.equal(check(verification, name)?.notRunReason, "PREVIOUS_STAGE_INTERRUPTED", name);
+    }
+    const gate = classifyReviewedCandidate({ verification, review: verificationReview(verification) });
+    assert.deepEqual([gate.disposition, gate.code], ["ENVIRONMENT_RECOVERY", "VERIFICATION_INTERRUPTED"]);
+  });
+
+  it("a completed long-running typecheck is trusted and does not stop the bounded verification flow", async () => {
+    const { verification, ran } = await verifyScripted({ TYPECHECK: () => ({ durationMs: 30_459 }) });
+    assert.deepEqual(ran, ["TYPECHECK", "BUILD", "BASE_SHARD", "NEW_SHARD", "SECURITY", "NAMED_TESTS"]);
+    assert.equal(verification.interruption, undefined);
+    assert.equal(check(verification, "TYPECHECK")?.status, "PASS");
+    assert.equal(check(verification, "FULL_REGRESSION")?.status, "PASS");
+    assert.equal(check(verification, "SECURITY")?.status, "PASS");
+    assert.equal(check(verification, "NAMED_TESTS")?.status, "PASS");
   });
 
   it("2-4. FULL_REGRESSION, SECURITY and NAMED_TESTS that never started are NOT_RUN, not FAIL", async () => {

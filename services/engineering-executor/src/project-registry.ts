@@ -116,7 +116,7 @@ const buntyProfile: ExecutionProfile = {
   compiled: { outDir: "dist", sourceExtension: ".ts", compiledExtension: ".js" },
   allowedNpmScripts: ["test", "build"],
   dependencies: "HOST_NODE_MODULES_READONLY",
-  sandbox: { image: "bunty-executor-node22:1", dockerfile: "services/engineering-executor/sandbox", cpus: "2", memory: "2g" },
+  sandbox: { image: "bunty-executor-node22:1", dockerfile: "services/engineering-executor/sandbox", cpus: "2", memory: "4g" },
   commandTimeoutMs: 10 * 60 * 1000,
   minimumRuntimeMs: 30 * 60 * 1000,
   env: { NODE_OPTIONS: "--test-reporter=tap" },

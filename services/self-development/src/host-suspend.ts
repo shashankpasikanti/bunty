@@ -34,6 +34,11 @@ export interface CommandTiming {
   readonly maxHeartbeatGapMs?: number;
 }
 
+export interface CommandObservation extends CommandTiming {
+  readonly stdout?: string;
+  readonly stderr?: string;
+}
+
 /**
  * A command that completed with an exit code is trusted even if the host slept meanwhile. A command that did not complete
  * is HOST_SUSPENDED when its timer overshot materially or the heartbeat stalled; VERIFICATION_INTERRUPTED when the process
@@ -49,6 +54,30 @@ export function detectSuspension(timing: CommandTiming): InterruptionEvidence | 
   }
   if (!timing.timedOut && timing.exitCode === null) return { ...base, CODE: "VERIFICATION_INTERRUPTED", detail: `${timing.command ?? "the command"} was interrupted without an exit code` };
   return null;
+}
+
+/**
+ * Docker and npm can report a child process signal even though the harness timer did not fire. With no compiler or TAP
+ * failure evidence, that is an interrupted verification environment, not an implementation failure.
+ */
+export function detectProcessInterruption(timing: CommandObservation): InterruptionEvidence | null {
+  const suspended = detectSuspension(timing);
+  if (suspended) return suspended;
+  if (timing.timedOut || timing.exitCode === 0) return null;
+  const output = `${timing.stdout ?? ""}\n${timing.stderr ?? ""}`;
+  if (!/\b(?:signal|killed by signal)\s+SIG(?:TERM|KILL)\b/i.test(output)) return null;
+  if (/\berror TS\d+\b|^\s*not ok \d+\b|^# fail [1-9]\d*/im.test(output)) return null;
+  const overshootMs = Math.max(0, timing.durationMs - timing.timeoutMs);
+  return {
+    CLASS: "ENVIRONMENT",
+    CODE: "VERIFICATION_INTERRUPTED",
+    ...(timing.command ? { command: timing.command } : {}),
+    wallClockMs: timing.durationMs,
+    timeoutMs: timing.timeoutMs,
+    overshootMs,
+    ...(timing.maxHeartbeatGapMs !== undefined ? { maxHeartbeatGapMs: timing.maxHeartbeatGapMs } : {}),
+    detail: `${timing.command ?? "the command"} was terminated by SIGTERM/SIGKILL without compiler or test failure evidence`,
+  };
 }
 
 export interface Heartbeat {
