@@ -1,5 +1,6 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -567,6 +568,29 @@ const autopilot = (root: string, ops: AutopilotOps) => runAutopilot({ root, proj
 const registerReverify = (root: string, workId: string, patchId: string, extra: Partial<HarnessRemediation> = {}) =>
   writeFileSync(join(root, "docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json"), JSON.stringify({ SCHEMA: "BUNTY_HARNESS_REMEDIATIONS_V1", REMEDIATIONS: [{ REMEDIATION_ID: "REM-HARNESS-902", DECISION: "DEC-036", CODE: "HOST_SUSPENDED", ACTION: "REVERIFY_PRESERVED_CANDIDATE", WORK_IDS: [workId], PATCH_ID: patchId, REQUIRES_HARNESS_VERSION: 3, SUMMARY: "fixture remediation", ...extra }] }));
 
+function remediationEvidenceFixture(remediation: HarnessRemediation) {
+  const root = mkdtempSync(join(tmpdir(), "bunty-p5h-remediation-evidence-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=BUNTY p5h", "-c", "user.email=p5h@bunty.local", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true }).trim();
+  git("init", "-q");
+  writeFileSync(join(root, "fixture.txt"), "p5h remediation evidence fixture\n");
+  git("add", "fixture.txt");
+  git("commit", "-q", "-m", "p5h remediation evidence fixture");
+  const commit = git("rev-parse", "HEAD");
+  const projectId = "PRJ-PHASE1000";
+  const attestationId = `ATTEST-${commit.slice(0, 12).toUpperCase()}-${sha("p5h-remediation-attestation").slice(0, 8).toUpperCase()}`;
+  const body = { attestationId, projectId, revision: commit, status: "PASS", failures: [], totals: { tests: 1, shards: 1, fail: 0 } };
+  const attestation = { ...body, bodySha256: sha(JSON.stringify(body)) };
+  const attestations = join(root, "artifacts", "self-dev", "attestations");
+  mkdirSync(attestations, { recursive: true });
+  writeFileSync(join(attestations, `${projectId}-${commit}.json`), JSON.stringify(attestation));
+  writeFileSync(join(attestations, "ledger.jsonl"), `${JSON.stringify({ event: "ATTESTED", data: { attestationId, projectId, revision: commit, bodySha256: attestation.bodySha256 } })}\n`);
+  return {
+    root,
+    remediation: { ...remediation, REMEDIATION_COMMIT: commit, BASELINE_ATTESTATION_ID: attestationId, BASELINE_ATTESTATION_PROJECT: projectId },
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
 describe("DEC-036 autopilot: environment recovery keeps the work order and the patch", () => {
   it("15. the autopilot resumes the same work order and re-verifies the same patch, then stops at the human review gate", async () => {
     const { root, closure } = await liveLikeRoot();
@@ -716,10 +740,15 @@ describe("DEC-036 autopilot: environment recovery keeps the work order and the p
     assert.equal(live.REQUIRES_HARNESS_VERSION, EXECUTOR_RETRY_GATE_VERSION);
     const sigterm = loadHarnessRemediations(repoRoot).find((item) => item.REMEDIATION_ID === "REM-HARNESS-003")!;
     assert.deepEqual([sigterm.ACTION, sigterm.CODE, sigterm.WORK_IDS, sigterm.PATCH_ID, sigterm.PRIOR_INCIDENT_ID, sigterm.REMEDIATION_COMMIT, sigterm.BASELINE_ATTESTATION_ID], ["REVERIFY_PRESERVED_CANDIDATE", "REGRESSION_HARNESS_FAILURE", ["WORK-F31C7606845F02AD72"], "PATCH-538D18F55F17E8CFEB", "INC-FB557B5F1BB9693473", "5221ebf5b00f67e6ceb6fc0f51c9b9aa2f861b6a", "ATTEST-5221EBF5B00F-432B8D24"]);
-    assert.deepEqual(remediationEvidenceIssues(repoRoot, sigterm), []);
-    assert.ok(reverifyRemediations(loadHarnessRemediations(repoRoot), repoRoot).some((item) => item.REMEDIATION_ID === "REM-HARNESS-003"));
-    assert.equal(reverifyRemediations([{ ...sigterm, BASELINE_ATTESTATION_ID: "ATTEST-5221EBF5B00F-DEADBEEF" }], repoRoot).length, 0, "mismatched attestation evidence fails closed");
-    assert.equal(reverifyRemediations([{ ...sigterm, REMEDIATION_COMMIT: "0".repeat(40) }], repoRoot).length, 0, "stale or missing remediation commit fails closed");
+    const evidence = remediationEvidenceFixture(sigterm);
+    try {
+      assert.deepEqual(remediationEvidenceIssues(evidence.root, evidence.remediation), []);
+      assert.ok(reverifyRemediations([evidence.remediation], evidence.root).some((item) => item.REMEDIATION_ID === "REM-HARNESS-003"));
+      assert.equal(reverifyRemediations([{ ...evidence.remediation, BASELINE_ATTESTATION_ID: `${evidence.remediation.BASELINE_ATTESTATION_ID!.slice(0, -8)}DEADBEEF` }], evidence.root).length, 0, "mismatched attestation evidence fails closed");
+      assert.equal(reverifyRemediations([{ ...evidence.remediation, REMEDIATION_COMMIT: "0".repeat(40), BASELINE_ATTESTATION_ID: "ATTEST-000000000000-DEADBEEF" }], evidence.root).length, 0, "stale or missing remediation commit fails closed");
+    } finally {
+      evidence.cleanup();
+    }
     assert.equal(protectedMatch("tests/p5h-environment-recovery.test.ts")?.ruleId, "GATE-SECURITY-TESTS-P5H");
     assert.equal(protectedMatch("docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json")?.ruleId, "GATE-HARNESS-REMEDIATIONS");
     assert.equal(protectedMatch("services/self-development/src/phase5/harness-remediations.ts")?.ruleId, "SELF-DEV");
