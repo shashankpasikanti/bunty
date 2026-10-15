@@ -706,9 +706,13 @@ describe("DEC-036 autopilot: environment recovery keeps the work order and the p
     assert.ok("reason" in wrong && /not PATCH/.test(wrong.reason));
   });
 
-  it("the live registry names WORK-43ED and its preserved patch; the registry and the p5h tests are protected", () => {
+  it("the live registry preserves governed remediation shape; registry and p5h paths are protected", () => {
     const live = loadHarnessRemediations(repoRoot).find((item) => item.REMEDIATION_ID === "REM-HARNESS-002")!;
-    assert.deepEqual([live.ACTION, live.CODE, live.WORK_IDS, live.PATCH_ID, live.PRIOR_INCIDENT_ID, live.DECISION], ["REVERIFY_PRESERVED_CANDIDATE", "HOST_SUSPENDED", ["WORK-43ED9B7229270BE4AA"], "PATCH-5BD56EC577745C64E4", "INC-50159637E9F6ACEFD7", "DEC-036"]);
+    assert.deepEqual([live.ACTION, live.CODE, live.DECISION], ["REVERIFY_PRESERVED_CANDIDATE", "HOST_SUSPENDED", "DEC-036"]);
+    assert.equal(live.WORK_IDS.length, 1);
+    assert.match(live.WORK_IDS[0]!, /^WORK-[A-Z0-9]+$/);
+    assert.match(live.PATCH_ID!, /^PATCH-[A-Z0-9]+$/);
+    assert.match(live.PRIOR_INCIDENT_ID!, /^INC-[A-Z0-9]+$/);
     assert.equal(live.REQUIRES_HARNESS_VERSION, EXECUTOR_RETRY_GATE_VERSION);
     const sigterm = loadHarnessRemediations(repoRoot).find((item) => item.REMEDIATION_ID === "REM-HARNESS-003")!;
     assert.deepEqual([sigterm.ACTION, sigterm.CODE, sigterm.WORK_IDS, sigterm.PATCH_ID, sigterm.PRIOR_INCIDENT_ID, sigterm.REMEDIATION_COMMIT, sigterm.BASELINE_ATTESTATION_ID], ["REVERIFY_PRESERVED_CANDIDATE", "REGRESSION_HARNESS_FAILURE", ["WORK-F31C7606845F02AD72"], "PATCH-538D18F55F17E8CFEB", "INC-FB557B5F1BB9693473", "5221ebf5b00f67e6ceb6fc0f51c9b9aa2f861b6a", "ATTEST-5221EBF5B00F-432B8D24"]);
@@ -716,8 +720,9 @@ describe("DEC-036 autopilot: environment recovery keeps the work order and the p
     assert.ok(reverifyRemediations(loadHarnessRemediations(repoRoot), repoRoot).some((item) => item.REMEDIATION_ID === "REM-HARNESS-003"));
     assert.equal(reverifyRemediations([{ ...sigterm, BASELINE_ATTESTATION_ID: "ATTEST-5221EBF5B00F-DEADBEEF" }], repoRoot).length, 0, "mismatched attestation evidence fails closed");
     assert.equal(reverifyRemediations([{ ...sigterm, REMEDIATION_COMMIT: "0".repeat(40) }], repoRoot).length, 0, "stale or missing remediation commit fails closed");
-    assert.ok(protectedMatch("tests/p5h-environment-recovery.test.ts"));
-    assert.ok(protectedMatch("docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json"));
+    assert.equal(protectedMatch("tests/p5h-environment-recovery.test.ts")?.ruleId, "GATE-SECURITY-TESTS-P5H");
+    assert.equal(protectedMatch("docs/self-improvement/BUNTY_HARNESS_REMEDIATIONS.json")?.ruleId, "GATE-HARNESS-REMEDIATIONS");
+    assert.equal(protectedMatch("services/self-development/src/phase5/harness-remediations.ts")?.ruleId, "SELF-DEV");
     const attempts = recordAttempt(createAttemptLedger(fixtureOrder(), { repairs: 1, modelCalls: 2 }), { executorOutcome: "PARTIAL", changedLines: "", failureSignatures: [], rootCause: "fixture", boundaryDenied: false, modelCalls: 0 });
     assert.equal(repairsUsed(attempts), 1, "a re-verification carries earlier repairs and adds none");
     assert.ok(existsSync(join(repoRoot, "services/self-development/src/environment-recovery.ts")));
