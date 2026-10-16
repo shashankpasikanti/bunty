@@ -1843,6 +1843,28 @@ tr.selected td { background: rgba(46, 140, 255, 0.1); }
 .runtime-note strong { color: var(--cyan); }
 .read-only-note { margin: 0; }
 
+.project-operator-panel {
+  display: grid;
+  gap: var(--space-section);
+  margin-top: var(--space-section);
+  border-top: 1px solid var(--line-soft);
+  padding-top: var(--space-section);
+}
+
+.project-operator-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.project-operator-actions button { min-height: 34px; padding: 7px 12px; border: 1px solid rgba(72, 215, 255, 0.42); border-radius: var(--radius); background: rgba(20, 85, 120, 0.22); color: var(--text); font-weight: 750; cursor: pointer; }
+.project-operator-actions button:hover:not(:disabled) { border-color: var(--cyan); background: rgba(20, 105, 145, 0.34); }
+.project-operator-actions button:disabled { cursor: wait; opacity: 0.55; }
+.project-operator-actions .secondary-action { border-color: var(--line); background: transparent; }
+.operator-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.operator-facts > div { min-width: 0; border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 9px; background: rgba(18, 24, 33, 0.72); }
+.operator-facts span, .operator-facts strong { display: block; overflow-wrap: anywhere; }
+.operator-facts span { color: var(--muted); font-size: var(--font-technical); }
+.operator-facts strong { margin-top: 5px; font-size: 12px; }
+.operator-error { margin: 0; color: var(--red); font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.operator-result { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; border-left: 3px solid var(--green); padding: 10px 12px; background: rgba(34, 133, 90, 0.1); color: var(--muted); font-size: 12px; }
+.operator-result strong { color: var(--green); }
+
 .table-subtext {
   display: block;
   max-width: 34ch;

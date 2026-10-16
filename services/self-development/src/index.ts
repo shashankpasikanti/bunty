@@ -25,3 +25,4 @@ export * from "./dependency-context.js";
 export * from "./candidate-evidence.js";
 export * from "./root-cause.js";
 export * from "./run-facts.js";
+export * from "./universal-project-operator.js";

@@ -59,7 +59,7 @@ describe("Command Center read model", () => {
     assert.ok(project);
     assert.equal(project.currentMissionId, null);
     assert.equal(project.details?.writeCapability, "DISABLED");
-    assert.equal(project.details?.gitState, "NOT_A_GIT_REPOSITORY");
+    assert.match(project.details?.gitState ?? "", /^(?:NOT_A_GIT_REPOSITORY|GIT_METADATA_PRESENT; branch\/HEAD not exposed by this non-executing adapter)$/);
     assert.match(project.details?.stack ?? "", /Next\.js|Express|PostgreSQL/);
     assert.match(project.details?.documentation ?? "", /README\.md/);
     assert.deepEqual(model.missions, []);

@@ -25,6 +25,26 @@ import type { CommandCenterReadModel } from "./api/command-center-read-model";
 import { SelfDevPanel } from "./self-dev-view";
 import { statusText, toneForStatus } from "./ui-format";
 
+interface OperatorProposalView {
+  readonly PROPOSAL_ID: string;
+  readonly PROJECT_ID: string;
+  readonly PROFILE: { readonly TECH_STACK: readonly string[]; readonly PACKAGE_MANAGER: string; readonly BUILD_COMMAND: string; readonly TYPECHECK_COMMAND: string; readonly TEST_COMMAND: string; readonly WRITE_POLICY: string; readonly CURRENT_BRANCH: string; readonly BASELINE_COMMIT: string };
+  readonly AUDIT: { readonly git: { readonly status: string; readonly branch: string; readonly head: string; readonly dirtyFiles: number }; readonly sensitiveFileProtection: { readonly status: string; readonly unprotectedFiles: readonly string[]; readonly missingPatterns: readonly string[] }; readonly components: readonly string[]; readonly candidateBaselineFiles: readonly string[]; readonly excludedCategories: readonly string[]; readonly excludedFiles: readonly string[] };
+  readonly ACTIONS: readonly { readonly ACTION_ID: string; readonly DESCRIPTION: string; readonly WRITES_PROJECT: boolean }[];
+}
+
+interface OperatorResultView {
+  readonly STATUS: string;
+  readonly BASELINE_COMMIT: string;
+  readonly ACTIONS_EXECUTED: readonly string[];
+  readonly STAGED_FILES: readonly string[];
+  readonly EXCLUDED_CATEGORIES: readonly string[];
+  readonly EVIDENCE_IDS: readonly string[];
+  readonly FAILURES: readonly string[];
+}
+
+interface OperatorViewState { readonly proposal: OperatorProposalView | null; readonly result: OperatorResultView | null; readonly error?: string; readonly busy?: boolean; }
+
 const sections = [
   ["command", "Dashboard", "/ops"],
   ["projects", "Projects", "/ops/projects"],
@@ -428,6 +448,34 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
   const projectRows = readModel?.projects ?? model.projects.map((project) => ({ id: project.id, name: project.name, description: project.description, repository: project.workspace, status: project.id === model.activeProject ? "ACTIVE" : "REGISTERED", currentMissionId: null, lastActivity: null, health: "UNKNOWN", readiness: "UNKNOWN", availability: "UNKNOWN" as const }));
   const externalProject = projectRows.find((project) => project.id === "PRJ-CONNECT");
   const externalDetails = externalProject && "details" in externalProject ? externalProject.details : undefined;
+  const [operator, setOperator] = useState<OperatorViewState>({ proposal: null, result: null });
+  const [operatorBusy, setOperatorBusy] = useState(false);
+
+  useEffect(() => {
+    if (!externalProject) return;
+    void fetch("/api/ops/projects?projectId=PRJ-CONNECT").then(async (response) => {
+      if (!response.ok) return;
+      const value = await response.json() as { proposal?: OperatorProposalView | null; result?: OperatorResultView | null };
+      setOperator({ proposal: value.proposal ?? null, result: value.result ?? null });
+    }).catch(() => undefined);
+  }, [externalProject?.id]);
+
+  const runOperatorAction = async (action: "PREPARE" | "APPROVE" | "REJECT") => {
+    setOperatorBusy(true);
+    setOperator((current) => ({ proposal: current.proposal, result: current.result, busy: true }));
+    try {
+      const response = await fetch("/api/ops/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "PRJ-CONNECT", action, ...(operator.proposal ? { proposalId: operator.proposal.PROPOSAL_ID } : {}) }) });
+      const value = await response.json() as { proposal?: OperatorProposalView; result?: OperatorResultView; reason?: string };
+      if (!response.ok) throw new Error(value.reason ?? "Operator action was blocked.");
+      setOperator({ proposal: value.proposal ?? operator.proposal, result: value.result ?? operator.result });
+    } catch (error) {
+      setOperator((current) => ({ ...current, error: error instanceof Error ? error.message : "Operator action was blocked." }));
+    } finally {
+      setOperatorBusy(false);
+      setOperator((current) => ({ ...current, busy: false }));
+    }
+  };
+
   return (
     <section className="data-panel" id="projects" aria-label="Registered projects">
       <SectionTitle title="Projects" meta={`${projectRows.length} registered`} />
@@ -461,6 +509,31 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
             </div>
           ))}
         </div>
+      ) : null}
+      {externalDetails ? (
+        <section className="project-operator-panel" aria-label="Universal project operator">
+          <SectionTitle title="Project preparation" meta={operator.result?.STATUS ?? (operator.proposal ? "PROPOSAL READY" : "NOT PREPARED")} />
+          <div className="project-operator-actions">
+            {!operator.proposal && !operator.result ? <button type="button" onClick={() => void runOperatorAction("PREPARE")} disabled={operatorBusy}>Prepare project</button> : null}
+            {operator.proposal && !operator.result ? <><button type="button" onClick={() => void runOperatorAction("APPROVE")} disabled={operatorBusy}>Approve bounded actions</button><button type="button" className="secondary-action" onClick={() => void runOperatorAction("REJECT")} disabled={operatorBusy}>Reject</button></> : null}
+          </div>
+          {operator.error ? <p className="operator-error">{operator.error}</p> : null}
+          {operator.proposal ? <>
+            <div className="operator-facts">
+              <div><span>GIT STATE</span><strong>{operator.proposal.AUDIT.git.status}</strong></div>
+              <div><span>SENSITIVE FILE PROTECTION</span><strong>{operator.proposal.AUDIT.sensitiveFileProtection.status}</strong></div>
+              <div><span>DETECTED COMPONENTS</span><strong>{operator.proposal.AUDIT.components.join(", ") || "UNKNOWN"}</strong></div>
+              <div><span>BASELINE CANDIDATES</span><strong>{operator.proposal.AUDIT.candidateBaselineFiles.length}</strong></div>
+              <div><span>EXCLUDED CATEGORIES</span><strong>{operator.proposal.AUDIT.excludedCategories.join(", ") || "NONE"}</strong></div>
+              <div><span>WRITE POLICY</span><strong>{operator.proposal.PROFILE.WRITE_POLICY}</strong></div>
+            </div>
+            <div className="table-frame">
+              <table><thead><tr><th>Action</th><th>Scope</th><th>Human approval</th></tr></thead><tbody>{operator.proposal.ACTIONS.map((item) => <tr key={item.ACTION_ID}><td><strong>{item.ACTION_ID}</strong><small className="table-subtext">{item.DESCRIPTION}</small></td><td>{item.WRITES_PROJECT ? "PROJECT WRITE" : "READ ONLY"}</td><td>{item.WRITES_PROJECT ? "REQUIRED" : "NO"}</td></tr>)}</tbody></table>
+            </div>
+          </> : null}
+          {operator.result ? <div className="operator-result"><strong>{operator.result.STATUS}</strong><span>Baseline: <code>{operator.result.BASELINE_COMMIT}</code></span><span>Staged: {operator.result.STAGED_FILES.length}</span><span>Evidence: <code>{operator.result.EVIDENCE_IDS.join(", ")}</code></span><span>Excluded: {operator.result.EXCLUDED_CATEGORIES.join(", ") || "NONE"}</span>{operator.result.FAILURES.length > 0 ? <span>Failures: {operator.result.FAILURES.join("; ")}</span> : null}</div> : null}
+          <p className="read-only-note">Preparation audits the registered profile first. Project writes are disabled until a human approves this exact proposal; push, integrations, deletes and arbitrary commands are unavailable.</p>
+        </section>
       ) : null}
       <p className="read-only-note">Project operations are intentionally unavailable here. Registration and workspace labels come from BUNTY&apos;s canonical project registries.</p>
     </section>
