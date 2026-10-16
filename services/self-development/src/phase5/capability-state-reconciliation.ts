@@ -243,7 +243,7 @@ export function applyCapabilityStateProposal(input: { readonly root: string; rea
     STATUS: proposal.PROPOSED.STATUS,
     VERIFICATION_LEVEL: proposal.PROPOSED.VERIFICATION_LEVEL,
     EVIDENCE: uniq([...before.EVIDENCE, ...proposal.EVIDENCE]),
-    NOTES: proposal.NOTES,
+    NOTES: before.NOTES,
     LAST_UPDATED: input.effectiveDate,
   };
   const nextText = replaceCapabilityLine(registryText, proposal.CAPABILITY_ID, after);

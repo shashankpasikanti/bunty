@@ -10,6 +10,7 @@ import { protectedMatch } from "../services/self-development/src/protected-bound
 import {
   AGENT_RECORD_FIELDS,
   ACCEPTANCE_SPECS_PATH,
+  acceptanceReadiness,
   CANONICAL_REGISTRY_PATHS,
   FailurePatternStore,
   IncidentRegistry,
@@ -704,6 +705,17 @@ describe("P5A CONTINUE controller", () => {
 
   it("governed capability-state apply changes only the approved target entry and fails closed when stale", () => {
     const root = singleCandidateRoot();
+    const designDoc = "docs/agents/FIXTURE_ACCEPTANCE.md";
+    const designQuote = "The fixture label helper preserves canonical labels before a work step is acknowledged.";
+    writeFileSync(join(root, designDoc), `${designQuote}\n`);
+    editJson(root, CANONICAL_REGISTRY_PATHS.capabilities, (json) => {
+      const capability = json.capabilities.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+      capability.NOTES = `Design: ${designDoc}.`;
+    });
+    editJson(root, ACCEPTANCE_SPECS_PATH, (json) => {
+      const spec = json.specs.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+      spec.CRITERIA[0].SOURCES = [{ doc: designDoc, quote: designQuote }];
+    });
     const before = registryHashes(root);
     const mission = planned(continueMission({ root }));
     planned(approveMission({ root }, mission.MISSION_ID, HUMAN));
@@ -724,6 +736,9 @@ describe("P5A CONTINUE controller", () => {
     const changed = registryCapability(root, "CAP-UX-900");
     assert.deepEqual([changed.STATUS, changed.VERIFICATION_LEVEL, changed.LAST_UPDATED], ["IMPLEMENTED", "IMPLEMENTED", "2026-10-11"]);
     assert.ok(changed.EVIDENCE.includes(done.MISSION_ID));
+    assert.equal(changed.NOTES, `Design: ${designDoc}.`);
+    const readiness = acceptanceReadiness(root, done, loadCanonicalRegistries(root), { canonicalRegistryPaths: Object.values(CANONICAL_REGISTRY_PATHS) });
+    assert.equal(readiness.ready, true, readiness.missing.join(" "));
     const registry = JSON.parse(readFileSync(join(root, CANONICAL_REGISTRY_PATHS.capabilities), "utf8"));
     assert.deepEqual(registry.capabilities.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900"), JSON.parse(readFileSync(join(repoRoot, CANONICAL_REGISTRY_PATHS.capabilities), "utf8")).capabilities.filter((item: any) => item.CAPABILITY_ID !== "CAP-UX-900"));
 
