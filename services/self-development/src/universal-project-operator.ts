@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 import { runGit } from "../../engineering-executor/src/workspace.js";
 import { writeFileAtomicSync } from "./atomic-file.js";
@@ -458,6 +458,16 @@ export async function auditUnregisteredLocalProject(input: { readonly buntyRoot:
 
 export function operatorProjectIds(root: string): readonly string[] {
   try { const registry = JSON.parse(readFileSync(join(root, REGISTRY_PATH), "utf8")) as { projects?: unknown }; return Array.isArray(registry.projects) ? registry.projects.map((item) => item && typeof item === "object" ? (item as RawProjectEntry).PROJECT_ID : undefined).filter((id): id is string => typeof id === "string" && PROJECT_ID.test(id) && id !== "PRJ-BUNTY") : []; } catch { return []; }
+}
+
+/** Resolves only a canonical registry workspace; callers never receive this path through the browser API. */
+export function registeredProjectWorkspace(root: string, projectId: string): string | null {
+  const raw = rawRegistryProject(root, projectId);
+  if (!raw || typeof raw.REPOSITORY !== "string" || !isAbsolute(raw.REPOSITORY) || raw.REPOSITORY.split(/[\\/]/).includes("..")) return null;
+  const workspace = resolve(raw.REPOSITORY);
+  if (!existsSync(workspace) || !statSync(workspace).isDirectory()) return null;
+  if (samePath(workspace, resolve(root)) && projectId !== "PRJ-BUNTY") return null;
+  return workspace;
 }
 
 export function operatorProjectScopeAllowed(principal: AuthenticatedPrincipal, root: string, projectId: string): boolean {

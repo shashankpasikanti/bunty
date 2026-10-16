@@ -45,6 +45,22 @@ interface OperatorResultView {
 
 interface OperatorViewState { readonly proposal: OperatorProposalView | null; readonly result: OperatorResultView | null; readonly error?: string; readonly busy?: boolean; }
 
+interface UnderstandingClaimView { readonly VALUE: string | readonly string[]; readonly STATUS: string; readonly CONFIDENCE: string; readonly SOURCE: string; readonly EVIDENCE: readonly string[]; }
+interface UnderstandingView { readonly PROJECT_ID: string; readonly INSPECTED_AT: string; readonly MODEL_CALLS: number; readonly SOURCE_REVISION: { readonly branch: string; readonly head: string; readonly dirtyFiles: number; readonly status: string }; readonly UNDERSTANDING: Record<string, UnderstandingClaimView>; readonly RELATIONSHIPS: readonly { readonly FROM: string; readonly RELATION: string; readonly TO: string; readonly STATUS: string }[]; readonly EVIDENCE: readonly { readonly EVIDENCE_ID: string; readonly SOURCE: string; readonly OBSERVATION: string }[]; readonly CONFLICTS: readonly { readonly FIELD: string; readonly DESCRIPTION: string }[]; readonly UNKNOWN_AREAS: readonly UnderstandingClaimView[]; readonly PROTECTION: { readonly EXTERNAL_PROJECT_WRITES: number; readonly GIT_WRITES: number; readonly GIT_PUSHES: number; readonly DATABASE_WRITES: number; readonly EXTERNAL_INTEGRATION_CALLS: number; readonly SECRET_VALUES_RETURNED: number } }
+interface UnderstandingViewState { readonly result: UnderstandingView | null; readonly error?: string; readonly busy?: boolean; }
+
+const understandingSections = [
+  ["Overview", ["SYSTEM_PURPOSE", "PROJECT_TYPE", "DOMAIN", "SUBDOMAIN"]],
+  ["Architecture", ["TECHNOLOGY", "ARCHITECTURE", "COMPONENTS", "MODULES", "DEPENDENCIES", "ENTRY_POINTS"]],
+  ["Data and interfaces", ["APIS", "DATA_STORES", "SCHEMAS", "EVENTS", "QUEUES", "EXTERNAL_INTEGRATIONS"]],
+  ["Business model", ["ACTORS", "ROLES", "BUSINESS_ENTITIES", "BUSINESS_RULES", "WORKFLOWS", "PROCESSES", "APPROVALS", "POLICIES"]],
+  ["Security", ["SECURITY_BOUNDARIES", "AUTHENTICATION", "AUTHORIZATION", "SENSITIVE_DATA", "SECRET_REFERENCES", "TENANT_BOUNDARIES"]],
+  ["Testing and operations", ["TEST_STRATEGY", "BUILD_SYSTEM", "RUNTIME", "DEPLOYMENT", "OBSERVABILITY"]],
+  ["Documentation and risk", ["DOCUMENTATION", "DOC_CODE_DRIFT", "KNOWN_FAILURES", "RISKS", "TECHNICAL_DEBT", "UNKNOWN_AREAS"]],
+] as const;
+
+function understandingValue(claim: UnderstandingClaimView): string { return typeof claim.VALUE === "string" ? claim.VALUE : claim.VALUE.join(", ") || "NONE"; }
+
 const sections = [
   ["command", "Dashboard", "/ops"],
   ["projects", "Projects", "/ops/projects"],
@@ -446,25 +462,34 @@ function RuntimeOverview({ model, selfDev, readModel }: Readonly<{ model: Comman
 
 function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
   const projectRows = readModel?.projects ?? model.projects.map((project) => ({ id: project.id, name: project.name, description: project.description, repository: project.workspace, status: project.id === model.activeProject ? "ACTIVE" : "REGISTERED", currentMissionId: null, lastActivity: null, health: "UNKNOWN", readiness: "UNKNOWN", availability: "UNKNOWN" as const }));
-  const externalProject = projectRows.find((project) => project.id === "PRJ-CONNECT");
+  const externalProject = projectRows.find((project) => "details" in project);
+  const operatorProjectId = externalProject?.id;
   const externalDetails = externalProject && "details" in externalProject ? externalProject.details : undefined;
   const [operator, setOperator] = useState<OperatorViewState>({ proposal: null, result: null });
   const [operatorBusy, setOperatorBusy] = useState(false);
+  const [understanding, setUnderstanding] = useState<UnderstandingViewState>({ result: null });
+  const [understandingBusy, setUnderstandingBusy] = useState(false);
 
   useEffect(() => {
-    if (!externalProject) return;
-    void fetch("/api/ops/projects?projectId=PRJ-CONNECT").then(async (response) => {
+    if (!operatorProjectId) return;
+    void fetch(`/api/ops/projects?projectId=${encodeURIComponent(operatorProjectId)}`).then(async (response) => {
       if (!response.ok) return;
       const value = await response.json() as { proposal?: OperatorProposalView | null; result?: OperatorResultView | null };
       setOperator({ proposal: value.proposal ?? null, result: value.result ?? null });
     }).catch(() => undefined);
-  }, [externalProject?.id]);
+    void fetch(`/api/ops/projects/understanding?projectId=${encodeURIComponent(operatorProjectId)}`).then(async (response) => {
+      if (!response.ok) return;
+      const value = await response.json() as { result?: UnderstandingView | null };
+      setUnderstanding({ result: value.result ?? null });
+    }).catch(() => undefined);
+  }, [operatorProjectId]);
 
   const runOperatorAction = async (action: "PREPARE" | "APPROVE" | "REJECT") => {
+    if (!operatorProjectId) return;
     setOperatorBusy(true);
     setOperator((current) => ({ proposal: current.proposal, result: current.result, busy: true }));
     try {
-      const response = await fetch("/api/ops/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "PRJ-CONNECT", action, ...(operator.proposal ? { proposalId: operator.proposal.PROPOSAL_ID } : {}) }) });
+      const response = await fetch("/api/ops/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: operatorProjectId, action, ...(operator.proposal ? { proposalId: operator.proposal.PROPOSAL_ID } : {}) }) });
       const value = await response.json() as { proposal?: OperatorProposalView; result?: OperatorResultView; reason?: string };
       if (!response.ok) throw new Error(value.reason ?? "Operator action was blocked.");
       setOperator({ proposal: value.proposal ?? operator.proposal, result: value.result ?? operator.result });
@@ -473,6 +498,23 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
     } finally {
       setOperatorBusy(false);
       setOperator((current) => ({ ...current, busy: false }));
+    }
+  };
+
+  const runUnderstanding = async () => {
+    if (!operatorProjectId) return;
+    setUnderstandingBusy(true);
+    setUnderstanding((current) => ({ result: current.result, busy: true }));
+    try {
+      const response = await fetch("/api/ops/projects/understanding", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: operatorProjectId, action: "INSPECT" }) });
+      const value = await response.json() as { result?: UnderstandingView; reason?: string };
+      if (!response.ok) throw new Error(value.reason ?? "Project understanding was blocked.");
+      setUnderstanding({ result: value.result ?? null });
+    } catch (error) {
+      setUnderstanding((current) => ({ result: current.result, error: error instanceof Error ? error.message : "Project understanding was blocked." }));
+    } finally {
+      setUnderstandingBusy(false);
+      setUnderstanding((current) => ({ ...current, busy: false }));
     }
   };
 
@@ -501,7 +543,7 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
         </table>
       </div>
       {externalDetails ? (
-        <div className="project-detail-grid" aria-label="Project Connect read-only detail">
+        <div className="project-detail-grid" aria-label="Registered project read-only detail">
           {Object.entries(externalDetails).map(([label, value]) => (
             <div className="status-tile" key={label}>
               <span>{label.replace(/[A-Z]/g, (letter) => ` ${letter}`).toUpperCase()}</span>
@@ -509,6 +551,41 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
             </div>
           ))}
         </div>
+      ) : null}
+      {externalDetails ? (
+        <section className="project-understanding-panel" aria-label="Project understanding">
+          <SectionTitle title="Project understanding" meta={understanding.result ? `INSPECTED ${new Date(understanding.result.INSPECTED_AT).toLocaleString()}` : "NOT INSPECTED"} />
+          <div className="project-operator-actions">
+            <button type="button" onClick={() => void runUnderstanding()} disabled={understandingBusy}>{understanding.result ? "Refresh understanding" : "Inspect project"}</button>
+          </div>
+          {understanding.error ? <p className="operator-error">{understanding.error}</p> : null}
+          {understanding.result ? <>
+            <div className="operator-facts">
+              <div><span>GIT HEAD</span><strong><code>{understanding.result.SOURCE_REVISION.head}</code></strong></div>
+              <div><span>BRANCH</span><strong>{understanding.result.SOURCE_REVISION.branch}</strong></div>
+              <div><span>DIRTY FILES</span><strong>{understanding.result.SOURCE_REVISION.dirtyFiles}</strong></div>
+              <div><span>EVIDENCE</span><strong>{understanding.result.EVIDENCE.length}</strong></div>
+              <div><span>CONFLICTS</span><strong>{understanding.result.CONFLICTS.length}</strong></div>
+              <div><span>MODEL CALLS</span><strong>{understanding.result.MODEL_CALLS}</strong></div>
+            </div>
+            <div className="understanding-sections">
+              {understandingSections.map(([title, keys]) => (
+                <details className="understanding-section" open key={title}>
+                  <summary>{title}</summary>
+                  <div className="understanding-grid">
+                    {keys.map((key) => {
+                      const item = understanding.result?.UNDERSTANDING[key];
+                      return item ? <div className="understanding-claim" key={key}><span>{key.replaceAll("_", " ")}</span><strong>{understandingValue(item)}</strong><small><span className={`badge ${toneForStatus(item.STATUS)}`}>{item.STATUS}</span> {item.CONFIDENCE} · {item.SOURCE}</small></div> : null;
+                    })}
+                  </div>
+                </details>
+              ))}
+            </div>
+            {understanding.result.CONFLICTS.length > 0 ? <div className="understanding-callout"><strong>Conflicting evidence</strong>{understanding.result.CONFLICTS.map((item) => <span key={`${item.FIELD}-${item.DESCRIPTION}`}>{item.FIELD}: {item.DESCRIPTION}</span>)}</div> : null}
+            <div className="table-frame"><table><thead><tr><th>Relationship</th><th>From</th><th>To</th><th>Status</th></tr></thead><tbody>{understanding.result.RELATIONSHIPS.map((item, index) => <tr key={`${item.FROM}-${item.RELATION}-${index}`}><td>{item.RELATION}</td><td>{item.FROM}</td><td>{item.TO}</td><td>{item.STATUS}</td></tr>)}</tbody></table></div>
+            <div className="operator-result"><strong>READ-ONLY PROTECTION</strong><span>External writes: {understanding.result.PROTECTION.EXTERNAL_PROJECT_WRITES}</span><span>Git writes: {understanding.result.PROTECTION.GIT_WRITES}</span><span>Pushes: {understanding.result.PROTECTION.GIT_PUSHES}</span><span>Secrets returned: {understanding.result.PROTECTION.SECRET_VALUES_RETURNED}</span></div>
+          </> : <p className="read-only-note">No understanding artifact is stored yet. Inspection reads only the registered workspace and records BUNTY-side evidence.</p>}
+        </section>
       ) : null}
       {externalDetails ? (
         <section className="project-operator-panel" aria-label="Universal project operator">

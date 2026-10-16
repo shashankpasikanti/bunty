@@ -1865,6 +1865,18 @@ tr.selected td { background: rgba(46, 140, 255, 0.1); }
 .operator-result { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; border-left: 3px solid var(--green); padding: 10px 12px; background: rgba(34, 133, 90, 0.1); color: var(--muted); font-size: 12px; }
 .operator-result strong { color: var(--green); }
 
+.project-understanding-panel { display: grid; gap: var(--space-section); margin-top: var(--space-section); border-top: 1px solid var(--line-soft); padding-top: var(--space-section); }
+.understanding-sections { display: grid; gap: 8px; }
+.understanding-section { border: 1px solid var(--line-soft); background: rgba(18, 24, 33, 0.52); }
+.understanding-section summary { cursor: pointer; padding: 10px 12px; color: var(--text); font-weight: 750; }
+.understanding-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; border-top: 1px solid var(--line-soft); background: var(--line-soft); }
+.understanding-claim { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; background: rgba(18, 24, 33, 0.86); }
+.understanding-claim > span { color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.understanding-claim strong { overflow-wrap: anywhere; color: var(--text); font-size: 13px; }
+.understanding-claim small { overflow-wrap: anywhere; color: var(--muted); font-size: 11px; }
+.understanding-callout { display: grid; gap: 5px; padding: 10px 12px; border-left: 3px solid var(--orange); background: rgba(196, 132, 46, 0.1); color: var(--muted); }
+.understanding-callout strong { color: var(--text); }
+
 .table-subtext {
   display: block;
   max-width: 34ch;
