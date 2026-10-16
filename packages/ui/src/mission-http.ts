@@ -43,10 +43,11 @@ export type RequestPrincipalResult =
   | { readonly ok: false; readonly response: MissionHttpResponse };
 
 export function createLocalDevelopmentPrincipal(root = process.cwd()): AuthenticatedPrincipal {
+  const projectIds = [...new Set([...getRegisteredProjects(root).map((project) => project.id), "PRJ-BUNTY"])] as AuthenticatedPrincipal["scope"]["projectIds"];
   return createDevelopmentPrincipal({
     userId: "USR-DEVELOPMENT",
     roles: ["OWNER", "DEVELOPER", "REVIEWER"],
-    scope: { tenantId: systemReadModelTenantId, projectIds: getRegisteredProjects(root).map((project) => project.id) },
+    scope: { tenantId: systemReadModelTenantId, projectIds },
   });
 }
 

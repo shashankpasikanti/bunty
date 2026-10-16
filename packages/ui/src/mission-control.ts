@@ -5,7 +5,7 @@ import type { AuthAction, AuthenticatedPrincipal, ResourceKind, ResourceScope } 
 import type { ApprovalRecord, EvidenceRecord, Phase1RunSnapshot, TaskRecord } from "../../contracts/src/index.js";
 import type { ToolActionClass } from "../../contracts/src/tool-contracts.js";
 import { AuthorizationEngine } from "../../security/src/index.js";
-import { engineeringProjects } from "../../../services/engineering-executor/src/project-registry.js";
+import { canonicalEngineeringProject, engineeringProjects, type EngineeringProject } from "../../../services/engineering-executor/src/project-registry.js";
 import { classifyEngineeringMission, missionTypeLabel } from "../../../services/engineering-executor/src/mission-classifier.js";
 import {
   executorStageOrder,
@@ -243,7 +243,11 @@ const recordRouteByPrefix: Readonly<Record<string, RecordRouteKind>> = {
 };
 
 export function getRegisteredProjects(root = process.cwd()): readonly RegisteredProject[] {
-  return engineeringProjects(root).map((project) => ({
+  return engineeringProjects(root).map((project) => registeredProject(project));
+}
+
+function registeredProject(project: EngineeringProject): RegisteredProject {
+  return {
     id: project.id,
     name: project.name,
     workspace: project.repository,
@@ -257,7 +261,7 @@ export function getRegisteredProjects(root = process.cwd()): readonly Registered
         ? ["external communication", "production deployment", "editing the authoritative branch", "modifying the executor, verifier, sandbox, approvals, auth, model routing, gate scripts, migrations, tests or secrets", "dependency or build-configuration changes"]
         : ["external communication", "production deployment", "security-policy or credential changes", "other project access", "editing the authoritative branch"],
     executor: "ENGINEERING_EXECUTOR_V1" as const,
-  }));
+  };
 }
 
 export function submitMissionCommand(
@@ -630,7 +634,8 @@ export function recordPath(id: string): string | undefined {
 }
 
 function resolveProject(projectId: string, root: string): RegisteredProject {
-  const project = getRegisteredProjects(root).find((item) => item.id === projectId);
+  const project = getRegisteredProjects(root).find((item) => item.id === projectId) ??
+    (projectId === "PRJ-BUNTY" ? registeredProject(canonicalEngineeringProject(projectId, root)) : undefined);
   if (!project) throw new Error("Project is not registered or authorized for BUNTY mission execution.");
   const workspace = normalize(project.workspace);
   const rootPath = normalize(resolve(root));

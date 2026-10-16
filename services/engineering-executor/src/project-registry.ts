@@ -1,4 +1,5 @@
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 
@@ -131,6 +132,18 @@ interface ProjectSpec {
   readonly profile: ExecutionProfile;
 }
 
+interface CanonicalProjectRecord {
+  readonly PROJECT_ID?: unknown;
+  readonly RUNTIME_PROJECT_ID?: unknown;
+  readonly NAME?: unknown;
+  readonly REPOSITORY?: unknown;
+}
+
+interface CanonicalProjectBinding {
+  readonly publicProject: EngineeringProject;
+  readonly runtimeProject: EngineeringProject;
+}
+
 const projectSpecs: readonly ProjectSpec[] = [
   {
     id: "PRJ-PHASE1000",
@@ -170,14 +183,57 @@ export function engineeringProjects(root = process.cwd()): readonly EngineeringP
   }));
 }
 
+function samePath(left: string, right: string): boolean {
+  return resolve(left).toLowerCase() === resolve(right).toLowerCase();
+}
+
+function canonicalProjectBinding(root: string, projectId: string): CanonicalProjectBinding | undefined {
+  const registryPath = join(resolve(root), "docs", "roadmap", "BUNTY_PROJECT_REGISTRY.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(registryPath, "utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { projects?: unknown }).projects)) return undefined;
+  const record = (parsed as { projects: readonly unknown[] }).projects.find((item): item is CanonicalProjectRecord => {
+    return Boolean(item && typeof item === "object" && (item as CanonicalProjectRecord).PROJECT_ID === projectId);
+  });
+  if (!record || typeof record.RUNTIME_PROJECT_ID !== "string" || typeof record.REPOSITORY !== "string") return undefined;
+
+  const runtimeProject = engineeringProjects(root).find((item) => item.id === record.RUNTIME_PROJECT_ID);
+  if (!runtimeProject) throw new Error(`Canonical project ${projectId} references an unregistered runtime project.`);
+  if (!isAbsolute(record.REPOSITORY) || !samePath(record.REPOSITORY, root)) {
+    throw new Error(`Canonical project ${projectId} repository is not the authoritative BUNTY workspace.`);
+  }
+
+  return {
+    runtimeProject,
+    publicProject: {
+      ...runtimeProject,
+      id: projectId as BuntyId<"PRJ">,
+      ...(typeof record.NAME === "string" ? { name: record.NAME } : {}),
+      repository: resolve(root),
+    },
+  };
+}
+
+/** Resolves a public project identity through the canonical project registry without accepting a caller path. */
+export function canonicalEngineeringProject(projectId: string, root = process.cwd()): EngineeringProject {
+  const binding = canonicalProjectBinding(root, projectId);
+  if (!binding) throw new Error("Project is not registered in the canonical BUNTY project registry.");
+  return binding.publicProject;
+}
+
 export function isEngineeringProject(projectId: string): boolean {
   return projectSpecs.some((spec) => spec.id === projectId);
 }
 
 export function resolveEngineeringProject(projectId: string, principal: AuthenticatedPrincipal, root = process.cwd()): EngineeringProject {
-  const project = engineeringProjects(root).find((item) => item.id === projectId);
+  const binding = canonicalProjectBinding(root, projectId);
+  const project = binding?.runtimeProject ?? engineeringProjects(root).find((item) => item.id === projectId);
   if (!project) throw new Error("Project is not registered for the engineering executor.");
-  if (!principal.scope.projectIds.includes(project.id)) throw new Error("Principal is not authorized for this project.");
+  if (!principal.scope.projectIds.includes(projectId as BuntyId<"PRJ">)) throw new Error("Principal is not authorized for this project.");
   return project;
 }
 
