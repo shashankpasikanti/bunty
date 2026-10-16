@@ -325,6 +325,13 @@ h2 {
   align-content: start;
 }
 
+.project-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-row);
+  margin-top: var(--space-section);
+}
+
 .status-tile {
   min-height: 48px;
   position: relative;

@@ -7,6 +7,7 @@ import { AuditLedger, verifyLedger, type LedgerEntry } from "../../../../service
 import { IncidentRegistry } from "../../../../services/self-development/src/phase5/incident-registry.js";
 import { MissionStore, type MissionState } from "../../../../services/self-development/src/phase5/mission-store.js";
 import { engineeringProjects } from "../../../../services/engineering-executor/src/project-registry.js";
+import { loadRegisteredProjectConnect } from "./external-project-read-model.js";
 
 export type ReadModelAvailability = "AVAILABLE" | "UNKNOWN" | "UNAVAILABLE";
 
@@ -21,6 +22,16 @@ export interface CommandCenterProject {
   readonly health: string;
   readonly readiness: string;
   readonly availability: ReadModelAvailability;
+  readonly details?: {
+    readonly stack: string;
+    readonly gitState: string;
+    readonly documentation: string;
+    readonly evidence: string;
+    readonly integrationReadiness: string;
+    readonly writeCapability: "DISABLED";
+    readonly nextAction: string;
+    readonly declaredCommands: readonly string[];
+  };
 }
 
 export interface CommandCenterMission {
@@ -361,7 +372,8 @@ function usage(entries: readonly LedgerEntry[]): CommandCenterUsage {
 
 export function loadCommandCenterReadModel(root = process.cwd(), requestedProjectId: unknown = DEFAULT_PROJECT): CommandCenterReadModel {
   const projectId = normalizeCommandCenterProjectId(requestedProjectId);
-  const projects = engineeringProjects(root);
+  const externalProject = loadRegisteredProjectConnect(root);
+  const projects = [...engineeringProjects(root), ...(externalProject ? [externalProject] : [])];
   const runtimeProjectId = projectId === DEFAULT_PROJECT ? RUNTIME_PROJECT : projectId;
   const selected = projects.find((project) => project.id === runtimeProjectId);
   if (!selected) throw new Error("Project is not registered.");
@@ -374,18 +386,22 @@ export function loadCommandCenterReadModel(root = process.cwd(), requestedProjec
   const branch = git(root, "branch", "--show-current");
   const current = missionData.state?.CURRENT_MISSION;
   const incidents = incidentRows(root, projectId, missionData.state);
-  const projectRows = projects.map((project) => ({
-    id: project.id,
-    name: project.name,
-    description: project.description,
-    repository: safeRepositoryLabel(root, project.repository),
-    status: project.id === runtimeProjectId ? (current?.STATUS ?? "IDLE") : "REGISTERED",
-    currentMissionId: project.id === runtimeProjectId ? current?.MISSION_ID ?? null : null,
-    lastActivity: project.id === runtimeProjectId ? missionData.state?.UPDATED_AT ?? null : null,
-    health: project.id === runtimeProjectId ? (missionData.state ? "OBSERVED" : "UNKNOWN") : "REGISTERED",
-    readiness: project.id === runtimeProjectId ? (missionData.state ? "READ_ONLY_READY" : "UNKNOWN") : "UNKNOWN",
-    availability: project.id === runtimeProjectId ? (missionData.state ? "AVAILABLE" : "UNKNOWN") : "AVAILABLE",
-  } satisfies CommandCenterProject));
+  const projectRows = projects.map((project) => {
+    const external = "details" in project ? project : null;
+    return {
+      id: project.id,
+      name: project.name,
+      description: project.description,
+      repository: safeRepositoryLabel(root, project.repository),
+      status: project.id === RUNTIME_PROJECT ? (current?.STATUS ?? "IDLE") : (external?.status ?? "REGISTERED"),
+      currentMissionId: project.id === RUNTIME_PROJECT ? current?.MISSION_ID ?? null : null,
+      lastActivity: project.id === RUNTIME_PROJECT ? missionData.state?.UPDATED_AT ?? null : null,
+      health: project.id === RUNTIME_PROJECT ? (missionData.state ? "OBSERVED" : "UNKNOWN") : (external?.health ?? "REGISTERED"),
+      readiness: project.id === RUNTIME_PROJECT ? (missionData.state ? "READ_ONLY_READY" : "UNKNOWN") : (external?.readiness ?? "UNKNOWN"),
+      availability: project.id === RUNTIME_PROJECT ? (missionData.state ? "AVAILABLE" : "UNKNOWN") : (external?.availability ?? "AVAILABLE"),
+      ...(external ? { details: external.details } : {}),
+    } satisfies CommandCenterProject;
+  });
   const latestAttestation = recordedAttestations.find((item) => item.status === "PASS" && item.integrity === "VALID") ?? null;
   return {
     generatedAt: new Date().toISOString(),

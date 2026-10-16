@@ -426,6 +426,8 @@ function RuntimeOverview({ model, selfDev, readModel }: Readonly<{ model: Comman
 
 function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
   const projectRows = readModel?.projects ?? model.projects.map((project) => ({ id: project.id, name: project.name, description: project.description, repository: project.workspace, status: project.id === model.activeProject ? "ACTIVE" : "REGISTERED", currentMissionId: null, lastActivity: null, health: "UNKNOWN", readiness: "UNKNOWN", availability: "UNKNOWN" as const }));
+  const externalProject = projectRows.find((project) => project.id === "PRJ-CONNECT");
+  const externalDetails = externalProject && "details" in externalProject ? externalProject.details : undefined;
   return (
     <section className="data-panel" id="projects" aria-label="Registered projects">
       <SectionTitle title="Projects" meta={`${projectRows.length} registered`} />
@@ -450,7 +452,17 @@ function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandC
           </tbody>
         </table>
       </div>
-      <p className="read-only-note">Project operations are intentionally unavailable here. Registration and workspace values come from the existing engineering project registry.</p>
+      {externalDetails ? (
+        <div className="project-detail-grid" aria-label="Project Connect read-only detail">
+          {Object.entries(externalDetails).map(([label, value]) => (
+            <div className="status-tile" key={label}>
+              <span>{label.replace(/[A-Z]/g, (letter) => ` ${letter}`).toUpperCase()}</span>
+              <strong>{Array.isArray(value) ? value.join(", ") || "NONE" : String(value)}</strong>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <p className="read-only-note">Project operations are intentionally unavailable here. Registration and workspace labels come from BUNTY&apos;s canonical project registries.</p>
     </section>
   );
 }

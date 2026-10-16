@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { loadCommandCenterReadModel, normalizeCommandCenterProjectId } from "../apps/web/app/api/command-center-read-model.js";
+import { readExternalProject } from "../apps/web/app/api/external-project-read-model.js";
 
 const repoRoot = process.cwd();
 
@@ -50,5 +51,37 @@ describe("Command Center read model", () => {
     assert.deepEqual(model.verification, []);
     assert.ok(model.attestations.every((item) => item.projectId === "PRJ-FIXTURECLEAN0"));
     assert.ok(model.projects.find((project) => project.id === "PRJ-FIXTURECLEAN0")?.repository.startsWith("registered fixture:"));
+  });
+
+  it("reads Project Connect through the external read-only adapter", () => {
+    const model = loadCommandCenterReadModel(repoRoot, "PRJ-CONNECT");
+    const project = model.projects.find((item) => item.id === "PRJ-CONNECT");
+    assert.ok(project);
+    assert.equal(project.currentMissionId, null);
+    assert.equal(project.details?.writeCapability, "DISABLED");
+    assert.equal(project.details?.gitState, "NOT_A_GIT_REPOSITORY");
+    assert.match(project.details?.stack ?? "", /Next\.js|Express|PostgreSQL/);
+    assert.match(project.details?.documentation ?? "", /README\.md/);
+    assert.deepEqual(model.missions, []);
+    assert.deepEqual(model.verification, []);
+    assert.deepEqual(model.attestations, []);
+    assert.equal(JSON.stringify(project).includes(repoRoot), false);
+    assert.equal(JSON.stringify(project).match(/(?:\.env|OPENROUTER_API_KEY|DATABASE_URL=|sk-)/i), null);
+  });
+
+  it("fails closed for an invalid registered path and preserves UNKNOWN evidence", () => {
+    const project = readExternalProject({ PROJECT_ID: "PRJ-CONNECT", NAME: "Project Connect", REPOSITORY: `${repoRoot}\\..\\not-registered` });
+    assert.equal(project.availability, "UNAVAILABLE");
+    assert.equal(project.health, "UNKNOWN");
+    assert.equal(project.details?.writeCapability, "DISABLED");
+    assert.equal(project.details?.evidence, "INVALID_REGISTERED_PATH");
+  });
+
+  it("does not expose a missing external repository or any write capability", () => {
+    const project = readExternalProject({ PROJECT_ID: "PRJ-CONNECT", NAME: "Project Connect", REPOSITORY: join(tmpdir(), "missing-project-connect") });
+    assert.equal(project.availability, "UNAVAILABLE");
+    assert.equal(project.readiness, "UNAVAILABLE");
+    assert.equal(project.details?.writeCapability, "DISABLED");
+    assert.equal(project.currentMissionId, null);
   });
 });
