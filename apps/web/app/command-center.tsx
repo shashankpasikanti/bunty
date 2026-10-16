@@ -21,6 +21,7 @@ import {
   type MissionApiResponse,
 } from "./mission-view";
 import type { SelfDevStatus } from "./api/self-dev-status";
+import type { CommandCenterReadModel } from "./api/command-center-read-model";
 import { SelfDevPanel } from "./self-dev-view";
 import { statusText, toneForStatus } from "./ui-format";
 
@@ -47,7 +48,7 @@ const sections = [
 const defaultCommand =
   "Inspect the selected authorized project. Find one real failing test or reproducible code defect, fix it, run the tests and verify the result. Do not deploy. Do not send external messages. No other project access. No security-policy changes.";
 
-export function CommandCenter({ model, initialView = "focus", initialOpsSection, selfDev }: Readonly<{ model: CommandCenterModel; initialView?: "focus" | "ops"; initialOpsSection?: string; selfDev?: SelfDevStatus }>) {
+export function CommandCenter({ model, initialView = "focus", initialOpsSection, selfDev, readModel }: Readonly<{ model: CommandCenterModel; initialView?: "focus" | "ops"; initialOpsSection?: string; selfDev?: SelfDevStatus; readModel?: CommandCenterReadModel }>) {
   const [missionResponse, setMissionResponse] = useState<MissionApiResponse | undefined>();
 
   useEffect(() => {
@@ -64,7 +65,7 @@ export function CommandCenter({ model, initialView = "focus", initialOpsSection,
   if (initialView === "focus") {
     return <FocusMode model={model} live={live} records={records} onMissionUpdated={handleMissionUpdated} />;
   }
-  return <OpsView model={model} live={live} records={records} section={initialOpsSection ?? "command"} onMissionUpdated={handleMissionUpdated} {...(selfDev ? { selfDev } : {})} />;
+  return <OpsView model={model} live={live} records={records} section={initialOpsSection ?? "command"} onMissionUpdated={handleMissionUpdated} {...(selfDev ? { selfDev } : {})} {...(readModel ? { readModel } : {})} />;
 }
 
 function OpsView({
@@ -74,6 +75,7 @@ function OpsView({
   section,
   onMissionUpdated,
   selfDev,
+  readModel,
 }: Readonly<{
   model: CommandCenterModel;
   live: MissionApiResponse | undefined;
@@ -81,6 +83,7 @@ function OpsView({
   section: string;
   onMissionUpdated: (response: MissionApiResponse) => void;
   selfDev?: SelfDevStatus;
+  readModel?: CommandCenterReadModel;
 }>) {
   const [selectedNodeId, setSelectedNodeId] = useState(model.graph.nodes[0]?.id ?? "");
   const [eventFilter, setEventFilter] = useState("");
@@ -143,12 +146,12 @@ function OpsView({
           <MissionIndicator mission={live.mission} reviewHref="/ops/approvals" {...(live.currentApproval ? { approval: live.currentApproval } : {})} />
         ) : null}
 
-        {section === "command" ? <RuntimeOverview model={model} selfDev={selfDev} /> : null}
-        {section === "projects" ? <ProjectsPanel model={model} selfDev={selfDev} /> : null}
+        {section === "command" ? <RuntimeOverview model={model} selfDev={selfDev} readModel={readModel} /> : null}
+        {section === "projects" ? <ProjectsPanel model={model} selfDev={selfDev} readModel={readModel} /> : null}
         {section === "task" ? <TaskChatReadOnly /> : null}
-        {section === "missions" ? <MissionsPanel model={model} live={live} selfDev={selfDev} /> : null}
-        {section === "approvals" ? <ReadOnlyApprovals model={model} live={live} selfDev={selfDev} /> : null}
-        {section === "incidents" ? <IncidentsPanel selfDev={selfDev} /> : null}
+        {section === "missions" ? <MissionsPanel model={model} live={live} selfDev={selfDev} readModel={readModel} /> : null}
+        {section === "approvals" ? <ReadOnlyApprovals model={model} live={live} selfDev={selfDev} readModel={readModel} /> : null}
+        {section === "incidents" ? <IncidentsPanel selfDev={selfDev} readModel={readModel} /> : null}
 
         {show("graph") ? (
           <section className="workbench" id="graph" aria-label="Live intelligence graph">
@@ -203,7 +206,7 @@ function OpsView({
         {show("context") ? <DashboardTable id="context" title="Context" table={model.pages.context} records={records} /> : null}
         {show("knowledge") ? <DashboardTable id="knowledge" title="Knowledge / RAG" table={model.pages.knowledge} records={records} /> : null}
         {show("memory") ? <DashboardTable id="memory" title="Memory" table={model.pages.memory} records={records} /> : null}
-        {show("evidence") ? <EvidencePanel model={model} selfDev={selfDev} records={records} /> : null}
+        {show("evidence") ? <EvidencePanel model={model} selfDev={selfDev} records={records} readModel={readModel} /> : null}
         {show("self-dev") && selfDev ? <SelfDevPanel status={selfDev} /> : null}
         {show("decisions") ? <DashboardTable id="decisions" title="Decision Intelligence" table={model.pages.decisions} records={records} /> : null}
         {show("tools") ? <DashboardTable id="tools" title="Tools / MCP" table={model.pages.tools} records={records} /> : null}
@@ -394,9 +397,10 @@ function OpsMissionPanel({ model, live, showApprovalCallout }: Readonly<{ model:
   );
 }
 
-function RuntimeOverview({ model, selfDev }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined }>) {
+function RuntimeOverview({ model, selfDev, readModel }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
   const core = selfDev?.certifiedCore;
-  const mission = selfDev?.mission;
+  const runtime = readModel?.runtime;
+  const mission = readModel?.missions.find((item) => !item.historical) ?? selfDev?.mission;
   return (
     <section className="runtime-overview" aria-label="BUNTY runtime overview">
       <div className="section-title">
@@ -405,11 +409,11 @@ function RuntimeOverview({ model, selfDev }: Readonly<{ model: CommandCenterMode
       </div>
       <div className="runtime-summary-grid">
         <Metric label="Active project" value={model.projects.find((project) => project.id === model.activeProject)?.name ?? model.activeProject} />
-        <Metric label="Certified core" value={core?.commit ? `${core.tag} @ ${core.commit.slice(0, 8)}` : "NOT_AVAILABLE"} mono />
+        <Metric label="Certified core" value={runtime?.coreCommit ? `${runtime.coreTag} @ ${runtime.coreCommit.slice(0, 8)}` : core?.commit ? `${core.tag} @ ${core.commit.slice(0, 8)}` : "NOT_AVAILABLE"} mono />
         <Metric label="Current mission" value={mission?.id ?? "NONE"} mono />
         <Metric label="Mission state" value={mission?.status ?? "NO_CURRENT_MISSION"} />
-        <Metric label="Last accepted commit" value={selfDev?.head ?? "NOT_AVAILABLE"} mono />
-        <Metric label="Pending approvals" value={model.currentApproval?.state === "REQUESTED" ? "1" : "0"} />
+        <Metric label="Current HEAD" value={runtime?.head ?? selfDev?.head ?? "NOT_AVAILABLE"} mono />
+        <Metric label="Pending approvals" value={String(readModel?.decisions.length ?? (model.currentApproval?.state === "REQUESTED" ? 1 : 0))} />
       </div>
       <div className="runtime-note">
         <span className={`status-dot ${toneForStatus(selfDev?.controlPlane?.operational ?? "UNKNOWN")}`} aria-hidden="true" />
@@ -420,26 +424,26 @@ function RuntimeOverview({ model, selfDev }: Readonly<{ model: CommandCenterMode
   );
 }
 
-function ProjectsPanel({ model, selfDev }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined }>) {
+function ProjectsPanel({ model, selfDev, readModel }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
+  const projectRows = readModel?.projects ?? model.projects.map((project) => ({ id: project.id, name: project.name, description: project.description, repository: project.workspace, status: project.id === model.activeProject ? "ACTIVE" : "REGISTERED", currentMissionId: null, lastActivity: null, health: "UNKNOWN", readiness: "UNKNOWN", availability: "UNKNOWN" as const }));
   return (
     <section className="data-panel" id="projects" aria-label="Registered projects">
-      <SectionTitle title="Projects" meta={`${model.projects.length} registered`} />
+      <SectionTitle title="Projects" meta={`${projectRows.length} registered`} />
       <div className="table-frame">
         <table>
           <thead><tr><th>Project</th><th>ID</th><th>Workspace</th><th>Status</th><th>Current mission</th><th>Last activity</th><th>Health</th></tr></thead>
           <tbody>
-            {model.projects.map((project) => {
+            {projectRows.map((project) => {
               const active = project.id === model.activeProject;
-              const currentMission = active ? selfDev?.mission : undefined;
               return (
                 <tr key={project.id}>
                   <td><strong>{project.name}</strong><small className="table-subtext">{project.description}</small></td>
                   <td><code>{project.id}</code></td>
-                  <td><code>{project.workspace}</code></td>
-                  <td><span className={`badge ${active ? "blue" : "neutral"}`}>{active ? "ACTIVE" : "REGISTERED"}</span></td>
-                  <td>{currentMission ? <code>{currentMission.id}</code> : <span className="not-available">NONE</span>}</td>
-                  <td>{selfDev?.autopilot?.updatedAt && active ? new Date(selfDev.autopilot.updatedAt).toLocaleString() : <span className="not-available">NOT_AVAILABLE</span>}</td>
-                  <td><span className={`badge ${active ? toneForStatus(selfDev?.controlPlane?.operational ?? "UNKNOWN") : "neutral"}`}>{active ? selfDev?.controlPlane?.operational ?? "UNKNOWN" : "REGISTERED"}</span></td>
+                  <td><code>{project.repository}</code></td>
+                  <td><span className={`badge ${toneForStatus(project.status)}`}>{project.status}</span></td>
+                  <td>{project.currentMissionId ? <code>{project.currentMissionId}</code> : <span className="not-available">NONE</span>}</td>
+                  <td>{project.lastActivity ? new Date(project.lastActivity).toLocaleString() : <span className="not-available">NOT_AVAILABLE</span>}</td>
+                  <td><span className={`badge ${toneForStatus(project.health)}`}>{project.health}</span></td>
                 </tr>
               );
             })}
@@ -470,16 +474,27 @@ function TaskChatReadOnly() {
   );
 }
 
-function MissionsPanel({ model, live, selfDev }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined }>) {
-  const mission = selfDev?.mission;
+function MissionsPanel({ model, live, selfDev, readModel }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
+  const missions = readModel?.missions ?? [];
+  const mission = missions.find((item) => !item.historical) ?? selfDev?.mission;
   return (
     <section className="data-panel" id="missions" aria-label="Missions">
-      <SectionTitle title="Missions" meta={mission ? "PRJ-BUNTY CONTROL-PLANE STATE" : "NO P5 MISSION STATE"} />
+      <SectionTitle title="Missions" meta={missions.length > 0 ? `${missions.length} canonical records` : mission ? "PRJ-BUNTY CONTROL-PLANE STATE" : "NO P5 MISSION STATE"} />
       <div className="table-frame">
         <table>
           <thead><tr><th>Mission ID</th><th>Capability</th><th>Status</th><th>Work ID</th><th>Current stage</th><th>Verification</th><th>Next action</th></tr></thead>
           <tbody>
-            {mission ? (
+            {missions.length > 0 ? missions.map((item) => (
+              <tr key={item.id}>
+                <td><code>{item.id}</code></td>
+                <td>{item.capability}<small className="table-subtext">{item.backlog}</small></td>
+                <td><span className={`badge ${toneForStatus(item.status)}`}>{statusText(item.status)}</span></td>
+                <td><code>{item.workIds.join(", ") || "NONE"}</code></td>
+                <td>{item.stage}</td>
+                <td>{item.historical ? "HISTORICAL" : readModel?.runtime.coreState ?? model.status.productionReadiness}</td>
+                <td>{item.nextAction}</td>
+              </tr>
+            )) : mission ? (
               <tr>
                 <td><code>{mission.id}</code></td>
                 <td>{mission.capability}<small className="table-subtext">{mission.backlog}</small></td>
@@ -510,7 +525,7 @@ function MissionsPanel({ model, live, selfDev }: Readonly<{ model: CommandCenter
   );
 }
 
-function ReadOnlyApprovals({ model, live, selfDev }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined }>) {
+function ReadOnlyApprovals({ model, live, selfDev, readModel }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
   const approval = live?.currentApproval ?? model.currentApproval;
   return (
     <section className="data-panel approval-readonly" id="approval-review" aria-label="Read-only approvals">
@@ -527,18 +542,19 @@ function ReadOnlyApprovals({ model, live, selfDev }: Readonly<{ model: CommandCe
       ) : (
         <EmptyState title="No pending approval" detail={selfDev?.autopilot?.gate ? `AUTOPILOT GATE: ${selfDev.autopilot.gate}` : "EMPTY"} />
       )}
+      {readModel?.decisions.map((decision) => <div className="read-model-decision" key={decision.id}><strong>{decision.type}</strong><span>{decision.status}</span><code>{decision.action}</code></div>)}
       <p className="read-only-note">Approve, reject, merge, capability-state and acceptance-spec decisions are visible only when an existing read model exposes them. No buttons in this screen call a governed action.</p>
     </section>
   );
 }
 
-function EvidencePanel({ model, selfDev, records }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; records: readonly RecordDetail[] }>) {
+function EvidencePanel({ model, selfDev, records, readModel }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; records: readonly RecordDetail[]; readModel: CommandCenterReadModel | undefined }>) {
   const core = selfDev?.certifiedCore;
   const observedRows = [
-    { id: "CORE", cells: [core?.tag ?? "bunty-v0.1-core", core?.commit ?? "NOT_AVAILABLE", core?.state ?? "NOT_CERTIFIED", "Git tag read-only"] },
-    { id: "HEAD", cells: ["CURRENT_HEAD", selfDev?.head ?? "NOT_AVAILABLE", "OBSERVED", "git rev-parse"] },
-    { id: "WORK", cells: ["LINKED_WORK_ORDERS", selfDev?.workOrders.map((order) => order.id).join(", ") || "NONE", "OBSERVED", "mission artifacts"] },
-    { id: "MODEL_USAGE", cells: ["MODEL_CALLS / COST", "NOT_AVAILABLE", "NOT_REPORTED", "No UI usage bridge yet"] },
+    { id: "CORE", cells: [readModel?.runtime.coreTag ?? core?.tag ?? "bunty-v0.1-core", readModel?.runtime.coreCommit ?? core?.commit ?? "NOT_AVAILABLE", readModel?.runtime.coreState ?? core?.state ?? "NOT_CERTIFIED", "Git tag read-only"] },
+    { id: "HEAD", cells: ["CURRENT_HEAD", readModel?.runtime.head ?? selfDev?.head ?? "NOT_AVAILABLE", "OBSERVED", "git rev-parse"] },
+    { id: "WORK", cells: ["LINKED_WORK_ORDERS", readModel?.verification.map((item) => item.workId).join(", ") || selfDev?.workOrders.map((order) => order.id).join(", ") || "NONE", "OBSERVED", "canonical work ledgers"] },
+    { id: "MODEL_USAGE", cells: ["MODEL_CALLS / COST", readModel?.modelUsage.modelCalls === null ? "UNKNOWN" : `${readModel?.modelUsage.modelCalls} / $${readModel?.modelUsage.costUsd?.toFixed(4) ?? "UNKNOWN"}`, readModel?.modelUsage.availability ?? "UNKNOWN", "USAGE_RECORDED"] },
   ];
   return (
     <>
@@ -550,15 +566,17 @@ function EvidencePanel({ model, selfDev, records }: Readonly<{ model: CommandCen
             <tbody>{observedRows.map((row) => { const state = row.cells[2] ?? "NOT_AVAILABLE"; return <tr key={row.id}><td><code>{row.cells[0]}</code></td><td><code>{row.cells[1]}</code></td><td><span className={`badge ${toneForStatus(state)}`}>{state}</span></td><td>{row.cells[3]}</td></tr>; })}</tbody>
           </table>
         </div>
-        <p className="read-only-note">Full regression, security, named-test, attestation and cost details are not promoted into a single safe UI read model yet. The existing evidence table below remains available as mixed runtime evidence.</p>
+        <p className="read-only-note">Verification and attestation rows come from canonical work ledgers and recorded baseline artifacts. Missing source data remains UNKNOWN.</p>
       </section>
+      {readModel ? <section className="data-panel" aria-label="Canonical verification records"><SectionTitle title="Canonical verification" meta={`${readModel.verification.length} records · ${readModel.attestations.length} attestations`} /><div className="table-frame"><table><thead><tr><th>Run</th><th>Work / patch</th><th>Typecheck</th><th>Regression</th><th>Security</th><th>Named tests</th><th>Attestation</th></tr></thead><tbody>{readModel.verification.map((item) => <tr key={item.id}><td><code>{item.id}</code></td><td><code>{item.workId} / {item.patchId ?? "UNKNOWN"}</code></td><td>{item.typecheck}</td><td>{item.fullRegression}</td><td>{item.security}</td><td>{item.namedTests}</td><td><code>{item.attestationId ?? "UNKNOWN"}</code></td></tr>)}</tbody></table></div></section> : null}
+      {readModel ? <section className="data-panel" aria-label="Baseline attestations"><SectionTitle title="Baseline attestations" meta="RECORDED ARTIFACTS" /><div className="table-frame"><table><thead><tr><th>Attestation</th><th>Revision</th><th>Status</th><th>Tests</th><th>Pass / fail</th><th>Shards</th><th>Integrity</th></tr></thead><tbody>{readModel.attestations.slice(0, 8).map((item) => <tr key={item.id}><td><code>{item.id}</code></td><td><code>{item.revision.slice(0, 12)}</code></td><td>{item.status}</td><td>{item.tests ?? "UNKNOWN"}</td><td>{item.pass ?? "UNKNOWN"} / {item.fail ?? "UNKNOWN"}</td><td>{item.shards ?? "UNKNOWN"}</td><td>{item.integrity}</td></tr>)}</tbody></table></div></section> : null}
       <DashboardTable id="evidence" title="Evidence records" table={model.pages.evidence} records={records} initialLimit={8} />
     </>
   );
 }
 
-function IncidentsPanel({ selfDev }: Readonly<{ selfDev: SelfDevStatus | undefined }>) {
-  const incidents = selfDev?.incidents ?? [];
+function IncidentsPanel({ selfDev, readModel }: Readonly<{ selfDev: SelfDevStatus | undefined; readModel: CommandCenterReadModel | undefined }>) {
+  const incidents = readModel?.incidents ?? selfDev?.incidents.map((incident) => ({ ...incident, status: "UNKNOWN", historical: true, timestamp: null, missionId: incident.missionId === "NOT_AVAILABLE" ? null : incident.missionId, workId: incident.workId === "NOT_AVAILABLE" ? null : incident.workId })) ?? [];
   return (
     <section className="data-panel" id="incidents" aria-label="Incidents">
       <SectionTitle title="Incidents" meta={`${incidents.length} ledger records`} />
@@ -566,7 +584,7 @@ function IncidentsPanel({ selfDev }: Readonly<{ selfDev: SelfDevStatus | undefin
         <div className="table-frame">
           <table>
             <thead><tr><th>Incident ID</th><th>Class</th><th>Mission</th><th>Work</th><th>Root cause</th><th>Human required</th><th>Failure code</th><th>Remediation</th></tr></thead>
-            <tbody>{incidents.map((incident) => <tr key={`${incident.id}-${incident.failureCode}`}><td><code>{incident.id}</code><small className="table-subtext">{incident.summary}</small></td><td><span className={`badge ${toneForStatus(incident.class)}`}>{incident.class}</span></td><td><code>{incident.missionId}</code></td><td><code>{incident.workId}</code></td><td>{incident.rootCause}</td><td>{incident.humanRequired ? "YES" : "NO"}</td><td><code>{incident.failureCode}</code></td><td><code>{incident.remediationId}</code></td></tr>)}</tbody>
+            <tbody>{incidents.map((incident) => <tr key={`${incident.id}-${incident.workId ?? "none"}`}><td><code>{incident.id}</code><small className="table-subtext">{incident.historical ? "HISTORICAL" : "ACTIVE"}</small></td><td><span className={`badge ${toneForStatus(incident.class)}`}>{incident.class}</span></td><td><code>{incident.missionId ?? "UNKNOWN"}</code></td><td><code>{incident.workId ?? "UNKNOWN"}</code></td><td>{incident.rootCause}</td><td>{incident.humanRequired ? "YES" : "NO"}</td><td><code>{incident.failureCode}</code></td><td><code>{incident.remediationId}</code></td></tr>)}</tbody>
           </table>
         </div>
       )}
