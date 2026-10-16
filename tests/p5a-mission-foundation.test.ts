@@ -658,6 +658,50 @@ describe("P5A CONTINUE controller", () => {
     assert.deepEqual([capability.STATUS, capability.VERIFICATION_LEVEL], ["PLANNED", "NONE"]);
   });
 
+  it("reconciles a cancelled mission through the governed capability-state proposal without false completion", () => {
+    const root = singleCandidateRoot();
+    editJson(root, CANONICAL_REGISTRY_PATHS.capabilities, (json) => {
+      const capability = json.capabilities.find((item: any) => item.CAPABILITY_ID === "CAP-UX-900");
+      capability.STATUS = "PARTIAL";
+      capability.VERIFICATION_LEVEL = "IMPLEMENTED";
+    });
+    const mission = planned(continueMission({ root }));
+    planned(approveMission({ root }, mission.MISSION_ID, HUMAN));
+    const workId = writeWorkOrder(root, "RUNNING");
+    const patchId = "PATCH-FIXTURE-CANCELLED";
+    AuditLedger.forWorkOrder(root, workId).append("PATCH_CREATED", { WORK_ID: workId, PATCH_ID: patchId }, {});
+    const workOrderBefore = readFileSync(join(root, "artifacts", "self-dev", workId, "work-order.json"), "utf8");
+    const workLedgerBefore = readFileSync(join(root, "artifacts", "self-dev", workId, "ledger.jsonl"), "utf8");
+    planned(linkMissionWork({ root }, mission.MISSION_ID, workId));
+    assert.equal(planned(syncMission({ root })).STATUS, "RUNNING");
+    const cancelled = planned(cancelMission({ root }, mission.MISSION_ID, HUMAN, "fixture cancellation"));
+    assert.equal(cancelled.STATUS, "CANCELLED");
+    assert.deepEqual([registryCapability(root, "CAP-UX-900").STATUS, registryCapability(root, "CAP-UX-900").VERIFICATION_LEVEL], ["PARTIAL", "IMPLEMENTED"]);
+
+    const blocked = continueMission({ root });
+    assert.equal(blocked.kind, "REQUIRES_REGISTRY_UPDATE");
+    assert.match(blocked.kind === "REQUIRES_REGISTRY_UPDATE" ? blocked.message : "", /capability-state apply --as USR-<YOU> --proposal/);
+    const proposalPath = capabilityStateProposalPath(root, "PRJ-BUNTY", mission.MISSION_ID);
+    const proposal = JSON.parse(readFileSync(proposalPath, "utf8"));
+    assert.deepEqual([proposal.PROPOSED.STATUS, proposal.PROPOSED.VERIFICATION_LEVEL], ["PARTIAL", "IMPLEMENTED"]);
+    assert.ok(proposal.EVIDENCE.includes(mission.MISSION_ID));
+    assert.ok(proposal.EVIDENCE.includes(workId));
+    assert.ok(proposal.EVIDENCE.includes(patchId));
+    assert.ok(proposal.EVIDENCE.some((item: string) => item.startsWith("MISSION_CANCELLED seq ")));
+    assert.equal(proposal.MODEL_CALLS, 0);
+
+    const applied = applyCapabilityStateProposal({ root, projectId: "PRJ-BUNTY", proposalPath, decision: "APPROVE", actor: HUMAN.actor, effectiveDate: "2026-10-16", now: () => "2026-10-16T00:00:00.000Z" });
+    assert.equal(applied.status, "APPLIED", applied.status === "REFUSED" ? applied.issues.join(" ") : "");
+    assert.deepEqual([registryCapability(root, "CAP-UX-900").STATUS, registryCapability(root, "CAP-UX-900").VERIFICATION_LEVEL], ["PARTIAL", "IMPLEMENTED"]);
+    assert.ok(registryCapability(root, "CAP-UX-900").EVIDENCE.includes(patchId));
+    assert.equal(readFileSync(join(root, "artifacts", "self-dev", workId, "work-order.json"), "utf8"), workOrderBefore);
+    assert.equal(readFileSync(join(root, "artifacts", "self-dev", workId, "ledger.jsonl"), "utf8"), workLedgerBefore);
+    assert.equal(new MissionStore(root, "PRJ-BUNTY").load().LAST_COMPLETED_MISSION?.STATUS, "CANCELLED");
+    const fresh = planned(continueMission({ root }));
+    assert.notEqual(fresh.MISSION_ID, mission.MISSION_ID);
+    assert.match(capabilityDoneLabel(registryCapability(root, "CAP-UX-900")), /^NOT DONE/);
+  });
+
   it("governed capability-state apply changes only the approved target entry and fails closed when stale", () => {
     const root = singleCandidateRoot();
     const before = registryHashes(root);

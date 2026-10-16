@@ -11,7 +11,7 @@ import type { Mission } from "./mission-contract.js";
 
 export const CAPABILITY_REGISTRY_PATH = "docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json";
 
-export type ProposedCapabilityStatus = "IMPLEMENTED" | "COMPLETE";
+export type ProposedCapabilityStatus = "PARTIAL" | "IMPLEMENTED" | "COMPLETE";
 export type ProposedVerificationLevel = "NONE" | "IMPLEMENTED" | "SUBSYSTEM_VERIFIED" | "INTEGRATION_VERIFIED" | "FULL_REGRESSION_VERIFIED" | "SECURITY_VERIFIED" | "END_TO_END_CERTIFIED" | "PROVEN";
 
 export interface CapabilityStateProposal {
@@ -88,13 +88,15 @@ function evidenceForWork(root: string, workId: string): { readonly evidence: rea
   };
 }
 
-export function buildCapabilityStateProposal(root: string, mission: Mission, input: { readonly completedBy: string; readonly missionCompletedSeq: number }): CapabilityStateProposal {
+export function buildCapabilityStateProposal(root: string, mission: Mission, input: { readonly completedBy: string; readonly missionCompletedSeq: number; readonly preserveCurrentState?: boolean }): CapabilityStateProposal {
   const registryText = readFileSync(join(root, CAPABILITY_REGISTRY_PATH), "utf8");
+  const registry = JSON.parse(registryText) as { readonly capabilities?: readonly { readonly CAPABILITY_ID?: string; readonly STATUS?: string; readonly VERIFICATION_LEVEL?: string }[] };
+  const current = registry.capabilities?.find((item) => item.CAPABILITY_ID === mission.CAPABILITY_ID);
   const work = mission.WORK_IDS.map((workId) => evidenceForWork(root, workId));
   const evidence = uniq([
     ...work.flatMap((item) => item.evidence),
     mission.MISSION_ID,
-    `MISSION_COMPLETED seq ${input.missionCompletedSeq}`,
+    `${mission.STATUS === "COMPLETE" ? "MISSION_COMPLETED" : "MISSION_CANCELLED"} seq ${input.missionCompletedSeq}`,
     `CLOSED_BY ${input.completedBy}`,
   ]);
   const missing = [
@@ -106,6 +108,14 @@ export function buildCapabilityStateProposal(root: string, mission: Mission, inp
   const security = work.length > 0 && work.every((item) => item.security);
   const endToEnd = work.length > 0 && work.every((item) => item.endToEnd);
   const level: ProposedVerificationLevel = missing.length === 0 && fullRegression && security && endToEnd ? "PROVEN" : security ? "SECURITY_VERIFIED" : fullRegression ? "FULL_REGRESSION_VERIFIED" : "IMPLEMENTED";
+  if (input.preserveCurrentState && current?.STATUS !== "PARTIAL" && current?.STATUS !== "IMPLEMENTED") throw new Error(`Cannot preserve ${mission.CAPABILITY_ID}: canonical STATUS is ${current?.STATUS ?? "missing"}.`);
+  if (input.preserveCurrentState && !(["NONE", "IMPLEMENTED", "SUBSYSTEM_VERIFIED", "INTEGRATION_VERIFIED", "FULL_REGRESSION_VERIFIED", "SECURITY_VERIFIED", "END_TO_END_CERTIFIED", "PROVEN"] as readonly string[]).includes(current?.VERIFICATION_LEVEL ?? "")) throw new Error(`Cannot preserve ${mission.CAPABILITY_ID}: canonical VERIFICATION_LEVEL is ${current?.VERIFICATION_LEVEL ?? "missing"}.`);
+  const proposedStatus: ProposedCapabilityStatus = input.preserveCurrentState
+    ? current!.STATUS as ProposedCapabilityStatus
+    : level === "PROVEN" ? "COMPLETE" : "IMPLEMENTED";
+  const proposedVerificationLevel: ProposedVerificationLevel = input.preserveCurrentState
+    ? current!.VERIFICATION_LEVEL as ProposedVerificationLevel
+    : level;
   return {
     SCHEMA: 1,
     KIND: "CAPABILITY_STATE_UPDATE_PROPOSAL",
@@ -115,10 +125,12 @@ export function buildCapabilityStateProposal(root: string, mission: Mission, inp
     MISSION_ID: mission.MISSION_ID,
     TARGET: CAPABILITY_REGISTRY_PATH,
     REGISTRY_SHA256: sha256(registryText),
-    PROPOSED: { STATUS: level === "PROVEN" ? "COMPLETE" : "IMPLEMENTED", VERIFICATION_LEVEL: level },
+    PROPOSED: { STATUS: proposedStatus, VERIFICATION_LEVEL: proposedVerificationLevel },
     EVIDENCE: evidence,
     MISSING_FOR_PROVEN: missing,
-    NOTES: level === "PROVEN" ? `Promote ${mission.CAPABILITY_ID} to PROVEN after accepted work, full regression PASS, security PASS, end-to-end evidence and human mission completion by ${input.completedBy}.` : `Do not mark ${mission.CAPABILITY_ID} PROVEN yet; missing governed evidence is listed in MISSING_FOR_PROVEN.`,
+    NOTES: input.preserveCurrentState
+      ? `Preserve ${mission.CAPABILITY_ID} at ${proposedStatus}/${proposedVerificationLevel} after ${mission.STATUS} mission ${mission.MISSION_ID}; no completion or PROVEN claim is made. Future verification may propose a higher governed state.`
+      : level === "PROVEN" ? `Promote ${mission.CAPABILITY_ID} to PROVEN after accepted work, full regression PASS, security PASS, end-to-end evidence and human mission completion by ${input.completedBy}.` : `Do not mark ${mission.CAPABILITY_ID} PROVEN yet; missing governed evidence is listed in MISSING_FOR_PROVEN.`,
     HUMAN_DECISION: {
       APPROVE: `Review this proposal, then apply it with ${humanCommand("CAPABILITY_STATE_APPLY", { as: "USR-<YOU>", proposal: "PATH", decision: "APPROVE" })}.`,
       REJECT: `Leave the capability registry unchanged and record the decision with ${humanCommand("CAPABILITY_STATE_APPLY", { as: "USR-<YOU>", proposal: "PATH", decision: "REJECT", reason: "..." })}.`,
@@ -127,7 +139,7 @@ export function buildCapabilityStateProposal(root: string, mission: Mission, inp
   };
 }
 
-export function writeCapabilityStateProposal(root: string, mission: Mission, input: { readonly completedBy: string; readonly missionCompletedSeq: number }): { readonly path: string; readonly proposal: CapabilityStateProposal } {
+export function writeCapabilityStateProposal(root: string, mission: Mission, input: { readonly completedBy: string; readonly missionCompletedSeq: number; readonly preserveCurrentState?: boolean }): { readonly path: string; readonly proposal: CapabilityStateProposal } {
   const proposal = buildCapabilityStateProposal(root, mission, input);
   const path = capabilityStateProposalPath(root, mission.PROJECT_ID, mission.MISSION_ID);
   mkdirSync(join(phase5Dir(root, mission.PROJECT_ID), "drafts"), { recursive: true });
@@ -156,6 +168,7 @@ function validateProposal(proposal: CapabilityStateProposal): string[] {
   if (proposal.TARGET !== CAPABILITY_REGISTRY_PATH) issues.push(`TARGET must be ${CAPABILITY_REGISTRY_PATH}.`);
   if (!/^CAP-[A-Z0-9-]+$/.test(proposal.CAPABILITY_ID)) issues.push("CAPABILITY_ID is invalid.");
   if (!/^MSN-[A-Z0-9]+$/.test(proposal.MISSION_ID)) issues.push("MISSION_ID is invalid.");
+  if (!(proposal.PROPOSED.STATUS === "PARTIAL" || proposal.PROPOSED.STATUS === "IMPLEMENTED" || proposal.PROPOSED.STATUS === "COMPLETE")) issues.push("PROPOSED.STATUS is invalid.");
   if (proposal.PROPOSED.STATUS === "COMPLETE" && proposal.PROPOSED.VERIFICATION_LEVEL !== "PROVEN") issues.push("COMPLETE requires VERIFICATION_LEVEL PROVEN.");
   if (proposal.PROPOSED.VERIFICATION_LEVEL === "PROVEN" && proposal.MISSING_FOR_PROVEN.length > 0) issues.push(`PROVEN evidence is incomplete: ${proposal.MISSING_FOR_PROVEN.join(" ")}`);
   if (!Array.isArray(proposal.EVIDENCE) || proposal.EVIDENCE.length === 0) issues.push("EVIDENCE must be non-empty.");

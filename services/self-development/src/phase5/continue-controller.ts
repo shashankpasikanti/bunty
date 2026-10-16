@@ -299,6 +299,12 @@ export function missionFromCandidate(candidate: Candidate, whySelected: string, 
   });
 }
 
+function closedMissionFor(store: MissionStore, missionId: string): { readonly mission: Mission; readonly seq: number } | null {
+  const entry = store.ledger.entries().filter((item) => item.event === "MISSION_CANCELLED" && item.ids.MISSION_ID === missionId).at(-1);
+  const mission = (entry?.data as { readonly detail?: { readonly mission?: Mission } } | undefined)?.detail?.mission;
+  return entry && mission?.MISSION_ID === missionId && mission.STATUS === "CANCELLED" ? { mission, seq: entry.seq } : null;
+}
+
 export interface ControllerContext {
   readonly root: string;
   readonly projectId?: string;
@@ -433,7 +439,13 @@ export function continueMission(context: ControllerContext): ControllerOutcome {
   }
   const mission = missionFromCandidate(selection.candidate, selection.whySelected, registries, (context.now ?? (() => new Date().toISOString()))());
   if (state.CLOSED_MISSIONS.includes(mission.MISSION_ID)) {
-    const message = `Mission ${mission.MISSION_ID} for ${mission.CAPABILITY_ID} was already closed and the canonical registries have not changed since. ${docsDecision("CAPABILITY_STATE", "update the capability, backlog and evidence records before continuing")}`;
+    const historical = closedMissionFor(store, mission.MISSION_ID);
+    const proposalPath = capabilityStateProposalPath(context.root, mission.PROJECT_ID, mission.MISSION_ID);
+    if (historical && !existsSync(proposalPath)) {
+      writeCapabilityStateProposal(context.root, historical.mission, { completedBy: historical.mission.CLOSED_BY ?? "USR-UNKNOWN", missionCompletedSeq: historical.seq, preserveCurrentState: true });
+    }
+    const proposal = historical ? ` A governed capability-state proposal is available at ${proposalPath}; review and apply it with ${humanCommand("CAPABILITY_STATE_APPLY", { as: HUMAN_PLACEHOLDER, proposal: `artifacts/phase5/${mission.PROJECT_ID}/drafts/${mission.MISSION_ID}.capability-state-proposal.json`, decision: "APPROVE" })}, or reject it with ${humanCommand("CAPABILITY_STATE_APPLY", { as: HUMAN_PLACEHOLDER, proposal: `artifacts/phase5/${mission.PROJECT_ID}/drafts/${mission.MISSION_ID}.capability-state-proposal.json`, decision: "REJECT", reason: "..." })}.` : "";
+    const message = `Mission ${mission.MISSION_ID} for ${mission.CAPABILITY_ID} was already closed and the canonical registries have not changed since.${proposal} ${docsDecision("CAPABILITY_STATE", "review and govern the capability, backlog and evidence records before continuing")}`;
     return { kind: "REQUIRES_REGISTRY_UPDATE", state, selection, message };
   }
   const issues = validateMission(mission);
