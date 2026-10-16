@@ -38,14 +38,13 @@ import {
   humanMergeAcceptedWork,
   applyCapabilityStateProposal,
   applyAcceptanceSpecProposal,
-  authorizeVerificationExtension,
   validateProposalAtHead,
   acquireProjectLease,
   breakUnverifiableLease,
   runSelfHeal,
   SELF_HEAL_OWNER,
 } from "../dist/services/self-development/src/phase5/index.js";
-import { createEngineOps, decidePendingWorkOrder, humanPrincipalFor } from "../dist/services/self-development/src/engine-ops.js";
+import { authorizeVerificationExtension, createEngineOps, decidePendingWorkOrder, humanPrincipalFor } from "../dist/services/self-development/src/engine-ops.js";
 import { createSelfHealEnvironment } from "../dist/services/self-development/src/phase5/self-heal/engine-actions.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));

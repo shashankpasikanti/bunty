@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { protectedMatch } from "../services/self-development/src/protected-boundary.js";
+import { authorizeVerificationExtension } from "../services/self-development/src/engine-ops.js";
 import {
   HUMAN_ACTIONS,
   HUMAN_DOCS_DECISIONS,
@@ -98,5 +99,12 @@ describe("P5K human actions (DEC-041): every action BUNTY names exists", () => {
 
   it("6. the test file is protected under GATE-SECURITY-TESTS-P5K", () => {
     assert.equal(protectedMatch("tests/p5k-human-actions.test.ts")?.ruleId, "GATE-SECURITY-TESTS-P5K");
+  });
+
+  it("7. verification extension uses the governed engine API and CLI dispatch", () => {
+    assert.equal(typeof authorizeVerificationExtension, "function");
+    assert.match(BUNTY, /import \{ authorizeVerificationExtension, createEngineOps, decidePendingWorkOrder, humanPrincipalFor \} from "\.\.\/dist\/services\/self-development\/src\/engine-ops\.js"/);
+    assert.match(BUNTY, /verification: withLease\(verification\)/);
+    assert.match(BUNTY, /sub === "authorize"/);
   });
 });
