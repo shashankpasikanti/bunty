@@ -41,6 +41,7 @@ import { assessFeasibility, candidateFromInput, gatherFeasibilityFacts, type Att
 import { operatorMessages as say } from "./operator-messages.js";
 import { derivedStaleness, stateDivergences } from "./state-consistency.js";
 import { DEFAULT_RETRY_BUDGET, codeForError, decideRetry, knownIdenticalFailure, recordAutopilotFailure, recoveryFor, type RetryBudget } from "./recovery.js";
+import { verificationExtensionFor } from "../../verification-extension.js";
 
 const mergeAction = (workId: string) => `Merge the accepted ${workId} with ${humanCommand("MERGE", { as: HUMAN_PLACEHOLDER, work: workId })}, then ${humanCommand("AUTOPILOT", { as: HUMAN_PLACEHOLDER })}`;
 
@@ -300,6 +301,8 @@ class AutopilotRun {
         if (mission.EXECUTION_PATH !== "SELF_DEV_ENGINE") return this.stop("HUMAN_GATE", "PROTECTED_SCOPE", mission.NEXT_ACTION, say.policyStop(`${mission.CAPABILITY_ID} targets paths the certified engine may not change (${mission.EXPECTED_SCOPE.join(", ")}).`));
         return this.stop("HUMAN_GATE", "MISSION_APPROVAL", say.approvalGate(mission.MISSION_ID), say.approvalGate(mission.MISSION_ID));
       case "BLOCKED": {
+        const extended = await this.reverifyAuthorizedExtension(mission);
+        if (extended) return extended;
         const recovered = this.recoverEnvironment(mission);
         if (recovered) return recovered;
         if (mission.SLICE_PLAN) {
@@ -405,6 +408,16 @@ class AutopilotRun {
     }
     const synced = await this.syncNow();
     return "outcome" in synced ? synced : "CONTINUE";
+  }
+
+  /** DEC-044: a recorded human extension is a one-run gate for the same preserved candidate, not a new recovery. */
+  private async reverifyAuthorizedExtension(mission: Mission): Promise<StepResult | undefined> {
+    const workId = activeWorkIds(mission).at(-1) ?? mission.SLICE_PLAN?.SLICES.find((slice) => slice.WORK_ID)?.WORK_ID;
+    if (!workId) return undefined;
+    const order = this.readOrder(workId);
+    if (!order) return undefined;
+    const extension = verificationExtensionFor(readLedger(ledgerPath(this.root, workId as BuntyId<"WORK">)), workId, await this.ops.revision(), order.TOOL_BUDGET.maxVerificationRuns);
+    return extension ? this.reverify(workId, extension.PATCH_ID, "HUMAN_VERIFICATION_EXTENSION") : undefined;
   }
 
   /** The base revision of the work order's current proposal, or null when there is no readable proposal. */
@@ -765,6 +778,8 @@ class AutopilotRun {
       case "PROPOSED":
         return this.workOrderDecisionGate(workId, slice?.slice.SLICE_ID ?? null);
       case "HUMAN_REVIEW_REQUIRED": {
+        const extension = verificationExtensionFor(readLedger(ledgerPath(this.root, workId as BuntyId<"WORK">)), workId, await this.ops.revision(), order.TOOL_BUDGET.maxVerificationRuns);
+        if (extension) return this.reverify(workId, extension.PATCH_ID, "HUMAN_VERIFICATION_EXTENSION");
         const pending = pendingEnvironmentRecovery(this.root, mission);
         if (pending?.WORK_ID === workId) return this.reverify(workId, pending.PATCH_ID, pending.CODE);
         return this.syncThenContinue(mission.STATUS);

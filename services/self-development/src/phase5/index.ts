@@ -36,3 +36,4 @@ export * from "./self-heal/self-heal-policy.js";
 export * from "./self-heal/dev-checkpoint.js";
 export * from "./self-heal/performance.js";
 export * from "./self-heal/supervisor.js";
+export * from "../verification-extension.js";

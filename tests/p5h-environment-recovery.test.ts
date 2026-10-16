@@ -10,7 +10,7 @@ import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
 import { LocalProcessTestSandbox, engineeringProjects, removeRunWorktree, runnableTestPath, type SandboxRunResult, type TestSandbox } from "../services/engineering-executor/src/index.js";
 import { createAttemptLedger, recordAttempt, repairsUsed } from "../services/self-development/src/anti-thrashing.js";
-import { AuditLedger, ledgerPath, readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
+import { AuditLedger, ledgerPath, readLedger, verifyLedger, type LedgerEntry } from "../services/self-development/src/audit-ledger.js";
 import type { BaselineAttestation } from "../services/self-development/src/baseline-attestation.js";
 import type { ChangePackage } from "../services/self-development/src/change-package.js";
 import type { ChangeReview } from "../services/self-development/src/change-review.js";
@@ -49,6 +49,7 @@ import {
   type HarnessRemediation,
   type Mission,
 } from "../services/self-development/src/phase5/index.js";
+import { validateVerificationExtension, verificationExtensionFor, verificationExtensionLimit } from "../services/self-development/src/verification-extension.js";
 
 const repoRoot = process.cwd();
 const HUMAN = "USR-P5HTESTHUMAN1" as BuntyId<"USR">;
@@ -413,6 +414,92 @@ describe("DEC-036 engine: ENVIRONMENT_RECOVERY re-verifies the preserved candida
       { event: "ENVIRONMENT_RECOVERY_STARTED", data: {} },
     ];
     assert.equal(workOrderCounters(ledgerOf(2)).ENVIRONMENT_RECOVERY_COUNT, 2, "a recovery stopped before verifying does not count");
+  });
+});
+
+describe("DEC-044 governed human verification extension", () => {
+  const workId = "WORK-P5HEXTSAMPLE1";
+  const patchId = "PATCH-P5HEXTSAMPLE1";
+  const head = "a".repeat(40);
+  const entry = (seq: number, event: string, ids: Record<string, string>, data: Record<string, unknown>): LedgerEntry => ({
+    seq,
+    at: AT,
+    event,
+    ids,
+    data,
+    prevHash: "0".repeat(64),
+    hash: "0".repeat(64),
+  });
+  const exhausted = (checks: readonly Record<string, unknown>[] = []): LedgerEntry[] => [
+    entry(1, "PATCH_CREATED", { WORK_ID: workId, PATCH_ID: patchId }, { PATCH_ID: patchId }),
+    entry(2, "VERIFIED", { WORK_ID: workId, PATCH_ID: patchId }, { PATCH_ID: patchId, checks }),
+    entry(3, "REPAIR_REFUSED", { WORK_ID: workId }, { disposition: "ENVIRONMENT_RECOVERY", code: "VERIFICATION_NOT_RUN" }),
+    entry(4, "VERIFIED", { WORK_ID: workId, PATCH_ID: patchId }, { PATCH_ID: patchId, checks }),
+    entry(5, "REPAIR_REFUSED", { WORK_ID: workId }, { disposition: "HARNESS_RECOVERY", code: "REGRESSION_HARNESS_FAILURE" }),
+    entry(6, "VERIFIED", { WORK_ID: workId, PATCH_ID: patchId }, { PATCH_ID: patchId, checks }),
+    entry(7, "REPAIR_REFUSED", { WORK_ID: workId }, { disposition: "ENVIRONMENT_RECOVERY", code: "HOST_SUSPENDED" }),
+  ];
+  const input = (entries: readonly LedgerEntry[], overrides: Partial<Parameters<typeof validateVerificationExtension>[0]> = {}) => ({
+    entries,
+    workId,
+    patchId,
+    status: "HUMAN_REVIEW_REQUIRED",
+    actor: HUMAN,
+    reason: "authorize one deterministic re-verification after proven environment interruptions",
+    head,
+    attestationValid: true,
+    attestationId: "ATTEST-P5HEXTSAMPLE-1A2B3C4D",
+    maxVerificationRuns: 3,
+    provenHarnessRecovery: (code: string) => code === "REGRESSION_HARNESS_FAILURE",
+    ...overrides,
+  });
+  const authorized = (entries: readonly LedgerEntry[]): LedgerEntry => entry(entries.length + 1, "VERIFICATION_EXTENSION_AUTHORIZED", { WORK_ID: workId, PATCH_ID: patchId }, {
+    HUMAN_ACTOR: HUMAN,
+    REASON: "authorize one deterministic re-verification after proven environment interruptions",
+    WORK_ID: workId,
+    PATCH_ID: patchId,
+    PRIOR_RUN_COUNT: 3,
+    ALLOWED_ADDITIONAL_RUNS: 1,
+    HEAD: head,
+    ATTESTATION_ID: "ATTEST-P5HEXTSAMPLE-1A2B3C4D",
+    timestamp: AT,
+  });
+
+  it("3/3 remains blocked without an extension and a matching authorization permits exactly run 4", () => {
+    const base = exhausted();
+    assert.equal(verificationExtensionLimit(base, workId, head, 3), 3);
+    const checked = validateVerificationExtension(input(base));
+    assert.equal(checked.valid, true);
+    const withExtension = [...base, authorized(base)];
+    assert.equal(verificationExtensionFor(withExtension, workId, head, 3)?.PATCH_ID, patchId);
+    assert.equal(verificationExtensionLimit(withExtension, workId, head, 3), 4);
+    assert.equal(4 >= verificationExtensionLimit(withExtension, workId, head, 3), true, "run 5 is refused at the exact extended limit");
+    assert.deepEqual(base.map((item) => item.event), ["PATCH_CREATED", "VERIFIED", "REPAIR_REFUSED", "VERIFIED", "REPAIR_REFUSED", "VERIFIED", "REPAIR_REFUSED"], "history before authorization remains unchanged");
+  });
+
+  it("wrong work or patch, unauthorized actor, stale HEAD and invalid attestation fail closed", () => {
+    const base = exhausted();
+    assert.equal(validateVerificationExtension(input(base, { workId: "WORK-P5HWRONGWORK1" })).valid, false);
+    assert.equal(validateVerificationExtension(input(base, { patchId: "PATCH-P5HWRONGPATCH1" })).valid, false);
+    assert.equal(validateVerificationExtension(input(base, { actor: "USR-NOT" })).valid, false);
+    assert.equal(verificationExtensionFor([...base, authorized(base)], workId, "b".repeat(40), 3), undefined);
+    assert.equal(validateVerificationExtension(input(base, { attestationValid: false })).valid, false);
+  });
+
+  it("executed implementation, test or security failure never qualifies as an environment extension", () => {
+    const securityFailure = exhausted([{ name: "SECURITY", status: "FAIL", exitCode: 1, timedOut: false }]);
+    const testFailure = exhausted([{ name: "FULL_REGRESSION", status: "FAIL", exitCode: 1, timedOut: false, failingTests: ["regression"] }]);
+    assert.equal(validateVerificationExtension(input(securityFailure)).valid, false);
+    assert.equal(validateVerificationExtension(input(testFailure)).valid, false);
+  });
+
+  it("a second authorization is refused and no model call is part of the extension", () => {
+    const base = exhausted();
+    const first = [...base, authorized(base)];
+    const second = [...first, authorized(first)];
+    assert.equal(validateVerificationExtension(input(second)).valid, false);
+    assert.equal(second.filter((item) => item.event === "VERIFICATION_EXTENSION_AUTHORIZED").length, 2);
+    assert.equal(second.some((item) => item.event === "MODEL_REQUEST"), false);
   });
 });
 

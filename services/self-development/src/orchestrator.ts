@@ -46,6 +46,7 @@ import { verifyChangePackage, type StagedVerification, type VerificationResult }
 import { inScope, readyWorkOrder, reopenForStaleBaseReplay, transitionWorkOrder, validateWorkOrder, type WorkOrder } from "./work-order.js";
 import { MAX_STALE_BASE_REPLAYS, analyzeStaleBase, replayCandidate, type StaleBaseAnalysis } from "./stale-base.js";
 import { writeFileAtomicSync } from "./atomic-file.js";
+import { verificationExtensionLimit } from "./verification-extension.js";
 
 export interface RunWorkOrderOptions {
   readonly root: string;
@@ -190,11 +191,14 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
       return finish({ stopReason: `REVERIFY_REFUSED: ${found.reason}` });
     }
     const sameRecoveryCount = environmentRecoveryCountFor(readLedger(ledger.path), found.code, found.remediationId);
+    const currentHead = (await ensureProjectRepository(project)).headCommit;
+    const effectiveVerificationLimit = verificationExtensionLimit(readLedger(ledger.path), order.WORK_ID, currentHead, order.TOOL_BUDGET.maxVerificationRuns);
+    const extensionAuthorized = effectiveVerificationLimit > order.TOOL_BUDGET.maxVerificationRuns;
     const limit =
-      sameRecoveryCount >= MAX_ENVIRONMENT_RECOVERIES
+      sameRecoveryCount >= MAX_ENVIRONMENT_RECOVERIES && !extensionAuthorized
         ? { code: "ENVIRONMENT_RECOVERY_EXHAUSTED", reason: `ENVIRONMENT_RECOVERY_EXHAUSTED: ${sameRecoveryCount} of ${MAX_ENVIRONMENT_RECOVERIES} environment recoveries used for ${found.remediationId ?? found.code}` }
-        : counters.VERIFICATION_RUN_COUNT >= order.TOOL_BUDGET.maxVerificationRuns
-          ? { code: "VERIFICATION_RUN_LIMIT", reason: `VERIFICATION_RUN_LIMIT: ${counters.VERIFICATION_RUN_COUNT} of ${order.TOOL_BUDGET.maxVerificationRuns} verification runs used` }
+        : counters.VERIFICATION_RUN_COUNT >= effectiveVerificationLimit
+          ? { code: "VERIFICATION_RUN_LIMIT", reason: `VERIFICATION_RUN_LIMIT: ${counters.VERIFICATION_RUN_COUNT} of ${effectiveVerificationLimit} verification runs used` }
           : undefined;
     if (limit) {
       ledger.append("HALTED", { WORK_ID: order.WORK_ID, PATCH_ID: found.changePackage.PATCH_ID }, { reason: limit.reason, disposition: "HUMAN_DECISION", code: limit.code, counters, modelCalls: 0 });

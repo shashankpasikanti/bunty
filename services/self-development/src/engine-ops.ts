@@ -22,6 +22,9 @@ import { probeParentVerification } from "./phase5/parent-verification.js";
 import { validateProposalForDecision } from "./phase5/proposal-gate.js";
 import { draftProvenanceIssues, sliceIntegration } from "./phase5/work-order-compiler.js";
 import { writeFileAtomicSync } from "./atomic-file.js";
+import { AuditLedger, readLedger } from "./audit-ledger.js";
+import { loadHarnessRemediations, reverifyRemediations } from "./phase5/harness-remediations.js";
+import { validateVerificationExtension } from "./verification-extension.js";
 
 /**
  * Engine composition shared by `self-dev` and the autopilot (DEC-034): the same certified plan, run, attest and decide
@@ -180,6 +183,51 @@ export async function attestRuntimeProject(options: { root: string; project: Eng
 /** A human REVIEWER decision on the PROPOSED work order; the requester's automation can never call this for itself. */
 export async function decidePendingWorkOrder(options: { root: string; principal: AuthenticatedPrincipal; workId: string; decision: "APPROVE" | "REJECT"; reason?: string }) {
   return decideWorkOrder({ root: options.root, workId: options.workId as BuntyId<"WORK">, principal: options.principal, decision: options.decision, ...(options.reason ? { reason: options.reason } : {}) });
+}
+
+export async function authorizeVerificationExtension(options: { root: string; workId: string; patchId: string; actor: string; reason: string; now?: () => string }) {
+  const file = join(workDir(options.root, options.workId), "work-order.json");
+  if (!/^WORK-[A-Z0-9]{10,}$/.test(options.workId) || !existsSync(file)) return { status: "REFUSED" as const, code: "WORK_NOT_FOUND", issues: [`${options.workId} is not a planned work order.`] };
+  const order = JSON.parse(readFileSync(file, "utf8")) as WorkOrder;
+  const project = engineeringProject(options.root, order.PROJECT_ID);
+  const entries = readLedger(join(workDir(options.root, options.workId), "ledger.jsonl"));
+  const baseline = await ensureProjectRepository(project);
+  const sandbox = await detectTestSandbox(options.root, project);
+  const attestation = await verifyAttestation({ root: options.root, project, revision: baseline.headCommit, identity: await sandboxIdentity(project, sandbox) });
+  let remediations;
+  try {
+    remediations = reverifyRemediations(loadHarnessRemediations(options.root), options.root);
+  } catch (error) {
+    return { status: "REFUSED" as const, code: "REMEDIATION_EVIDENCE_INVALID", issues: [(error as Error).message] };
+  }
+  const checked = validateVerificationExtension({
+    entries,
+    workId: options.workId,
+    patchId: options.patchId,
+    status: order.STATUS,
+    actor: options.actor,
+    reason: options.reason,
+    head: baseline.headCommit,
+    attestationValid: attestation.valid,
+    ...(attestation.attestation?.attestationId ? { attestationId: attestation.attestation.attestationId } : {}),
+    maxVerificationRuns: order.TOOL_BUDGET.maxVerificationRuns,
+    provenHarnessRecovery: (code) => remediations.some((item) => item.CODE === code && item.ACTION === "REVERIFY_PRESERVED_CANDIDATE" && item.WORK_IDS.includes(options.workId) && item.PATCH_ID === options.patchId),
+  });
+  if (!checked.valid) return { status: "REFUSED" as const, code: "VERIFICATION_EXTENSION_REFUSED", issues: checked.issues };
+  const timestamp = options.now?.() ?? new Date().toISOString();
+  const ledger = AuditLedger.forWorkOrder(options.root, options.workId as BuntyId<"WORK">, options.now);
+  const entry = ledger.append("VERIFICATION_EXTENSION_AUTHORIZED", { WORK_ID: options.workId, PATCH_ID: options.patchId }, {
+    HUMAN_ACTOR: options.actor,
+    REASON: options.reason.trim(),
+    WORK_ID: options.workId,
+    PATCH_ID: options.patchId,
+    PRIOR_RUN_COUNT: checked.priorRunCount,
+    ALLOWED_ADDITIONAL_RUNS: 1,
+    HEAD: baseline.headCommit,
+    ATTESTATION_ID: attestation.attestation!.attestationId,
+    timestamp,
+  });
+  return { status: "AUTHORIZED" as const, workId: options.workId, patchId: options.patchId, entry, head: baseline.headCommit, attestationId: attestation.attestation!.attestationId, priorRunCount: checked.priorRunCount };
 }
 
 /** The runtime project the current PRJ-BUNTY mission executes against (PRJ-PHASE1000 is BUNTY's own repository). */

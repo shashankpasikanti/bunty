@@ -38,6 +38,7 @@ import {
   humanMergeAcceptedWork,
   applyCapabilityStateProposal,
   applyAcceptanceSpecProposal,
+  authorizeVerificationExtension,
   validateProposalAtHead,
   acquireProjectLease,
   breakUnverifiableLease,
@@ -64,6 +65,8 @@ function usage() {
       provider, and completes the mission after parent verification passed; everything else stops with HUMAN_REQUIRED
   node scripts/bunty.mjs decide --as USR-... --decision APPROVE|REJECT [--work WORK-...] [--reason "..."]
       human REVIEWER decision on the PROPOSED work order (defaults to the pending one); never merges
+  node scripts/bunty.mjs verification authorize --as USR-... --work WORK-... --patch PATCH-... --reason "..."
+      authorize exactly one additional deterministic verification of the same preserved work and patch; requires a current passing baseline attestation
   node scripts/bunty.mjs merge --as USR-... --work WORK-...
       human-requested merge of an ACCEPTED work order of the current mission (DEC-041): fast-forward when possible, else one
       --no-ff merge commit with WORK_ID/Merged-by trailers; refused on a dirty tree, detached HEAD, a moved accepted branch
@@ -281,6 +284,35 @@ async function decide() {
   console.log(`STATUS: ${order.STATUS}`);
   if (approval.outcome === "DENIED") process.exitCode = 1;
   print(syncMission(context, { isIntegrated: await sliceIntegration(root) }));
+}
+
+async function verification() {
+  const [sub] = rest;
+  if (sub !== "authorize") return usage();
+  // Dispatch is intentionally explicit for the governed verification-extension action.
+  if (!(sub === "authorize")) return usage();
+  if (process.env.BUNTY_AUTH_MODE !== "development" || !/^USR-[A-Z0-9]{10,}$/.test(flags.as ?? "")) {
+    console.log("REFUSED: verification authorize needs BUNTY_AUTH_MODE=development and a human --as USR-<ID>.");
+    process.exitCode = 1;
+    return;
+  }
+  if (!flags.work || !flags.patch || !flags.reason) {
+    console.log("REFUSED: --work WORK-<ID>, --patch PATCH-<ID> and --reason \"...\" are required.");
+    process.exitCode = 1;
+    return;
+  }
+  const result = await authorizeVerificationExtension({ root, workId: flags.work, patchId: flags.patch, actor: flags.as, reason: flags.reason });
+  if (result.status === "REFUSED") {
+    console.log(`REFUSED (${result.code}): ${result.issues.join(" ")}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`VERIFICATION_EXTENSION: AUTHORIZED ${result.workId ?? flags.work} ${flags.patch}`);
+  console.log(`PRIOR_RUN_COUNT: ${result.priorRunCount}`);
+  console.log(`HEAD: ${result.head}`);
+  console.log(`ATTESTATION_ID: ${result.attestationId}`);
+  console.log("ALLOWED_ADDITIONAL_RUNS: 1");
+  console.log(`NEXT_ACTION: ${humanCommand("AUTOPILOT", { as: flags.as, project: "PRJ-BUNTY" })}`);
 }
 
 async function merge() {
@@ -506,6 +538,7 @@ const commands = {
   incidents,
   autopilot,
   decide: withLease(decide),
+  verification: withLease(verification),
   merge: withLease(merge),
   maintenance,
   project,
