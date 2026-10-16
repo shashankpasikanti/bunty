@@ -1806,6 +1806,96 @@ tr.selected td { background: rgba(46, 140, 255, 0.1); }
 .related-ref { display: grid; gap: 4px; border: 1px dashed var(--line-soft); border-radius: var(--radius); padding: 6px 8px; color: var(--muted); }
 .related-ref span { font-size: 11px; }
 
+/* Command Center v0.1 read-only surfaces. */
+.runtime-overview,
+.task-readonly,
+.approval-readonly {
+  display: grid;
+  gap: var(--space-section);
+  margin-top: var(--space-section);
+}
+
+.runtime-summary-grid,
+.approval-readonly-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.runtime-note,
+.read-only-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--muted);
+  font-size: var(--font-meta);
+  line-height: 1.45;
+}
+
+.runtime-note strong { color: var(--cyan); }
+.read-only-note { margin: 0; }
+
+.table-subtext {
+  display: block;
+  max-width: 34ch;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: var(--font-technical);
+  line-height: 1.35;
+}
+
+.task-shell-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(320px, 1.2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.task-shell-copy h2 { margin: 4px 0 6px; font-size: var(--font-card-title); }
+.task-shell-copy p:not(.ops-kicker) { color: var(--muted); line-height: 1.5; }
+
+.task-composer-preview {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: rgba(5, 7, 10, 0.55);
+  padding: 10px;
+}
+
+.task-composer-preview textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #090e15;
+  color: var(--muted);
+  padding: 9px;
+}
+
+.task-composer-preview > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.task-composer-preview button { min-height: 30px; border: 1px solid var(--line); border-radius: var(--radius); background: #111a27; color: var(--muted); padding: 0 10px; }
+.task-composer-preview button:disabled { cursor: not-allowed; opacity: 0.58; }
+
+.approval-readonly { border-left: 3px solid var(--orange); }
+.approval-readonly-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.approval-readonly + .data-panel { margin-top: var(--space-section); }
+
+@media (max-width: 1180px) {
+  .runtime-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-shell-copy { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .runtime-summary-grid,
+  .approval-readonly-grid { grid-template-columns: 1fr; }
+  .task-composer-preview > div { align-items: stretch; flex-direction: column; }
+  .task-composer-preview button { width: 100%; }
+}
+
 @media (max-width: 1180px) {
   .mission-timeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ops-top { grid-template-columns: 1fr; }

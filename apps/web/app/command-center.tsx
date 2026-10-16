@@ -25,19 +25,23 @@ import { SelfDevPanel } from "./self-dev-view";
 import { statusText, toneForStatus } from "./ui-format";
 
 const sections = [
-  ["command", "Command Center", "/ops"],
+  ["command", "Dashboard", "/ops"],
+  ["projects", "Projects", "/ops/projects"],
+  ["task", "Task / Chat", "/ops/task"],
+  ["missions", "Missions", "/ops/missions"],
+  ["approvals", "Approvals", "/ops/approvals"],
+  ["evidence", "Evidence", "/ops/evidence"],
+  ["incidents", "Incidents", "/ops/incidents"],
+  ["settings", "Settings", "/ops/settings"],
   ["graph", "Runs / Live Graph", "/ops/runs"],
   ["context", "Context", "/ops/context"],
   ["knowledge", "Knowledge / RAG", "/ops/rag"],
   ["memory", "Memory", "/ops/memory"],
-  ["evidence", "Evidence", "/ops/evidence"],
   ["self-dev", "Self-Development", "/ops/self-dev"],
   ["decisions", "Decision Intelligence", "/ops/decisions"],
   ["tools", "Tools / MCP", "/ops/tools"],
-  ["approvals", "Approvals", "/ops/approvals"],
   ["backups", "Backups / Recovery", "/ops/backups"],
   ["health", "System Health", "/ops/health"],
-  ["settings", "Settings", "/ops/settings"],
 ] as const;
 
 const defaultCommand =
@@ -133,15 +137,18 @@ function OpsView({
           <GlobalIdSearch records={records} />
         </header>
 
-        {section === "command" || section === "graph" || section === "approvals" ? (
+        {section === "command" || section === "graph" || section === "approvals" || section === "missions" ? (
           <OpsMissionPanel model={model} live={live} showApprovalCallout={section !== "approvals"} />
         ) : live ? (
           <MissionIndicator mission={live.mission} reviewHref="/ops/approvals" {...(live.currentApproval ? { approval: live.currentApproval } : {})} />
         ) : null}
 
-        {live?.currentApproval && section === "approvals" ? (
-          <ApprovalActionCard approval={live.currentApproval} projectName={live.understanding.project.name} onUpdated={onMissionUpdated} />
-        ) : null}
+        {section === "command" ? <RuntimeOverview model={model} selfDev={selfDev} /> : null}
+        {section === "projects" ? <ProjectsPanel model={model} selfDev={selfDev} /> : null}
+        {section === "task" ? <TaskChatReadOnly /> : null}
+        {section === "missions" ? <MissionsPanel model={model} live={live} selfDev={selfDev} /> : null}
+        {section === "approvals" ? <ReadOnlyApprovals model={model} live={live} selfDev={selfDev} /> : null}
+        {section === "incidents" ? <IncidentsPanel selfDev={selfDev} /> : null}
 
         {show("graph") ? (
           <section className="workbench" id="graph" aria-label="Live intelligence graph">
@@ -196,7 +203,7 @@ function OpsView({
         {show("context") ? <DashboardTable id="context" title="Context" table={model.pages.context} records={records} /> : null}
         {show("knowledge") ? <DashboardTable id="knowledge" title="Knowledge / RAG" table={model.pages.knowledge} records={records} /> : null}
         {show("memory") ? <DashboardTable id="memory" title="Memory" table={model.pages.memory} records={records} /> : null}
-        {show("evidence") ? <DashboardTable id="evidence" title="Evidence" table={model.pages.evidence} records={records} initialLimit={8} /> : null}
+        {show("evidence") ? <EvidencePanel model={model} selfDev={selfDev} records={records} /> : null}
         {show("self-dev") && selfDev ? <SelfDevPanel status={selfDev} /> : null}
         {show("decisions") ? <DashboardTable id="decisions" title="Decision Intelligence" table={model.pages.decisions} records={records} /> : null}
         {show("tools") ? <DashboardTable id="tools" title="Tools / MCP" table={model.pages.tools} records={records} /> : null}
@@ -383,6 +390,187 @@ function OpsMissionPanel({ model, live, showApprovalCallout }: Readonly<{ model:
         {live ? <Link href={`/runs/${encodeURIComponent(mission.runId)}`}>Open Mission</Link> : null}
         <Link href={`/traces/${encodeURIComponent(mission.traceId)}`}>Open trace</Link>
       </div>
+    </section>
+  );
+}
+
+function RuntimeOverview({ model, selfDev }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined }>) {
+  const core = selfDev?.certifiedCore;
+  const mission = selfDev?.mission;
+  return (
+    <section className="runtime-overview" aria-label="BUNTY runtime overview">
+      <div className="section-title">
+        <h2>Runtime overview</h2>
+        <span>READ-ONLY CONTROL PLANE</span>
+      </div>
+      <div className="runtime-summary-grid">
+        <Metric label="Active project" value={model.projects.find((project) => project.id === model.activeProject)?.name ?? model.activeProject} />
+        <Metric label="Certified core" value={core?.commit ? `${core.tag} @ ${core.commit.slice(0, 8)}` : "NOT_AVAILABLE"} mono />
+        <Metric label="Current mission" value={mission?.id ?? "NONE"} mono />
+        <Metric label="Mission state" value={mission?.status ?? "NO_CURRENT_MISSION"} />
+        <Metric label="Last accepted commit" value={selfDev?.head ?? "NOT_AVAILABLE"} mono />
+        <Metric label="Pending approvals" value={model.currentApproval?.state === "REQUESTED" ? "1" : "0"} />
+      </div>
+      <div className="runtime-note">
+        <span className={`status-dot ${toneForStatus(selfDev?.controlPlane?.operational ?? "UNKNOWN")}`} aria-hidden="true" />
+        <strong>Phase 1 read-only mode</strong>
+        <span>State is observed through existing BUNTY read models. No mission, approval, registry or runtime writes are available from these pages.</span>
+      </div>
+    </section>
+  );
+}
+
+function ProjectsPanel({ model, selfDev }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined }>) {
+  return (
+    <section className="data-panel" id="projects" aria-label="Registered projects">
+      <SectionTitle title="Projects" meta={`${model.projects.length} registered`} />
+      <div className="table-frame">
+        <table>
+          <thead><tr><th>Project</th><th>ID</th><th>Workspace</th><th>Status</th><th>Current mission</th><th>Last activity</th><th>Health</th></tr></thead>
+          <tbody>
+            {model.projects.map((project) => {
+              const active = project.id === model.activeProject;
+              const currentMission = active ? selfDev?.mission : undefined;
+              return (
+                <tr key={project.id}>
+                  <td><strong>{project.name}</strong><small className="table-subtext">{project.description}</small></td>
+                  <td><code>{project.id}</code></td>
+                  <td><code>{project.workspace}</code></td>
+                  <td><span className={`badge ${active ? "blue" : "neutral"}`}>{active ? "ACTIVE" : "REGISTERED"}</span></td>
+                  <td>{currentMission ? <code>{currentMission.id}</code> : <span className="not-available">NONE</span>}</td>
+                  <td>{selfDev?.autopilot?.updatedAt && active ? new Date(selfDev.autopilot.updatedAt).toLocaleString() : <span className="not-available">NOT_AVAILABLE</span>}</td>
+                  <td><span className={`badge ${active ? toneForStatus(selfDev?.controlPlane?.operational ?? "UNKNOWN") : "neutral"}`}>{active ? selfDev?.controlPlane?.operational ?? "UNKNOWN" : "REGISTERED"}</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="read-only-note">Project operations are intentionally unavailable here. Registration and workspace values come from the existing engineering project registry.</p>
+    </section>
+  );
+}
+
+function TaskChatReadOnly() {
+  return (
+    <section className="data-panel task-readonly" id="task-chat" aria-label="Task and chat">
+      <SectionTitle title="Task / Chat" meta="READ-ONLY SHELL" />
+      <div className="task-shell-copy">
+        <div>
+          <p className="ops-kicker">Future governed entry point</p>
+          <h2>Describe work without starting it</h2>
+          <p>This surface is reserved for a future task bridge. Phase 1 does not create missions, call models, or write project state from the browser.</p>
+        </div>
+        <div className="task-composer-preview" aria-label="Disabled task composer">
+          <textarea disabled value="BUNTY, review a selected project and propose the next governed step." readOnly aria-label="Read-only task prompt preview" />
+          <div><span className="badge neutral">DISABLED</span><button type="button" disabled>Submit task</button></div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MissionsPanel({ model, live, selfDev }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined }>) {
+  const mission = selfDev?.mission;
+  return (
+    <section className="data-panel" id="missions" aria-label="Missions">
+      <SectionTitle title="Missions" meta={mission ? "PRJ-BUNTY CONTROL-PLANE STATE" : "NO P5 MISSION STATE"} />
+      <div className="table-frame">
+        <table>
+          <thead><tr><th>Mission ID</th><th>Capability</th><th>Status</th><th>Work ID</th><th>Current stage</th><th>Verification</th><th>Next action</th></tr></thead>
+          <tbody>
+            {mission ? (
+              <tr>
+                <td><code>{mission.id}</code></td>
+                <td>{mission.capability}<small className="table-subtext">{mission.backlog}</small></td>
+                <td><span className={`badge ${toneForStatus(mission.status)}`}>{statusText(mission.status)}</span></td>
+                <td><code>{mission.workIds.join(", ") || "NONE"}</code></td>
+                <td>{selfDev?.autopilot?.stage ?? "NOT_AVAILABLE"}</td>
+                <td>{model.status.productionReadiness}</td>
+                <td>{mission.nextAction}</td>
+              </tr>
+            ) : null}
+            {live ? (
+              <tr>
+                <td><code>{live.mission.missionId}</code></td>
+                <td>{live.understanding.title}</td>
+                <td><span className={`badge ${toneForStatus(live.mission.status)}`}>{statusText(live.mission.status)}</span></td>
+                <td><span className="not-available">WEB MISSION</span></td>
+                <td>{live.mission.currentStage}</td>
+                <td>{live.mission.verifierResult}</td>
+                <td>{live.currentApproval ? "Human approval requested" : "See mission record"}</td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      {!mission && !live ? <EmptyState title="Missions" detail="NO_CURRENT_MISSION" /> : null}
+      <p className="read-only-note">Mission rows are observational. Governed lifecycle actions remain outside this Phase 1 command center.</p>
+    </section>
+  );
+}
+
+function ReadOnlyApprovals({ model, live, selfDev }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; selfDev: SelfDevStatus | undefined }>) {
+  const approval = live?.currentApproval ?? model.currentApproval;
+  return (
+    <section className="data-panel approval-readonly" id="approval-review" aria-label="Read-only approvals">
+      <SectionTitle title="Human review queue" meta="NO ACTIONS IN V0.1" />
+      {approval ? (
+        <div className="approval-readonly-grid">
+          <Metric label="Approval ID" value={approval.id} mono />
+          <Metric label="Requested action" value={approval.requestedAction} />
+          <Metric label="State" value={approval.state} />
+          <Metric label="Policy" value={approval.policyDecision} />
+          <Metric label="Project" value={approval.projectId} mono />
+          <Metric label="Requested at" value={approval.requestedAt} />
+        </div>
+      ) : (
+        <EmptyState title="No pending approval" detail={selfDev?.autopilot?.gate ? `AUTOPILOT GATE: ${selfDev.autopilot.gate}` : "EMPTY"} />
+      )}
+      <p className="read-only-note">Approve, reject, merge, capability-state and acceptance-spec decisions are visible only when an existing read model exposes them. No buttons in this screen call a governed action.</p>
+    </section>
+  );
+}
+
+function EvidencePanel({ model, selfDev, records }: Readonly<{ model: CommandCenterModel; selfDev: SelfDevStatus | undefined; records: readonly RecordDetail[] }>) {
+  const core = selfDev?.certifiedCore;
+  const observedRows = [
+    { id: "CORE", cells: [core?.tag ?? "bunty-v0.1-core", core?.commit ?? "NOT_AVAILABLE", core?.state ?? "NOT_CERTIFIED", "Git tag read-only"] },
+    { id: "HEAD", cells: ["CURRENT_HEAD", selfDev?.head ?? "NOT_AVAILABLE", "OBSERVED", "git rev-parse"] },
+    { id: "WORK", cells: ["LINKED_WORK_ORDERS", selfDev?.workOrders.map((order) => order.id).join(", ") || "NONE", "OBSERVED", "mission artifacts"] },
+    { id: "MODEL_USAGE", cells: ["MODEL_CALLS / COST", "NOT_AVAILABLE", "NOT_REPORTED", "No UI usage bridge yet"] },
+  ];
+  return (
+    <>
+      <section className="data-panel" id="evidence-summary" aria-label="Observed verification evidence">
+        <SectionTitle title="Verification evidence" meta="OBSERVED SOURCES" />
+        <div className="table-frame">
+          <table>
+            <thead><tr><th>Evidence</th><th>Value</th><th>State</th><th>Source</th></tr></thead>
+            <tbody>{observedRows.map((row) => { const state = row.cells[2] ?? "NOT_AVAILABLE"; return <tr key={row.id}><td><code>{row.cells[0]}</code></td><td><code>{row.cells[1]}</code></td><td><span className={`badge ${toneForStatus(state)}`}>{state}</span></td><td>{row.cells[3]}</td></tr>; })}</tbody>
+          </table>
+        </div>
+        <p className="read-only-note">Full regression, security, named-test, attestation and cost details are not promoted into a single safe UI read model yet. The existing evidence table below remains available as mixed runtime evidence.</p>
+      </section>
+      <DashboardTable id="evidence" title="Evidence records" table={model.pages.evidence} records={records} initialLimit={8} />
+    </>
+  );
+}
+
+function IncidentsPanel({ selfDev }: Readonly<{ selfDev: SelfDevStatus | undefined }>) {
+  const incidents = selfDev?.incidents ?? [];
+  return (
+    <section className="data-panel" id="incidents" aria-label="Incidents">
+      <SectionTitle title="Incidents" meta={`${incidents.length} ledger records`} />
+      {incidents.length === 0 ? <EmptyState title="Incidents" detail="EMPTY_OR_UNAVAILABLE" /> : (
+        <div className="table-frame">
+          <table>
+            <thead><tr><th>Incident ID</th><th>Class</th><th>Mission</th><th>Work</th><th>Root cause</th><th>Human required</th><th>Failure code</th><th>Remediation</th></tr></thead>
+            <tbody>{incidents.map((incident) => <tr key={`${incident.id}-${incident.failureCode}`}><td><code>{incident.id}</code><small className="table-subtext">{incident.summary}</small></td><td><span className={`badge ${toneForStatus(incident.class)}`}>{incident.class}</span></td><td><code>{incident.missionId}</code></td><td><code>{incident.workId}</code></td><td>{incident.rootCause}</td><td>{incident.humanRequired ? "YES" : "NO"}</td><td><code>{incident.failureCode}</code></td><td><code>{incident.remediationId}</code></td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
+      <p className="read-only-note">Incident rows are read from the existing append-only Phase 5 incident ledger. No incident history is edited here.</p>
     </section>
   );
 }

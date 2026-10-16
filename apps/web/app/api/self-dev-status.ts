@@ -1,12 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { IncidentRegistry } from "../../../../services/self-development/src/phase5/incident-registry";
 import { blockedMissionAction } from "../../../../services/self-development/src/phase5/mission-replan.js";
+import type { BuntyId } from "../../../../packages/contracts/src/ids.js";
 import type { Mission } from "../../../../services/self-development/src/phase5/mission-contract.js";
 
 /** Read-only view of BUNTY's self-development state (DEC-041). Nothing here writes, runs or approves anything. */
 export interface SelfDevStatus {
   readonly head: string | null;
+  readonly certifiedCore: SelfDevCertification;
   readonly controlPlane: {
     readonly status: string;
     readonly verification: string;
@@ -21,6 +24,7 @@ export interface SelfDevStatus {
   readonly frozenFiles: number;
   readonly killPoints: readonly string[];
   readonly mission: SelfDevMission | null;
+  readonly incidents: readonly SelfDevIncident[];
   readonly autopilot: { readonly stage: string; readonly workId: string | null; readonly gate: string | null; readonly updatedAt: string | null } | null;
   readonly workOrders: readonly { readonly id: string; readonly status: string; readonly slice: string; readonly role: string }[];
   readonly decisions: readonly { readonly id: string; readonly title: string }[];
@@ -45,9 +49,23 @@ export interface SelfDevMission {
   readonly goal: string;
   readonly status: string;
   readonly slices: readonly { readonly id: string; readonly index: number; readonly workId: string | null; readonly workStatus: string }[];
+  readonly workIds: readonly string[];
+  readonly incidentIds: readonly string[];
   readonly incidents: number;
   readonly superseded: number;
   readonly nextAction: string;
+}
+
+export interface SelfDevIncident {
+  readonly id: string;
+  readonly class: string;
+  readonly rootCause: string;
+  readonly summary: string;
+  readonly workId: string;
+  readonly missionId: string;
+  readonly humanRequired: boolean;
+  readonly failureCode: string;
+  readonly remediationId: string;
 }
 
 const PROJECT = "PRJ-BUNTY";
@@ -142,6 +160,8 @@ function missionView(root: string, mission: Mission | null | undefined): SelfDev
       const waiting = slice.DEPENDS_ON ? !accepted(linked.get(slice.DEPENDS_ON) ?? null) : false;
       return { id: slice.SLICE_ID, index: slice.INDEX, workId, workStatus: workId ? (workOrder(root, workId)?.STATUS ?? "UNKNOWN") : waiting ? "WAITING_ON_DEPENDENCY" : "READY_TO_PLAN" };
     }),
+    workIds: active,
+    incidentIds: mission.INCIDENT_IDS,
     incidents: mission.INCIDENT_IDS.length,
     superseded: superseded.size,
     nextAction: nextAction.replaceAll("USR-<YOU>", USER),
@@ -156,6 +176,23 @@ export function loadSelfDevStatus(root = process.cwd()): SelfDevStatus {
   const missionState = readJson<{ CURRENT_MISSION?: Mission | null }>(join(root, "artifacts", "phase5", PROJECT, "mission-state.json"));
   const checkpoint = readJson<{ CURRENT_STAGE?: string; CURRENT_WORK_ID?: string | null; PENDING_APPROVAL?: { GATE?: string } | null; UPDATED_AT?: string }>(join(root, "artifacts", "phase5", PROJECT, "autopilot", "checkpoint.json"));
   const mission = missionView(root, missionState?.CURRENT_MISSION);
+  const incidents = (() => {
+    try {
+      return new IncidentRegistry(root, PROJECT as BuntyId<"PRJ">).failures().map((failure) => ({
+        id: failure.INCIDENT_ID,
+        class: failure.CLASS,
+        rootCause: failure.ROOT_CAUSE_STATUS,
+        summary: failure.SUMMARY,
+        workId: failure.WORK_ID ?? "NOT_AVAILABLE",
+        missionId: failure.MISSION_ID ?? "NOT_AVAILABLE",
+        humanRequired: failure.HUMAN_REQUIRED,
+        failureCode: failure.FAILURE_CODE ?? "NOT_AVAILABLE",
+        remediationId: failure.REMEDIATION_ID ?? "NOT_AVAILABLE",
+      }));
+    } catch {
+      return [];
+    }
+  })();
   const current = missionState?.CURRENT_MISSION;
   const superseded = new Map((current ? supersededOf(current) : []).map((item) => [item.WORK_ID, item]));
   const workOrders = (current?.WORK_IDS ?? []).map((id) => {
@@ -168,6 +205,7 @@ export function loadSelfDevStatus(root = process.cwd()): SelfDevStatus {
   const certifyCommand = `node scripts/autopilot-v2-certify-head.mjs --as ${USER}`;
   return {
     head,
+    certifiedCore: certification(root, "Certified core", "bunty-v0.1-core", head),
     controlPlane: plane
       ? {
           status: text("status"),
@@ -184,6 +222,7 @@ export function loadSelfDevStatus(root = process.cwd()): SelfDevStatus {
     frozenFiles: Object.keys(baseline?.FROZEN_CORE_BLOBS ?? {}).length,
     killPoints: baseline?.CERTIFICATION?.KILL_POINTS ?? [],
     mission,
+    incidents,
     autopilot: checkpoint ? { stage: checkpoint.CURRENT_STAGE ?? "UNKNOWN", workId: checkpoint.CURRENT_WORK_ID ?? null, gate: checkpoint.PENDING_APPROVAL?.GATE ?? null, updatedAt: checkpoint.UPDATED_AT ?? null } : null,
     workOrders,
     decisions: recentDecisions(root),

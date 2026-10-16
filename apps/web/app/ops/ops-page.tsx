@@ -7,6 +7,6 @@ import { CommandCenter } from "../command-center";
 export async function OpsPage({ section = "command" }: Readonly<{ section?: string }>) {
   const access = await latestMissionForPage();
   if (!access.authenticated) return <AuthRequired />;
-  const selfDev = section === "self-dev" ? loadSelfDevStatus() : undefined;
+  const selfDev = loadSelfDevStatus();
   return <CommandCenter model={buildCommandCenterModel(undefined, access.mission)} initialView="ops" initialOpsSection={section} {...(selfDev ? { selfDev } : {})} />;
 }
