@@ -295,7 +295,7 @@ export function submitMissionCommand(
 
   const runtimeSnapshot = new BuntyCore().submitCommand({ command, principal, requestedProjectId: project.id, ...(missionSeed ? { seed: missionSeed } : {}) });
   const understanding = buildUnderstanding(command, resolvedMode, project);
-  const currentApproval = options.historicalReplay ? undefined : buildCurrentApproval(runtimeSnapshot, understanding, receivedAt);
+  const currentApproval = options.historicalReplay || understanding.clarification ? undefined : buildCurrentApproval(runtimeSnapshot, understanding, receivedAt);
   const snapshot = currentApproval ? gatedSnapshot(runtimeSnapshot, "WAITING_FOR_APPROVAL") : runtimeOnlySnapshot(runtimeSnapshot);
   const stages = buildMissionStages(snapshot, understanding, currentApproval);
   const status = missionStatus(snapshot, understanding, currentApproval);
@@ -310,7 +310,7 @@ export function submitMissionCommand(
       traceId: snapshot.run.traceId,
       status,
       createdAt: receivedAt,
-      currentStage: stages.find((stage) => stage.state === "RUNNING" || stage.state === "WAITING_FOR_APPROVAL")?.label ?? stages.at(-1)?.label ?? "Received",
+      currentStage: understanding.clarification ? "Approval required" : stages.find((stage) => stage.state === "RUNNING" || stage.state === "WAITING_FOR_APPROVAL")?.label ?? stages.at(-1)?.label ?? "Received",
       verifierResult: "NOT_RUN",
       runtimePathVerified: !currentApproval && runtimeSnapshot.verifierResult === "PASSED",
       missionOutcomeVerified: false,
@@ -687,7 +687,7 @@ function buildMissionStages(snapshot: Phase1RunSnapshot, understanding: MissionU
   const waiting = approval?.state === "REQUESTED";
   const deniedOrCancelled = approval?.state === "DENIED" || approval?.state === "CANCELLED";
   const blocked = waiting || deniedOrCancelled || approval?.policyDecision === "BLOCKED_UNSUPPORTED_CAPABILITY";
-  const approvalState: MissionStageState = deniedOrCancelled ? "FAILED" : waiting ? "WAITING_FOR_APPROVAL" : approval ? "PASSED" : "SKIPPED";
+  const approvalState: MissionStageState = deniedOrCancelled ? "FAILED" : waiting ? "WAITING_FOR_APPROVAL" : approval ? "PASSED" : understanding.clarification ? "FAILED" : "SKIPPED";
   const approvalSummary =
     approval?.state === "GRANTED"
       ? "Human approval granted for local reversible code change."
@@ -697,6 +697,8 @@ function buildMissionStages(snapshot: Phase1RunSnapshot, understanding: MissionU
           ? "Mission cancelled before code execution."
           : approval
             ? "No code has been changed yet. Local reversible write approval is required."
+            : understanding.clarification
+              ? `Clarification required before approval: ${understanding.clarification}`
             : "No approval was required for this read-only request.";
   const leading = [
     stage("Understanding", "PASSED", byTitle("compile"), evidenceByType("TASK_GRAPH"), "Command resolved into authenticated BUNTY goal and project scope."),
@@ -737,6 +739,7 @@ function stage(label: string, state: MissionStageState, task: TaskRecord | undef
 }
 
 function missionStatus(snapshot: Phase1RunSnapshot, understanding: MissionUnderstanding, approval?: MissionApproval): MissionLifecycleState {
+  if (understanding.clarification) return "NEEDS_CLARIFICATION";
   if (approval?.state === "REQUESTED") return "WAITING_FOR_APPROVAL";
   if (approval?.state === "DENIED" || approval?.state === "CANCELLED") return "CANCELLED";
   if (approval?.policyDecision === "BLOCKED_UNSUPPORTED_CAPABILITY") return "WAITING_FOR_APPROVAL";

@@ -237,7 +237,7 @@ export function FinalResultPanel({ mission, execution }: Readonly<{ records?: re
         <p className="ops-kicker">Final result</p>
         <strong className={toneForStatus(mission.status)}>{statusText(mission.status)}</strong>
         <dl>
-          <FieldLine label="Problem found" value={execution?.recovery ? "NOT_DETERMINED — the run was interrupted" : "NOT_REPORTED — real code execution is not implemented for this project"} />
+          <FieldLine label="Problem found" value={mission.status === "NEEDS_CLARIFICATION" ? "No code was changed — clarification is required before approval." : execution?.recovery ? "NOT_DETERMINED — the run was interrupted" : "NOT_REPORTED — real code execution is not implemented for this project"} />
           <FieldLine label="Files changed" value="None — no code was changed" />
           <FieldLine label="Tests" value="NOT_RUN" />
           <FieldLine label="Verification" value={`${mission.verifierResult} · mission outcome verified: ${mission.missionOutcomeVerified ? "YES" : "NO"}`} />

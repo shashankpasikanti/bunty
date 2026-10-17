@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { join } from "node:path";
 import { AppService } from "../apps/api/src/app.service.js";
 import { createDevelopmentPrincipal } from "../packages/domain/src/index.js";
 import { AuthorizationEngine } from "../packages/security/src/index.js";
@@ -14,6 +16,21 @@ import {
   submitMissionCommand,
 } from "../packages/ui/src/index.js";
 import { executorTaskId, type ExecutorResult } from "../services/engineering-executor/src/types.js";
+
+test("command center mission detail links back to the Missions view", () => {
+  const source = readFileSync(join(process.cwd(), "apps/web/app/record-detail.tsx"), "utf8");
+  assert.match(source, /<RecordNav showMissions=\{routeKind === "runs"\} \/>/);
+  assert.match(source, /<Link className="text-link" href="\/ops\/missions">Back to Missions<\/Link>/);
+});
+
+test("mission control blocks deterministic clarification before approval", () => {
+  const result = submitMissionCommand({ command: "Make everything much better.", projectId: "PRJ-FIXTURECLEAN0", requestedMode: "EXECUTE" });
+  assert.equal(result.mission.status, "NEEDS_CLARIFICATION");
+  assert.equal(result.currentApproval, undefined);
+  assert.match(result.understanding.clarification ?? "", /concrete target|specific/i);
+  assert.equal(result.stages.some((stage) => stage.state === "WAITING_FOR_APPROVAL"), false);
+  assert.equal(result.stages.find((stage) => stage.label === "Approval required")?.state, "FAILED");
+});
 
 test("phase2e: command center read model uses real BUNTY IDs and phase data", () => {
   const model = buildCommandCenterModel();
