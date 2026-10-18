@@ -113,7 +113,7 @@ after(async () => {
 });
 
 describe("executor v2: mission classification and acceptance criteria", () => {
-  it("keeps truncated selected source context read-only", () => {
+  it("supplies a bounded canonical source file completely when it fits the prompt budget", () => {
     const report = {
       fileCount: 3,
       files: ["packages/memory/src/index.ts", "packages/memory/src/project-memory.ts", "tests/project-memory.test.ts"],
@@ -134,9 +134,75 @@ describe("executor v2: mission classification and acceptance criteria", () => {
     const selected = selectFeatureFiles(toolbox, report, "project-scoped persistent memory", () => true, { maxFiles: 4, maxBytes: 36_000, contentScan: 3 });
     const index = selected.find((file) => file.path === "packages/memory/src/index.ts");
     assert.ok(index);
+    assert.equal(index.editable, true);
+    assert.equal(index.content.length, 31_500);
+    assert.doesNotMatch(index.reason, /truncated, read-only context/);
+  });
+
+  it("keeps genuinely oversized selected source context read-only", () => {
+    const report = {
+      fileCount: 1,
+      files: ["packages/memory/src/index.ts"],
+      sourceFiles: ["packages/memory/src/index.ts"],
+      testFiles: [],
+      scripts: {},
+      gitStatus: "",
+      gitLog: "",
+      instructionFiles: [],
+    };
+    const toolbox = {
+      readFile(file: string, maxBytes = 64_000): string {
+        const content = file.endsWith("index.ts") ? "export const projectMemory = true;\n".repeat(2_000) : "";
+        return content.slice(0, maxBytes);
+      },
+      writeViolation: () => undefined,
+    } as unknown as ExecutorToolbox;
+    const selected = selectFeatureFiles(toolbox, report, "project-scoped persistent memory", () => true, { maxFiles: 4, maxBytes: 36_000, contentScan: 1 });
+    const index = selected.find((file) => file.path === "packages/memory/src/index.ts");
+    assert.ok(index);
     assert.equal(index.editable, false);
-    assert.equal(index.content.length, 12_000);
+    assert.equal(index.content.length, 36_000);
     assert.match(index.reason, /truncated, read-only context/);
+  });
+
+  it("prioritizes direct imported contracts over unrelated matching files", () => {
+    const report = {
+      fileCount: 4,
+      files: [
+        "packages/memory/src/index.ts",
+        "packages/evidence/src/index.ts",
+        "apps/web/app/ops/memory/page.tsx",
+        "tests/project-memory.test.ts",
+      ],
+      sourceFiles: ["packages/memory/src/index.ts", "packages/evidence/src/index.ts", "apps/web/app/ops/memory/page.tsx"],
+      testFiles: ["tests/project-memory.test.ts"],
+      scripts: {},
+      gitStatus: "",
+      gitLog: "",
+      instructionFiles: [],
+    };
+    const contents: Record<string, string> = {
+      "packages/memory/src/index.ts": 'import type { AuthorizationScope } from "../../evidence/src/index.js";\nexport interface MemoryRecord { readonly authorizationScope: AuthorizationScope; }',
+      "packages/evidence/src/index.ts": "export interface AuthorizationScope { readonly tenantId: string; readonly projectId: string; }",
+      "apps/web/app/ops/memory/page.tsx": "export const unrelatedMemoryPage = true;",
+      "tests/project-memory.test.ts": "it('memory test', () => {});",
+    };
+    const toolbox = {
+      readFile(file: string): string {
+        return contents[file] ?? "";
+      },
+      writeViolation: () => undefined,
+    } as unknown as ExecutorToolbox;
+    const selected = selectFeatureFiles(toolbox, report, "project-scoped persistent memory", () => true, { maxFiles: 4, maxBytes: 64_000, contentScan: 4 });
+    const memory = selected.find((file) => file.path === "packages/memory/src/index.ts");
+    const evidence = selected.find((file) => file.path === "packages/evidence/src/index.ts");
+    assert.ok(memory);
+    assert.ok(evidence);
+    assert.equal(memory.editable, true);
+    assert.equal(evidence.editable, false);
+    assert.match(evidence.reason, /imported contract/);
+    const pageIndex = selected.findIndex((file) => file.path === "apps/web/app/ops/memory/page.tsx");
+    assert.ok(pageIndex === -1 || selected.findIndex((file) => file.path === "packages/evidence/src/index.ts") < pageIndex);
   });
 
   it("fails closed on a repeated oversized candidate without spending another model retry", async () => {

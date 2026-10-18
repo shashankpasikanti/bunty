@@ -24,10 +24,10 @@ export interface SelectedFile {
 const codeFile = /\.(c|m)?(j|t)sx?$/i;
 const SELECTED_FILE_BYTES = 12_000;
 
-function readSelectedFile(toolbox: ExecutorToolbox, file: string): { readonly content: string; readonly complete: boolean } {
-  const content = toolbox.readFile(file, SELECTED_FILE_BYTES + 1);
-  return content.length > SELECTED_FILE_BYTES
-    ? { content: content.slice(0, SELECTED_FILE_BYTES), complete: false }
+function readSelectedFile(toolbox: ExecutorToolbox, file: string, maxBytes = SELECTED_FILE_BYTES): { readonly content: string; readonly complete: boolean } {
+  const content = toolbox.readFile(file, maxBytes + 1);
+  return content.length > maxBytes
+    ? { content: content.slice(0, maxBytes), complete: false }
     : { content, complete: true };
 }
 
@@ -117,8 +117,9 @@ export function selectFeatureFiles(
   report: InspectionReport,
   intent: string,
   isEditable: (path: string) => boolean,
-  limits: { readonly maxFiles: number; readonly maxBytes: number; readonly contentScan: number } = { maxFiles: 7, maxBytes: 36_000, contentScan: 30 },
+  limits: { readonly maxFiles: number; readonly maxBytes: number; readonly contentScan: number } = { maxFiles: 7, maxBytes: 64_000, contentScan: 30 },
 ): readonly SelectedFile[] {
+  const known = new Set(report.files);
   const tokens = [...intentTokens(intent)];
   if (tokens.length === 0) return [];
   const candidates = report.files.filter((file) => codeFile.test(file) && !file.startsWith("dist/") && !file.includes("/fixtures/") && !file.startsWith("test-fixtures/"));
@@ -133,7 +134,7 @@ export function selectFeatureFiles(
     let content = "";
     let complete = true;
     try {
-      const selected = readSelectedFile(toolbox, item.file);
+      const selected = readSelectedFile(toolbox, item.file, limits.maxBytes);
       content = selected.content;
       complete = selected.complete;
     } catch {
@@ -146,18 +147,45 @@ export function selectFeatureFiles(
   const ranked = scanned.filter((item) => item.score > 1 && item.content.length > 0).sort((a, b) => b.score - a.score);
   const selected: SelectedFile[] = [];
   let bytes = 0;
-  const take = (item: { file: string; content: string; editable: boolean; complete: boolean }, reason: string) => {
+  const take = (item: { file: string; content: string; editable: boolean; complete: boolean }, reason: string, editable = item.editable) => {
     if (selected.length >= limits.maxFiles || selected.some((file) => file.path === item.file) || bytes + item.content.length > limits.maxBytes) return;
     bytes += item.content.length;
-    selected.push({ path: item.file, content: item.content, reason: item.complete ? reason : `${reason}; content truncated, read-only context`, editable: item.complete && item.editable });
+    selected.push({ path: item.file, content: item.content, reason: item.complete ? reason : `${reason}; content truncated, read-only context`, editable: item.complete && editable });
   };
   const sources = ranked.filter((item) => !isTestFile(item.file));
-  for (const item of sources.slice(0, Math.max(1, limits.maxFiles - 2))) take(item, `matches request terms (score ${item.score})`);
+  const primarySources = sources.slice(0, Math.max(1, limits.maxFiles - 2));
+  const leadSource = primarySources[0];
+  if (leadSource) take(leadSource, `matches request terms (score ${leadSource.score})`);
+
+  // Keep imported contracts near the implementation that uses them. This prevents
+  // unrelated high-scoring files from consuming the bounded prompt before the model
+  // can see the exact types and allowed values required by the source.
+  const dependencyPaths = new Set<string>();
+  for (const item of primarySources) {
+    for (const specifier of relativeImports(item.content)) {
+      const target = resolveImport(item.file, specifier, known);
+      if (target !== undefined && !primarySources.some((source) => source.file === target)) dependencyPaths.add(target);
+    }
+  }
+  for (const dependencyPath of dependencyPaths) {
+    let content = "";
+    let complete = true;
+    try {
+      const dependency = readSelectedFile(toolbox, dependencyPath, limits.maxBytes);
+      content = dependency.content;
+      complete = dependency.complete;
+    } catch {
+      continue;
+    }
+    take({ file: dependencyPath, content, complete, editable: false }, `imported contract used by ${primarySources.map((item) => item.file).join(", ")}`, false);
+  }
+
   const selectedSources = selected.map((file) => file.path);
   const relatedTest = ranked.find((item) => isTestFile(item.file) && selectedSources.some((source) => item.content.includes(posix.basename(source).replace(/\.(c|m)?(j|t)sx?$/, ""))));
   const exampleTest = relatedTest ?? ranked.find((item) => isTestFile(item.file)) ?? scanned.find((item) => isTestFile(item.file) && item.content.length > 0);
   if (exampleTest) take(exampleTest, relatedTest ? "existing test covering a selected file (conventions; read-only unless needed)" : "example test showing the project's test conventions");
-  for (const item of sources.slice(Math.max(1, limits.maxFiles - 2))) take(item, `matches request terms (score ${item.score})`);
+  for (const item of primarySources.slice(1)) take(item, `matches request terms (score ${item.score})`);
+  for (const item of sources.slice(primarySources.length)) take(item, `matches request terms (score ${item.score})`);
   return selected;
 }
 
