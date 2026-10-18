@@ -118,7 +118,7 @@ const buntyProfile: ExecutionProfile = {
   allowedNpmScripts: ["test", "build"],
   dependencies: "HOST_NODE_MODULES_READONLY",
   sandbox: { image: "bunty-executor-node22:1", dockerfile: "services/engineering-executor/sandbox", cpus: "2", memory: "4g" },
-  commandTimeoutMs: 10 * 60 * 1000,
+  commandTimeoutMs: 30 * 60 * 1000,
   minimumRuntimeMs: 30 * 60 * 1000,
   env: { NODE_OPTIONS: "--test-reporter=tap" },
   protectedPaths: selfProtectedPaths,
@@ -225,14 +225,26 @@ export function canonicalEngineeringProject(projectId: string, root = process.cw
   return binding.publicProject;
 }
 
+/** Resolves the project profile used to materialize a workspace, including canonical public aliases. */
+export function runtimeEngineeringProject(projectId: string, root = process.cwd()): EngineeringProject {
+  const binding = canonicalProjectBinding(root, projectId);
+  if (binding) return binding.runtimeProject;
+  const project = engineeringProjects(root).find((item) => item.id === projectId);
+  if (!project) throw new Error(`${projectId} is not a registered engineering project.`);
+  return project;
+}
+
 export function isEngineeringProject(projectId: string): boolean {
   return projectSpecs.some((spec) => spec.id === projectId);
 }
 
 export function resolveEngineeringProject(projectId: string, principal: AuthenticatedPrincipal, root = process.cwd()): EngineeringProject {
-  const binding = canonicalProjectBinding(root, projectId);
-  const project = binding?.runtimeProject ?? engineeringProjects(root).find((item) => item.id === projectId);
-  if (!project) throw new Error("Project is not registered for the engineering executor.");
+  let project: EngineeringProject;
+  try {
+    project = runtimeEngineeringProject(projectId, root);
+  } catch {
+    throw new Error("Project is not registered for the engineering executor.");
+  }
   if (!principal.scope.projectIds.includes(projectId as BuntyId<"PRJ">)) throw new Error("Principal is not authorized for this project.");
   return project;
 }

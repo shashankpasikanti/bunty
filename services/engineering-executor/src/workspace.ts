@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { EngineeringProject } from "./project-registry.js";
-import { executorRoot } from "./project-registry.js";
+import { canonicalEngineeringProject, executorRoot } from "./project-registry.js";
 import { toPosix } from "./path-policy.js";
 import type { WorkspaceRecord } from "./types.js";
 
@@ -12,6 +12,78 @@ export interface GitResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly exitCode: number;
+}
+
+export interface SelfWriteWorkspacePreflight {
+  readonly valid: boolean;
+  readonly code: "PASS" | "SELF_WRITE_WORKSPACE_INVALID";
+  readonly projectId: string;
+  readonly runtimeProjectId: string;
+  readonly markers: readonly string[];
+  readonly issues: readonly string[];
+}
+
+const selfWriteMarkers = [
+  "apps/web/app/command-center.tsx",
+  "apps/web/app/mission-view.tsx",
+  "packages/ui/src",
+  "services/self-development/src",
+  "services/engineering-executor/src",
+  "tests",
+  "package.json",
+] as const;
+
+function pathInside(parent: string, child: string): boolean {
+  const relativePath = relative(parent, child);
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
+/**
+ * Proves the self-development worktree is the real BUNTY repository before
+ * inspection or planner/model context is created. Write policy remains owned
+ * by the executor; this only rejects an incorrectly materialized workspace.
+ */
+export function selfWriteWorkspacePreflight(project: EngineeringProject, workspace: WorkspaceRecord, root: string): SelfWriteWorkspacePreflight {
+  const issues: string[] = [];
+  const markers: string[] = [];
+  const executorBase = resolve(executorRoot(root));
+  let workspacePath = resolve(workspace.internalPath);
+  if (!pathInside(executorBase, workspacePath)) issues.push("worktree is outside the bounded executor root");
+  try {
+    workspacePath = realpathSync(workspacePath);
+    if (!pathInside(realpathSync(executorBase), workspacePath)) issues.push("worktree resolves outside the bounded executor root");
+  } catch {
+    issues.push("canonical worktree path is not readable");
+  }
+  if (project.source.kind !== "LOCAL_REPOSITORY") issues.push("PRJ-BUNTY must use the authoritative local repository profile");
+  if (project.id !== "PRJ-PHASE1000" || workspace.projectId !== "PRJ-BUNTY") issues.push("workspace identity is not the canonical PRJ-BUNTY self-development identity");
+  if (workspace.sourceKind !== "LOCAL_REPOSITORY") issues.push("workspace source is not a local repository");
+  if (resolve(project.repository).toLowerCase() !== resolve(root).toLowerCase()) issues.push("registered repository is not the authoritative BUNTY repository");
+
+  for (const marker of selfWriteMarkers) {
+    if (existsSync(join(workspacePath, marker))) markers.push(marker);
+    else issues.push(`missing BUNTY workspace marker: ${marker}`);
+  }
+  const packagePath = join(workspacePath, "package.json");
+  if (existsSync(packagePath)) {
+    try {
+      const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as { name?: unknown; scripts?: { test?: unknown } };
+      if (packageJson.name !== "bunty-phase-1") issues.push(`unexpected package name: ${String(packageJson.name ?? "UNKNOWN")}`);
+      if (typeof packageJson.scripts?.test !== "string" || !packageJson.scripts.test.includes("npm run build")) issues.push("package.json does not expose the real BUNTY npm test suite");
+    } catch {
+      issues.push("package.json is not valid JSON");
+    }
+  }
+  if (existsSync(join(workspacePath, "src", "format.js"))) issues.push("fixture sample module src/format.js is present");
+  if (existsSync(join(workspacePath, "src", "inventory.js")) || existsSync(join(workspacePath, "src", "money.js")) || existsSync(join(workspacePath, "src", "pricing.js"))) issues.push("fixture sample modules are present");
+  return {
+    valid: issues.length === 0,
+    code: issues.length === 0 ? "PASS" : "SELF_WRITE_WORKSPACE_INVALID",
+    projectId: workspace.projectId,
+    runtimeProjectId: project.id,
+    markers,
+    issues,
+  };
 }
 
 const gitIdentity = ["-c", "user.name=BUNTY Executor", "-c", "user.email=bunty-executor@localhost", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"];
@@ -76,8 +148,12 @@ export function worktreePathFor(root: string, runId: BuntyId<"RUN">): string {
   return join(executorRoot(root), "worktrees", runId);
 }
 
-export async function createRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string, baseCommit?: string): Promise<WorkspaceRecord> {
+export async function createRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string, baseCommit?: string, workspaceProjectId = project.id): Promise<WorkspaceRecord> {
   if (!/^RUN-[A-Z0-9]{10,}$/.test(runId)) throw new Error("Invalid RUN-ID for worktree creation.");
+  if (workspaceProjectId !== project.id) {
+    const publicProject = canonicalEngineeringProject(workspaceProjectId, root);
+    if (resolve(publicProject.repository).toLowerCase() !== resolve(project.repository).toLowerCase()) throw new Error("Workspace identity does not match the resolved project repository.");
+  }
   const ensured = await ensureProjectRepository(project);
   const { repository, uncommittedChanges } = ensured;
   if (baseCommit !== undefined && !/^[0-9a-f]{40}$/.test(baseCommit)) throw new Error("Base commit must be a full commit hash.");
@@ -89,7 +165,7 @@ export async function createRunWorktree(project: EngineeringProject, runId: Bunt
   await git(["worktree", "add", "-q", "-b", branch, path, headCommit], repository);
   const currentBranch = await git(["rev-parse", "--abbrev-ref", "HEAD"], path);
   if (currentBranch !== branch) throw new Error("Worktree is not on the isolated run branch.");
-  return { projectId: project.id, runId, sourceCommit: headCommit, branch, internalPath: resolve(path), sourceKind: project.source.kind, uncommittedChangesExcluded: uncommittedChanges };
+  return { projectId: workspaceProjectId, runId, sourceCommit: headCommit, branch, internalPath: resolve(path), sourceKind: project.source.kind, uncommittedChangesExcluded: uncommittedChanges };
 }
 
 export async function removeRunWorktree(project: EngineeringProject, runId: BuntyId<"RUN">, root: string): Promise<void> {

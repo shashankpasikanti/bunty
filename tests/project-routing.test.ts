@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { describe, it } from "node:test";
-import type { BuntyId } from "../packages/contracts/src/ids.js";
+import { createBuntyId, type BuntyId } from "../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { createDevelopmentPrincipal } from "../packages/domain/src/bunty-core.js";
 import { applyMissionAction, submitMissionCommand } from "../packages/ui/src/mission-control.js";
+import { removeRunWorktree, runEngineeringMission, runtimeEngineeringProject, type TestSandbox } from "../services/engineering-executor/src/index.js";
 import { canonicalEngineeringProject, resolveEngineeringProject } from "../services/engineering-executor/src/project-registry.js";
+import { engineeringProject as selfDevelopmentProject } from "../services/self-development/src/engine-ops.js";
 
 const root = process.cwd();
 const buntyId = "PRJ-BUNTY" as const;
@@ -28,11 +30,63 @@ describe("canonical self-development workspace routing", () => {
     assert.equal(runtimeProject.repository.toLowerCase(), root.toLowerCase());
     assert.equal(runtimeProject.id, "PRJ-PHASE1000");
     assert.deepEqual(runtimeProject.profile.fullSuite, ["npm", "test"]);
+    assert.equal(runtimeProject.profile.commandTimeoutMs, runtimeProject.profile.minimumRuntimeMs);
     assert.ok(runtimeProject.profile.featureScope.sourceDirectories.includes("apps/web/app/"));
     assert.ok(runtimeProject.profile.featureScope.sourceDirectories.includes("services/self-development/src/phase5/capabilities/"));
     assert.ok(runtimeProject.profile.featureScope.testDirectories.includes("tests/"));
     for (const relative of ["apps/web", "services/self-development", "packages", "tests", "docs"]) {
       assert.equal(existsSync(`${root}/${relative}`), true, `BUNTY source location exists: ${relative}`);
+    }
+  });
+
+  it("materializes and executes PRJ-BUNTY from the real repository, never a fixture or prior correction workspace", async () => {
+    const runtime = runtimeEngineeringProject(buntyId, root);
+    const selfDevelopment = selfDevelopmentProject(root, buntyId);
+    assert.equal(runtime.id, "PRJ-PHASE1000");
+    assert.equal(selfDevelopment.id, "PRJ-PHASE1000");
+    assert.equal(selfDevelopment.repository.toLowerCase(), root.toLowerCase());
+
+    const observedWorkspaces: string[] = [];
+    const sandbox: TestSandbox = {
+      isolation: "LOCAL_PROCESS",
+      async run(workspacePath) {
+        observedWorkspaces.push(workspacePath);
+        for (const relative of ["apps/web", "services/self-development", "packages", "tests"]) assert.equal(existsSync(`${workspacePath}/${relative}`), true, `executor workspace contains ${relative}`);
+        assert.equal(existsSync(`${workspacePath}/src/format.js`), false, "executor workspace is not the sample fixture");
+        return {
+          exitCode: 0,
+          timedOut: false,
+          stdout: "TAP version 13\n1..1\nok 1 - canonical BUNTY workspace\n# tests 1\n# pass 1\n# fail 0\n",
+          stderr: "",
+          durationMs: 1,
+          isolation: "LOCAL_PROCESS",
+        };
+      },
+    };
+    const runId = createBuntyId("RUN", `ROUTING${Date.now().toString(36).toUpperCase()}`);
+    const traceId = createBuntyId("TRACE", `ROUTING${Date.now().toString(36).toUpperCase()}`);
+    let result: Awaited<ReturnType<typeof runEngineeringMission>> | undefined;
+    try {
+      result = await runEngineeringMission(
+        {
+          principal: principal([buntyId]),
+          projectId: buntyId,
+          runId,
+          traceId,
+          approval: { id: createBuntyId("APP", `ROUTING${Date.now().toString(36).toUpperCase()}`), state: "GRANTED", actionClass: "REVERSIBLE_WRITE", scope: buntyId, projectId: buntyId, runId },
+          goal: "Fix the broken BUNTY workspace routing in packages/ui/src/mission-control.ts.",
+          restrictions: [],
+          root,
+        },
+        { sandbox, missionHistory: "RECORD_ONLY", writeEvidenceFile: false },
+      );
+      assert.equal(result.workspace?.projectId, buntyId);
+      assert.equal(result.workspace?.sourceKind, "LOCAL_REPOSITORY");
+      assert.equal(result.budget.limits.maxRuntimeMs, runtime.profile.commandTimeoutMs);
+      assert.ok(observedWorkspaces.length > 0, "the executor used the canonical workspace");
+      assert.ok(observedWorkspaces.every((workspace) => !/clean-project|defect-project|src[\\/]format\.js/i.test(workspace)), "no fixture/correction workspace was inherited");
+    } finally {
+      await removeRunWorktree(runtime, runId, root);
     }
   });
 

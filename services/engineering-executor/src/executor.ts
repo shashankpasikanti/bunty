@@ -52,7 +52,7 @@ import {
   type WorkspaceRecord,
 } from "./types.js";
 import { verifyMission } from "./verifier.js";
-import { createRunWorktree } from "./workspace.js";
+import { createRunWorktree, selfWriteWorkspacePreflight } from "./workspace.js";
 
 export interface ExecutorDeps {
   readonly model?: ModelAdapter;
@@ -135,7 +135,10 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
   const project = resolveEngineeringProject(input.projectId, input.principal, input.root);
   const startedAt = new Date().toISOString();
   const requestedLimits = deps.budgetLimits ?? defaultBudgetLimits;
-  const budget = new MissionBudget({ ...requestedLimits, maxRuntimeMs: Math.max(requestedLimits.maxRuntimeMs, project.profile.minimumRuntimeMs) });
+  const budget = new MissionBudget({
+    ...requestedLimits,
+    maxRuntimeMs: Math.max(requestedLimits.maxRuntimeMs, project.profile.minimumRuntimeMs, project.profile.commandTimeoutMs),
+  });
   const profile = project.profile;
   const runId = input.runId;
   const classification: MissionClassification = classifyEngineeringMission(input.goal);
@@ -260,7 +263,26 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
 
   try {
     await emit("INSPECTING_REPOSITORY", "RUNNING", `${missionTypeLabel(classification.type)} mission. Creating isolated worktree for ${project.name}.`);
-    workspace = await createRunWorktree(project, runId, input.root, deps.baseCommit);
+    workspace = await createRunWorktree(project, runId, input.root, deps.baseCommit, input.projectId);
+    if (input.approval.actionClass === "REVERSIBLE_WRITE" && (input.projectId === "PRJ-BUNTY" || project.id === "PRJ-PHASE1000")) {
+      const preflight = selfWriteWorkspacePreflight(project, workspace, input.root);
+      const preflightId = addEvidence({
+        id: executorArtifactId("EVD", runId, "SELFWRITEPREFLIGHT"),
+        type: "INSPECTION",
+        title: "SELF_WRITE_WORKSPACE_PREFLIGHT",
+        summary: `${preflight.code}: ${preflight.markers.join(", ") || "no markers"}${preflight.issues.length ? `; ${preflight.issues.join("; ")}` : ""}`,
+        refs: [workspace.sourceCommit],
+      });
+      if (!preflight.valid) {
+        const detail = `${preflight.code}: ${preflight.issues.join("; ")}`;
+        problemFound = detail;
+        stop = { class: "POLICY", code: preflight.code, detail };
+        await emit("INSPECTING_REPOSITORY", "FAILED", `${detail}; no planner or model call is made.`, [preflightId]);
+        await skipRemaining("REPRODUCING_PROBLEM", "Not run: the self-development workspace failed its canonical preflight.");
+        return await finish("INCONCLUSIVE", detail);
+      }
+      await emit("INSPECTING_REPOSITORY", "RUNNING", `SELF_WRITE_WORKSPACE_PREFLIGHT passed for ${preflight.projectId}; canonical BUNTY source is visible.`, [preflightId]);
+    }
     const sandbox = deps.sandbox ?? (await detectTestSandbox(input.root, project));
     toolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
     const report = await inspectRepository(toolbox);
