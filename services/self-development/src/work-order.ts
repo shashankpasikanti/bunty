@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createBuntyId, isBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
-import { engineeringProjects, isTestFile } from "../../engineering-executor/src/index.js";
+import { engineeringProjects, isTestFile, runtimeEngineeringProject, type EngineeringProject } from "../../engineering-executor/src/index.js";
 import { acceptanceContractIssues } from "./acceptance-evidence.js";
 import { normalizeRepoPath, scopeViolation } from "./protected-boundary.js";
 import type { ScopeGrant } from "./scope-authorization.js";
@@ -139,7 +139,7 @@ export interface WorkOrderValidation {
 const positiveInteger = (value: number, max: number): boolean => Number.isInteger(value) && value >= 1 && value <= max;
 
 /** Fails closed: any missing, malformed or over-limit field makes the work order invalid. */
-export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): WorkOrderValidation {
+export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant, projectOverride?: EngineeringProject): WorkOrderValidation {
   const issues: string[] = [];
   if (!/^WORK-[A-Z0-9]{10,}$/.test(order.WORK_ID ?? "")) issues.push("WORK_ID is malformed.");
   if (order.MISSION_ID !== undefined && !/^MSN-[A-Z0-9]{10,}$/.test(order.MISSION_ID)) issues.push("MISSION_ID is malformed.");
@@ -148,7 +148,14 @@ export function validateWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string
   if (typeof order.GOAL !== "string" || order.GOAL.trim().length < 12) issues.push("GOAL must describe the change in at least 12 characters.");
   else if (order.GOAL.length > WORK_ORDER_LIMITS.maxGoalLength) issues.push("GOAL is too long.");
   if (!isBuntyId(order.REQUESTER ?? "") || !order.REQUESTER.startsWith("USR-")) issues.push("REQUESTER must be a USR- identity.");
-  const project = engineeringProjects().find((item) => item.id === order.PROJECT_ID);
+  let project = projectOverride ?? engineeringProjects().find((item) => item.id === order.PROJECT_ID);
+  if (!project) {
+    try {
+      project = runtimeEngineeringProject(order.PROJECT_ID);
+    } catch {
+      project = undefined;
+    }
+  }
   if (!project) issues.push("PROJECT_ID is not a registered engineering project.");
   const featureScope = project?.profile.featureScope;
   const criteria = order.ACCEPTANCE_CRITERIA ?? [];
@@ -214,8 +221,8 @@ export function reopenForStaleBaseReplay(order: WorkOrder): WorkOrder {
 }
 
 /** DRAFT -> READY only when validation passes; invalid orders are never runnable. */
-export function readyWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant): WorkOrder {
-  const validation = validateWorkOrder(order, closure, grant);
+export function readyWorkOrder(order: WorkOrder, closure?: ReadonlyMap<string, string>, grant?: ScopeGrant, projectOverride?: EngineeringProject): WorkOrder {
+  const validation = validateWorkOrder(order, closure, grant, projectOverride);
   if (!validation.valid) throw new Error(`Work order ${order.WORK_ID} is invalid: ${validation.issues.join(" ")}`);
   return transitionWorkOrder(order, "READY");
 }

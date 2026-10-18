@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { BuntyId } from "../../../packages/contracts/src/ids.js";
 import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 import { createCodingModelAdapter, loadModelEnv } from "../../../intelligence/models/src/index.js";
-import { detectTestSandbox, engineeringProjects, ensureProjectRepository, runGit, type EngineeringProject } from "../../engineering-executor/src/index.js";
+import { canonicalEngineeringProject, detectTestSandbox, engineeringProjects, ensureProjectRepository, runGit, runtimeEngineeringProject, type EngineeringProject } from "../../engineering-executor/src/index.js";
 import { attestationLedger, createAttestation, sandboxIdentity, verifyAttestation } from "./baseline-attestation.js";
 import { canonicalInputHash, draftFromInput, type SelfDevInput } from "./cli-input.js";
 import { buildContextRecord } from "./context-builder.js";
@@ -37,18 +37,23 @@ const silent: Log = () => undefined;
 export const workDir = (root: string, workId: string) => join(root, "artifacts", "self-dev", workId);
 
 export function humanPrincipalFor(root: string, userId: string, roles: readonly string[]): AuthenticatedPrincipal {
+  const projectIds = engineeringProjects(root).map((project) => project.id);
+  try {
+    const publicProject = canonicalEngineeringProject("PRJ-BUNTY", root);
+    if (!projectIds.includes(publicProject.id)) projectIds.push(publicProject.id);
+  } catch {
+    // A missing or invalid canonical alias must not broaden the principal's scope.
+  }
   return {
     userId,
     sessionId: `SES-${userId.slice(4)}`,
     roles,
-    scope: { tenantId: "ORG-DEVELOPMENT", projectIds: engineeringProjects(root).map((project) => project.id) },
+    scope: { tenantId: "ORG-DEVELOPMENT", projectIds },
   } as unknown as AuthenticatedPrincipal;
 }
 
 export function engineeringProject(root: string, projectId: string): EngineeringProject {
-  const project = engineeringProjects(root).find((item) => item.id === projectId);
-  if (!project) throw new Error(`${projectId} is not registered.`);
-  return project;
+  return runtimeEngineeringProject(projectId, root);
 }
 
 export interface PlannedWorkOrder extends PlanResult {
@@ -75,7 +80,7 @@ export async function planWorkOrderFromInput(options: { root: string; requester:
     grantIssues.push(...error.reasons.map((reason) => `Scope authorization refused: ${reason}`));
   }
   grantIssues.push(...draftProvenanceIssues(root, input, { isIntegrated: await sliceIntegration(root, project.repository) }).map((issue) => `Mission provenance refused: ${issue}`));
-  const checked = validateWorkOrder(order, closure, grant);
+  const checked = validateWorkOrder(order, closure, grant, project);
   const issues = [...grantIssues, ...checked.issues];
   const valid = checked.valid && grantIssues.length === 0;
   const dir = workDir(root, order.WORK_ID);

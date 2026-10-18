@@ -373,7 +373,7 @@ export interface FocusedTestEvidence {
   readonly failureSignature: string;
 }
 
-export type CandidateOutcome = "PASSED" | "FOCUSED_TEST_FAILED" | "NO_PROOF_TEST" | "REGRESSION_INDUCED" | "CHANGE_LIMIT_EXCEEDED";
+export type CandidateOutcome = "PASSED" | "FOCUSED_TEST_FAILED" | "NO_PROOF_TEST" | "REGRESSION_INDUCED" | "CHANGE_LIMIT_EXCEEDED" | "POLICY_REJECTED";
 
 export interface CandidateRecord {
   readonly attempt: number;

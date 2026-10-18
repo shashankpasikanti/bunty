@@ -16,7 +16,7 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
   if (!record) {
     return (
       <main className="record-page">
-        <RecordNav />
+        <RecordNav showMissions={routeKind === "runs"} />
         <section className="record-panel" aria-labelledby="record-missing">
           <p className="ops-kicker">Record lookup</p>
           <h1 id="record-missing">Record not found</h1>
@@ -35,7 +35,7 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
   if (record.authorization !== "AUTHORIZED") {
     return (
       <main className="record-page">
-        <RecordNav />
+        <RecordNav showMissions={routeKind === "runs"} />
         <section className="record-panel" aria-labelledby="record-denied">
           <p className="ops-kicker">Access denied</p>
           <h1 id="record-denied">You are not authorized to view this record</h1>
@@ -60,7 +60,7 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
 
   return (
     <main className="record-page">
-      <RecordNav />
+      <RecordNav showMissions={routeKind === "runs"} />
       {liveMission ? (
         <MissionIndicator
           mission={liveMission.mission}
@@ -138,11 +138,12 @@ export async function RecordDetailPage({ id, routeKind }: Readonly<{ id: string;
   );
 }
 
-function RecordNav() {
+function RecordNav({ showMissions = false }: Readonly<{ showMissions?: boolean }>) {
   return (
     <nav className="record-nav" aria-label="Record navigation">
       <Link className="text-link" href="/">Focus</Link>
       <Link className="text-link" href="/ops">Ops</Link>
+      {showMissions ? <Link className="text-link" href="/ops/missions">Back to Missions</Link> : null}
     </nav>
   );
 }

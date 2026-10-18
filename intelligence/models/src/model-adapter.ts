@@ -51,7 +51,17 @@ export interface OpenRouterAdapterConfig {
   readonly fetchImpl?: ModelFetch;
 }
 
-export const defaultCodingModel = "anthropic/claude-sonnet-5.5";
+export const allowedCodingModels = ["openai/gpt-4.1", "openai/gpt-5.1"] as const;
+export const defaultCodingModel = "openai/gpt-4.1";
+
+function resolveCodingModel(env: EnvMap): string {
+  const configured = env.BUNTY_CODING_MODEL?.trim();
+  const model = configured || defaultCodingModel;
+  if (!(allowedCodingModels as readonly string[]).includes(model)) {
+    throw new Error(`Unsupported BUNTY_CODING_MODEL: ${model}. Use openai/gpt-4.1 or openai/gpt-5.1.`);
+  }
+  return model;
+}
 
 export class OpenRouterAdapter implements ModelAdapter {
   readonly provider = "openrouter";
@@ -164,7 +174,7 @@ export function loadModelEnv(root = process.cwd(), base: EnvMap = process.env): 
 export function createCodingModelAdapter(env: EnvMap): ModelAdapter {
   const apiKey = env.OPENROUTER_API_KEY;
   if (!apiKey) throw new Error("No approved coding model provider is configured (OPENROUTER_API_KEY missing).");
-  return new OpenRouterAdapter({ apiKey, model: env.BUNTY_CODING_MODEL ?? defaultCodingModel });
+  return new OpenRouterAdapter({ apiKey, model: resolveCodingModel(env) });
 }
 
 function redactProviderText(text: string): string {

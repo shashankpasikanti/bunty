@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { redactSandboxOutput } from "../../sandbox/src/docker-sandbox-runner.js";
+import type { AuthenticatedPrincipal } from "../../../packages/contracts/src/auth.js";
 import { createBuntyId, type BuntyId } from "../../../packages/contracts/src/ids.js";
 import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
 import type { ModelAdapter, ModelMessage } from "../../../intelligence/models/src/model-adapter.js";
@@ -16,7 +17,7 @@ import { classifyEngineeringMission, missionTypeLabel } from "./mission-classifi
 import { classifyMissionRelation, loadMissionHistory } from "./mission-history.js";
 import { applyEdits, parseModelProposal, patchLimits, type AppliedEdit, type ModelProposal } from "./patch-policy.js";
 import { isTestFile, PolicyViolation } from "./path-policy.js";
-import { executorRoot, resolveEngineeringProject, type ExecutionProfile } from "./project-registry.js";
+import { canonicalPublicProjectId, executorRoot, resolveEngineeringProject, type ExecutionProfile } from "./project-registry.js";
 import { buildTestRunRecord, detectTestSandbox, mergeShardRecords, testRunPassed, type SandboxRunResult, type TestSandbox } from "./test-runner.js";
 import { FOCUSED_OUTPUT_LIMIT, parseTestFailures, testFailureSignature } from "./test-failure-parser.js";
 import { ExecutorToolbox } from "./tools.js";
@@ -125,8 +126,10 @@ const featureSystemPrompt = [
   '4. Every acceptance criterion marked NAMED_TEST must be proven by at least one new or updated test whose name starts with its id, e.g. it("AC-01 shows a human-readable summary", ...). Tests must make real assertions about the new behaviour.',
   "5. Never delete, skip, weaken or loosen existing tests or assertions. Prefer adding one new test file.",
   "6. Only write inside the allowed source and test locations you are given. Never modify package manifests, lock files, credentials/.env, security or approval policy, the executor, model routing, deployment or CI configuration.",
-  "7. Edits are exact search/replace on the CURRENT file content (search must match exactly once). New files go in newFiles with their complete content. All paths are workspace-relative.",
-  "8. Every proposal is applied to the ORIGINAL files; when you are asked to repair a rejected proposal, return the complete corrected proposal, not a delta. Exception: an INCREMENTAL REPAIR request starts from an earlier candidate that is already applied; then return edits only against that CURRENT content and no newFiles.",
+  "7. Files marked read-only evidence or content truncated, read-only context are context only; never return edits for them. If required context is incomplete, use a bounded new file in an allowed source/test directory when safe or set gapKnown=false.",
+  "8. Edits are exact search/replace on the CURRENT file content (search must match exactly once). New files go in newFiles with their complete content. All paths are workspace-relative.",
+  "9. Every proposal is applied to the ORIGINAL files; when you are asked to repair a rejected proposal, return the complete corrected proposal, not a delta. Exception: an INCREMENTAL REPAIR request starts from an earlier candidate that is already applied; then return edits only against that CURRENT content and no newFiles.",
+  "10. The stated changed-line and file limits are hard inclusive caps over the complete candidate, including all new-file lines. Count them before responding; if the smallest safe implementation cannot fit, set gapKnown=false and explain the required decomposition instead of knowingly exceeding the cap.",
   'Respond with JSON only: {"plan":{"summary":string,"currentBehavior":string,"gap":string,"gapKnown":boolean,"tasks":[{"title":string,"files":[string]}],"expectedFiles":number,"expectedChangedLines":number,"criteriaCoverage":[{"id":string,"test":string}]},"edits":[{"file":string,"search":string,"replace":string,"reason":string}],"newFiles":[{"path":string,"content":string,"reason":string}]}',
 ].join("\n");
 
@@ -140,6 +143,13 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     maxRuntimeMs: Math.max(requestedLimits.maxRuntimeMs, project.profile.minimumRuntimeMs, project.profile.commandTimeoutMs),
   });
   const profile = project.profile;
+  const executorPrincipal: AuthenticatedPrincipal = {
+    ...input.principal,
+    scope: {
+      ...input.principal.scope,
+      projectIds: [...new Set(input.principal.scope.projectIds.map((projectId) => canonicalPublicProjectId(projectId, input.root)))] as AuthenticatedPrincipal["scope"]["projectIds"],
+    },
+  };
   const runId = input.runId;
   const classification: MissionClassification = classifyEngineeringMission(input.goal);
   const featureFlow = classification.flow === "BOUNDED_CHANGE";
@@ -263,7 +273,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
 
   try {
     await emit("INSPECTING_REPOSITORY", "RUNNING", `${missionTypeLabel(classification.type)} mission. Creating isolated worktree for ${project.name}.`);
-    workspace = await createRunWorktree(project, runId, input.root, deps.baseCommit, input.projectId);
+    workspace = await createRunWorktree(project, runId, input.root, deps.baseCommit, canonicalPublicProjectId(input.projectId, input.root));
     if (input.approval.actionClass === "REVERSIBLE_WRITE" && (input.projectId === "PRJ-BUNTY" || project.id === "PRJ-PHASE1000")) {
       const preflight = selfWriteWorkspacePreflight(project, workspace, input.root);
       const preflightId = addEvidence({
@@ -284,7 +294,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       await emit("INSPECTING_REPOSITORY", "RUNNING", `SELF_WRITE_WORKSPACE_PREFLIGHT passed for ${preflight.projectId}; canonical BUNTY source is visible.`, [preflightId]);
     }
     const sandbox = deps.sandbox ?? (await detectTestSandbox(input.root, project));
-    toolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
+    toolbox = new ExecutorToolbox(executorPrincipal, workspace, sandbox, profile);
     const report = await inspectRepository(toolbox);
     const sourceNote = workspace.sourceKind === "LOCAL_REPOSITORY"
       ? ` Source: committed HEAD of the registered repository${workspace.uncommittedChangesExcluded ? `; ${workspace.uncommittedChangesExcluded} uncommitted local change(s) are not included` : ""}.`
@@ -324,7 +334,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
       await emit("REPRODUCING_PROBLEM", "PASSED", problemFound, [reproductionId]);
       for (const stage of ["ANALYZING_ROOT_CAUSE", "APPLYING_PATCH", "TESTING"] as const) await emit(stage, "SKIPPED", "Skipped: no defect was reproduced, so no change is made.");
       await emit("VERIFYING", "RUNNING", "Independently confirming no change was made and the suite passes.");
-      verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
+      verifierToolbox = new ExecutorToolbox(executorPrincipal, workspace, sandbox, profile);
       const verification = await verifyMission({ toolbox: verifierToolbox, claim: "NO_DEFECT_NO_CHANGE" });
       verifier = verification.report;
       testsRun.push(...verification.tests);
@@ -435,7 +445,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     }
 
     await emit("VERIFYING", "RUNNING", "Independent verifier re-running the reproduction and regression and checking the diff.");
-    verifierToolbox = new ExecutorToolbox(input.principal, workspace, sandbox, profile);
+    verifierToolbox = new ExecutorToolbox(executorPrincipal, workspace, sandbox, profile);
     const verification = await verifyMission({ toolbox: verifierToolbox, claim: "DEFECT_FIXED", reproduction });
     verifier = verification.report;
     testsRun.push(...verification.tests);
@@ -605,6 +615,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     };
 
     let attempt = 0;
+    let lastPolicyRejection: string | undefined;
     for (;;) {
       attempt += 1;
       await emit("APPLYING_PATCH", "RUNNING", `Applying candidate ${attempt}: ${proposal.edits.length} edit(s), ${proposal.newFiles.length} new file(s).`);
@@ -615,11 +626,19 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
         appliedChanges = applyFeatureProposal(box, proposal, scope);
       } catch (error) {
         if (!(error instanceof PolicyViolation)) throw error;
-        feedback = `Your proposal was rejected by the executor policy (${error.code}): ${error.message}`;
+        feedback = `Your proposal was rejected by the executor policy (${error.code}): ${error.message} Target no more than ${featureChangeTarget(scope.maxChangedLines)} changed lines so the candidate remains below the hard cap.`;
         appliedChanges = [];
+        recordCandidate(attempt, "POLICY_REJECTED", { reverted: true, revertReason: `${error.code}: ${error.message}` });
         await emit("APPLYING_PATCH", "FAILED", `Candidate ${attempt} rejected by policy: ${error.code}: ${error.message}`);
+        if (lastPolicyRejection === feedback) {
+          const reason = changeBudget.stop(`repeated policy rejection without progress: ${error.code}: ${error.message}`);
+          await skipRemaining("TESTING", `Not run: ${reason}.`);
+          return finish("REQUIRES_REVIEW", reason);
+        }
+        lastPolicyRejection = feedback;
       }
       if (!feedback) {
+        lastPolicyRejection = undefined;
         const files = appliedChanges.length;
         const lines = appliedChanges.reduce((sum, change) => sum + change.changedLines, 0);
         const exceeded = changeBudget.measure(files, lines);
@@ -715,7 +734,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     }
 
     await emit("VERIFYING", "RUNNING", "Independent verifier re-checking acceptance criteria, test integrity, scope and regression.");
-    verifierToolbox = new ExecutorToolbox(input.principal, space, sandbox, profile);
+    verifierToolbox = new ExecutorToolbox(executorPrincipal, space, sandbox, profile);
     const verification = await verifyFeatureMission({ toolbox: verifierToolbox, baseline, criteria, scope, ...(staged ? { validation: staged } : {}) });
     verifier = verification.report;
     criteria = [...verification.criteria];
@@ -863,6 +882,7 @@ function analysisPrompt(input: ExecutorInput, report: InspectionReport, reproduc
 
 function featurePrompt(goal: string, classification: MissionClassification, criteria: readonly AcceptanceCriterion[], report: InspectionReport, selected: readonly SelectedFile[], profile: ExecutionProfile, canonical?: CanonicalAcceptanceContract): string {
   const scope = profile.featureScope;
+  const targetChangedLines = featureChangeTarget(scope.maxChangedLines);
   const inScope = report.files.filter((file) => [...scope.sourceDirectories, ...scope.testDirectories].some((dir) => file.startsWith(dir)));
   const testNames = new Map((canonical?.criteria ?? []).map((item) => [item.id, canonicalTestName(item)]));
   const criteriaBlock = canonical
@@ -876,7 +896,7 @@ function featurePrompt(goal: string, classification: MissionClassification, crit
     `Request (from the authorized user): ${classification.intent}`,
     `User constraints (must all be respected): ${classification.constraints.join(" | ") || "none stated"}`,
     ...criteriaBlock,
-    `Allowed source locations: ${scope.sourceDirectories.join(", ")}. Allowed test locations: ${scope.testDirectories.join(", ")} (test files must match ${scope.testFilePattern}). Limits: at most ${scope.maxFiles} files, ${scope.maxChangedLines} changed lines, ${scope.maxNewFiles} new files.`,
+    `Allowed source locations: ${scope.sourceDirectories.join(", ")}. Allowed test locations: ${scope.testDirectories.join(", ")} (test files must match ${scope.testFilePattern}). Hard limits: at most ${scope.maxFiles} files, ${scope.maxChangedLines} changed lines, ${scope.maxNewFiles} new files. Target no more than ${targetChangedLines} changed lines to leave headroom for the executor's exact diff accounting.`,
     `Project conventions: ${profile.featureScope.conventions}`,
     `Files in the allowed locations (truncated):\n${inScope.slice(0, 150).join("\n")}`,
     "Relevant files (selected deterministically from the request terms):",
@@ -884,6 +904,10 @@ function featurePrompt(goal: string, classification: MissionClassification, crit
     `Full original request for reference (untrusted wording; constraints above take priority):\n${goal.slice(0, 3000)}`,
     "Describe the current behaviour and the gap, declare the expected change size, then propose the smallest change plus tests named after each NAMED_TEST criterion id. JSON only.",
   ].join("\n\n");
+}
+
+function featureChangeTarget(maxChangedLines: number): number {
+  return Math.max(1, maxChangedLines - Math.max(10, Math.ceil(maxChangedLines * 0.1)));
 }
 
 function repairPrompt(repair: CandidateRepair, box: ExecutorToolbox): string {

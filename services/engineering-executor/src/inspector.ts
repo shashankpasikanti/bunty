@@ -22,6 +22,14 @@ export interface SelectedFile {
 }
 
 const codeFile = /\.(c|m)?(j|t)sx?$/i;
+const SELECTED_FILE_BYTES = 12_000;
+
+function readSelectedFile(toolbox: ExecutorToolbox, file: string): { readonly content: string; readonly complete: boolean } {
+  const content = toolbox.readFile(file, SELECTED_FILE_BYTES + 1);
+  return content.length > SELECTED_FILE_BYTES
+    ? { content: content.slice(0, SELECTED_FILE_BYTES), complete: false }
+    : { content, complete: true };
+}
 
 export async function inspectRepository(toolbox: ExecutorToolbox): Promise<InspectionReport> {
   const tracked = (await toolbox.git(["ls-files", "-z"])).split("\0").map((file) => file.trim()).filter((file) => file.length > 0 && !isSecretPath(file));
@@ -89,14 +97,17 @@ export function selectRelevantFiles(
   for (const [file, reason] of ordered) {
     if (selected.length >= limits.maxFiles) break;
     let content: string;
+    let complete = true;
     try {
-      content = toolbox.readFile(file, 12_000);
+      const selected = readSelectedFile(toolbox, file);
+      content = selected.content;
+      complete = selected.complete;
     } catch {
       continue;
     }
     if (bytes + content.length > limits.maxBytes) continue;
     bytes += content.length;
-    selected.push({ path: file, content, reason, editable: toolbox.writeViolation(file) === undefined });
+    selected.push({ path: file, content, reason: complete ? reason : `${reason}; content truncated, read-only context`, editable: complete && toolbox.writeViolation(file) === undefined });
   }
   return selected;
 }
@@ -120,22 +131,25 @@ export function selectFeatureFiles(
     .sort((a, b) => b.pathHits - a.pathHits || Number(b.editable) - Number(a.editable) || a.file.length - b.file.length);
   const scanned = pathScored.slice(0, limits.contentScan).map((item) => {
     let content = "";
+    let complete = true;
     try {
-      content = toolbox.readFile(item.file, 12_000);
+      const selected = readSelectedFile(toolbox, item.file);
+      content = selected.content;
+      complete = selected.complete;
     } catch {
       content = "";
     }
     const lower = content.toLowerCase();
     const contentHits = tokens.filter((token) => lower.includes(token)).length;
-    return { ...item, content, score: item.pathHits * 4 + contentHits + (item.editable ? 1 : 0) };
+    return { ...item, content, complete, score: item.pathHits * 4 + contentHits + (item.editable && complete ? 1 : 0) };
   });
   const ranked = scanned.filter((item) => item.score > 1 && item.content.length > 0).sort((a, b) => b.score - a.score);
   const selected: SelectedFile[] = [];
   let bytes = 0;
-  const take = (item: { file: string; content: string; editable: boolean }, reason: string) => {
+  const take = (item: { file: string; content: string; editable: boolean; complete: boolean }, reason: string) => {
     if (selected.length >= limits.maxFiles || selected.some((file) => file.path === item.file) || bytes + item.content.length > limits.maxBytes) return;
     bytes += item.content.length;
-    selected.push({ path: item.file, content: item.content, reason, editable: item.editable });
+    selected.push({ path: item.file, content: item.content, reason: item.complete ? reason : `${reason}; content truncated, read-only context`, editable: item.complete && item.editable });
   };
   const sources = ranked.filter((item) => !isTestFile(item.file));
   for (const item of sources.slice(0, Math.max(1, limits.maxFiles - 2))) take(item, `matches request terms (score ${item.score})`);

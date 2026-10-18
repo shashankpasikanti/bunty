@@ -6,7 +6,7 @@ import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { createDevelopmentPrincipal } from "../packages/domain/src/bunty-core.js";
 import { applyMissionAction, submitMissionCommand } from "../packages/ui/src/mission-control.js";
 import { removeRunWorktree, runEngineeringMission, runtimeEngineeringProject, type TestSandbox } from "../services/engineering-executor/src/index.js";
-import { canonicalEngineeringProject, resolveEngineeringProject } from "../services/engineering-executor/src/project-registry.js";
+import { canonicalEngineeringProject, canonicalPublicProjectId, resolveEngineeringProject } from "../services/engineering-executor/src/project-registry.js";
 import { engineeringProject as selfDevelopmentProject } from "../services/self-development/src/engine-ops.js";
 
 const root = process.cwd();
@@ -26,6 +26,8 @@ describe("canonical self-development workspace routing", () => {
     const runtimeProject = resolveEngineeringProject(buntyId, principal([buntyId]), root);
 
     assert.equal(publicProject.id, buntyId);
+    assert.equal(canonicalPublicProjectId("PRJ-PHASE1000", root), buntyId);
+    assert.equal(canonicalEngineeringProject("PRJ-PHASE1000", root).id, buntyId);
     assert.equal(publicProject.repository.toLowerCase(), root.toLowerCase());
     assert.equal(runtimeProject.repository.toLowerCase(), root.toLowerCase());
     assert.equal(runtimeProject.id, "PRJ-PHASE1000");
@@ -69,11 +71,11 @@ describe("canonical self-development workspace routing", () => {
     try {
       result = await runEngineeringMission(
         {
-          principal: principal([buntyId]),
-          projectId: buntyId,
+          principal: principal([buntyId, "PRJ-PHASE1000"]),
+          projectId: "PRJ-PHASE1000",
           runId,
           traceId,
-          approval: { id: createBuntyId("APP", `ROUTING${Date.now().toString(36).toUpperCase()}`), state: "GRANTED", actionClass: "REVERSIBLE_WRITE", scope: buntyId, projectId: buntyId, runId },
+          approval: { id: createBuntyId("APP", `ROUTING${Date.now().toString(36).toUpperCase()}`), state: "GRANTED", actionClass: "REVERSIBLE_WRITE", scope: "PRJ-PHASE1000", projectId: "PRJ-PHASE1000", runId },
           goal: "Fix the broken BUNTY workspace routing in packages/ui/src/mission-control.ts.",
           restrictions: [],
           root,

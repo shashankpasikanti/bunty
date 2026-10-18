@@ -23,6 +23,25 @@ test("command center mission detail links back to the Missions view", () => {
   assert.match(source, /<Link className="text-link" href="\/ops\/missions">Back to Missions<\/Link>/);
 });
 
+test("new commands leave a finished fixture mission and default to BUNTY", () => {
+  const source = readFileSync(join(process.cwd(), "apps/web/app/command-center.tsx"), "utf8");
+  assert.match(source, /const initialProjectId = defaultProjectForNewMission\(model\);/);
+  assert.match(source, /model\.missionSource === "CURRENT_MISSION"/);
+  assert.match(source, /model\.projects\.find\(\(project\) => project\.id === "PRJ-PHASE1000"\)/);
+  assert.match(source, /BUNTY Repository is selected for this new command/);
+});
+
+test("shared UI exposes a browser back action and local auth launcher", () => {
+  const layout = readFileSync(join(process.cwd(), "apps/web/app/layout.tsx"), "utf8");
+  const backButton = readFileSync(join(process.cwd(), "apps/web/app/global-back-button.tsx"), "utf8");
+  const launcher = readFileSync(join(process.cwd(), "scripts/web-dev.mjs"), "utf8");
+  assert.match(layout, /<GlobalBackButton \/>/);
+  assert.match(backButton, /aria-label="Go back"/);
+  assert.match(backButton, /router\.back\(\)/);
+  assert.match(launcher, /BUNTY_AUTH_MODE: "development"/);
+  assert.match(launcher, /"3101"/);
+});
+
 test("mission control blocks deterministic clarification before approval", () => {
   const result = submitMissionCommand({ command: "Make everything much better.", projectId: "PRJ-FIXTURECLEAN0", requestedMode: "EXECUTE" });
   assert.equal(result.mission.status, "NEEDS_CLARIFICATION");

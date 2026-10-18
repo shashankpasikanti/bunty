@@ -277,7 +277,8 @@ function FocusMode({
 }>) {
   const [command, setCommand] = useState(defaultCommand);
   const [mode, setMode] = useState<CommandMode>("EXECUTE");
-  const [projectId, setProjectId] = useState(model.activeProject);
+  const initialProjectId = defaultProjectForNewMission(model);
+  const [projectId, setProjectId] = useState(initialProjectId);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -308,6 +309,7 @@ function FocusMode({
 
   const missionHref = runId ? `/runs/${encodeURIComponent(runId)}` : "#focus-mission";
   const finished = live && isMissionFinished(live.mission.status);
+  const resumedFromFinishedMission = model.missionSource === "CURRENT_MISSION" && isMissionFinished(model.mission.status) && initialProjectId !== model.activeProject;
 
   return (
     <main className="focus-shell">
@@ -359,6 +361,7 @@ function FocusMode({
                 </div>
                 <button className="send-button" type="button" onClick={submitCommand} disabled={submitting || command.trim().length < 8}>{submitting ? "Sending…" : "Send command"}</button>
               </div>
+              {resumedFromFinishedMission ? <p className="composer-notice" role="status">The previous mission is finished. BUNTY Repository is selected for this new command; review and approve it before execution.</p> : null}
               {error ? <p className="composer-error" role="alert">{error}</p> : null}
               {notice && live?.mission.status === "WAITING_FOR_APPROVAL" ? <p className="composer-notice" role="status" aria-live="polite">{notice}</p> : null}
             </div>
@@ -387,6 +390,11 @@ function FocusMode({
       </section>
     </main>
   );
+}
+
+function defaultProjectForNewMission(model: CommandCenterModel): CommandCenterModel["activeProject"] {
+  if (model.missionSource === "CURRENT_MISSION" && !isMissionFinished(model.mission.status)) return model.activeProject;
+  return model.projects.find((project) => project.id === "PRJ-PHASE1000")?.id ?? model.activeProject;
 }
 
 function OpsMissionPanel({ model, live, showApprovalCallout }: Readonly<{ model: CommandCenterModel; live: MissionApiResponse | undefined; showApprovalCallout: boolean }>) {

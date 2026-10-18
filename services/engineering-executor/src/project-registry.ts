@@ -197,7 +197,9 @@ function canonicalProjectBinding(root: string, projectId: string): CanonicalProj
   }
   if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { projects?: unknown }).projects)) return undefined;
   const record = (parsed as { projects: readonly unknown[] }).projects.find((item): item is CanonicalProjectRecord => {
-    return Boolean(item && typeof item === "object" && (item as CanonicalProjectRecord).PROJECT_ID === projectId);
+    if (!item || typeof item !== "object") return false;
+    const candidate = item as CanonicalProjectRecord;
+    return candidate.PROJECT_ID === projectId || candidate.RUNTIME_PROJECT_ID === projectId;
   });
   if (!record || typeof record.RUNTIME_PROJECT_ID !== "string" || typeof record.REPOSITORY !== "string") return undefined;
 
@@ -211,7 +213,7 @@ function canonicalProjectBinding(root: string, projectId: string): CanonicalProj
     runtimeProject,
     publicProject: {
       ...runtimeProject,
-      id: projectId as BuntyId<"PRJ">,
+      id: record.PROJECT_ID as BuntyId<"PRJ">,
       ...(typeof record.NAME === "string" ? { name: record.NAME } : {}),
       repository: resolve(root),
     },
@@ -223,6 +225,11 @@ export function canonicalEngineeringProject(projectId: string, root = process.cw
   const binding = canonicalProjectBinding(root, projectId);
   if (!binding) throw new Error("Project is not registered in the canonical BUNTY project registry.");
   return binding.publicProject;
+}
+
+/** Returns the canonical public project identity for either a public or runtime alias. */
+export function canonicalPublicProjectId(projectId: string, root = process.cwd()): BuntyId<"PRJ"> {
+  return canonicalProjectBinding(root, projectId)?.publicProject.id ?? projectId as BuntyId<"PRJ">;
 }
 
 /** Resolves the project profile used to materialize a workspace, including canonical public aliases. */

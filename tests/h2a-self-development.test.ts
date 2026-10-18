@@ -22,7 +22,7 @@ import { PHASE4_POLICY, decideChangePackage, implementerPrincipal, policyAllows,
 import { AuditLedger, readLedger, verifyLedger } from "../services/self-development/src/audit-ledger.js";
 import { TIER_POLICY, recordModelUsage, routeTask } from "../services/self-development/src/model-router.js";
 import { decideWorkOrder, loadProposal, runWorkOrder } from "../services/self-development/src/orchestrator.js";
-import { ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
+import { createCodingModelAdapter, defaultCodingModel, ScriptedModelAdapter } from "../intelligence/models/src/model-adapter.js";
 import type { AuthenticatedPrincipal } from "../packages/contracts/src/auth.js";
 import { createWorkOrder, readyWorkOrder, transitionWorkOrder, validateWorkOrder, type WorkOrderDraft } from "../services/self-development/src/work-order.js";
 import { buildRepositoryIndex } from "../services/self-development/src/repo-index.js";
@@ -533,6 +533,13 @@ describe("h2a BSD-010 self-development audit ledger", () => {
 });
 
 describe("h2a BSD-011 cost and model router", () => {
+  it("uses only the approved cost-conscious OpenAI coding models", () => {
+    assert.equal(defaultCodingModel, "openai/gpt-4.1");
+    assert.equal(createCodingModelAdapter({ OPENROUTER_API_KEY: "test-key" }).model, "openai/gpt-4.1");
+    assert.equal(createCodingModelAdapter({ OPENROUTER_API_KEY: "test-key", BUNTY_CODING_MODEL: "openai/gpt-5.1" }).model, "openai/gpt-5.1");
+    assert.throws(() => createCodingModelAdapter({ OPENROUTER_API_KEY: "test-key", BUNTY_CODING_MODEL: "anthropic/claude-sonnet-5.5" }), /Unsupported BUNTY_CODING_MODEL/);
+  });
+
   it("keeps index, context, boundary, review and verification deterministic and refuses Jev authority", () => {
     for (const task of ["INDEX", "SEARCH", "CONTEXT", "BOUNDARY", "REVIEW", "VERIFICATION"] as const) assert.equal(TIER_POLICY[task], "DETERMINISTIC");
     assert.equal(routeTask("PATCHING").tier, "STRONG");
@@ -683,8 +690,8 @@ describe("h2a BSD-009 approval gate and end-to-end work order (fixture, scripted
       assert.equal(result.order.STATUS, "HUMAN_REVIEW_REQUIRED");
       assert.equal(result.review?.verdict, "CHANGES_REQUIRED");
       assert.equal(result.runs.length, 2);
-      // DEC-035: the repair restores the reviewed candidate and accepts edits only, so re-sending the same full proposal is refused and the repair budget ends the run.
-      assert.match(result.stopReason, /executor reported BUDGET_EXHAUSTED on attempt 2/);
+      // DEC-035: the repair restores the reviewed candidate and accepts edits only; an identical policy rejection now fails closed before another model call.
+      assert.match(result.stopReason, /executor reported REQUIRES_REVIEW on attempt 2/);
       assert.ok(repairsUsed(result.attempts) <= 2, "MAX_REPAIR_ATTEMPTS holds across runs");
       const events = readLedger(result.ledgerPath).map((entry) => entry.event);
       assert.ok(events.includes("HALTED"));

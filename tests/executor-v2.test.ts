@@ -22,7 +22,9 @@ import {
   removeRunWorktree,
   resolveEngineeringProject,
   runEngineeringMission,
+  selectFeatureFiles,
   testFileMetrics,
+  type ExecutorToolbox,
   type ExecutorEvent,
   type ExecutorInput,
   type PriorMission,
@@ -111,6 +113,52 @@ after(async () => {
 });
 
 describe("executor v2: mission classification and acceptance criteria", () => {
+  it("keeps truncated selected source context read-only", () => {
+    const report = {
+      fileCount: 3,
+      files: ["packages/memory/src/index.ts", "packages/memory/src/project-memory.ts", "tests/project-memory.test.ts"],
+      sourceFiles: ["packages/memory/src/index.ts", "packages/memory/src/project-memory.ts"],
+      testFiles: ["tests/project-memory.test.ts"],
+      scripts: {},
+      gitStatus: "",
+      gitLog: "",
+      instructionFiles: [],
+    };
+    const toolbox = {
+      readFile(file: string, maxBytes = 64_000): string {
+        const content = file.endsWith("index.ts") ? "export const projectMemory = true;\n".repeat(900) : "export const memory = true;\n";
+        return content.slice(0, maxBytes);
+      },
+      writeViolation: () => undefined,
+    } as unknown as ExecutorToolbox;
+    const selected = selectFeatureFiles(toolbox, report, "project-scoped persistent memory", () => true, { maxFiles: 4, maxBytes: 36_000, contentScan: 3 });
+    const index = selected.find((file) => file.path === "packages/memory/src/index.ts");
+    assert.ok(index);
+    assert.equal(index.editable, false);
+    assert.equal(index.content.length, 12_000);
+    assert.match(index.reason, /truncated, read-only context/);
+  });
+
+  it("fails closed on a repeated oversized candidate without spending another model retry", async () => {
+    const padded = "export const memory = true;\n".repeat(120);
+    const oversized = proposal({
+      expectedFiles: 2,
+      expectedChangedLines: 100,
+      newFiles: [
+        { path: "src/project-memory.js", content: padded },
+        { path: "test/project-memory.test.js", content: padded },
+      ],
+    });
+    const model = new ScriptedModelAdapter([oversized, oversized, oversized]);
+    const result = await runEngineeringMission(newRun(featureGoal), { model, sandbox, budgetLimits: { maxModelCalls: 6, maxRetries: 2, maxRuntimeMs: 120_000 }, writeEvidenceFile: false });
+    assert.match(model.requests[0]?.messages[0]?.content ?? "", /Target no more than 108 changed lines/);
+    assert.equal(result.outcome, "REQUIRES_REVIEW");
+    assert.match(result.changeBudget?.stopReason ?? "", /repeated policy rejection without progress/);
+    assert.equal(result.budget?.modelCalls, 2);
+    assert.equal(result.budget?.retries, 1);
+    assert.equal(result.candidates?.length, 2);
+  });
+
   it("classifies the spec examples deterministically and keeps constraints separate", () => {
     const cases: [string, string][] = [
       ["Find why this test fails and fix it", "BUG_FIX"],

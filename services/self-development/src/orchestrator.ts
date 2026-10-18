@@ -7,11 +7,11 @@ import { stableEvidenceHash } from "../../../packages/evidence/src/index.js";
 import { AuthorizationEngine } from "../../../packages/security/src/auth.js";
 import {
   detectTestSandbox,
-  engineeringProjects,
   ensureProjectRepository,
   runEngineeringMission,
   canonicalAcceptanceIssues,
   classifyEngineeringMission,
+  runtimeEngineeringProject,
   type BudgetSnapshot,
   type CandidateRepair,
   type EngineeringProject,
@@ -130,9 +130,7 @@ function pathFeedback(attempt: number, order: WorkOrder, violations: readonly Pa
 const crossesBoundary = (violations: readonly PathViolation[]): boolean => violations.some((item) => item.code === "PROTECTED_PATH" || item.code === "PATH_TRAVERSAL");
 
 function projectFor(order: WorkOrder, root: string): EngineeringProject {
-  const project = engineeringProjects(root).find((item) => item.id === order.PROJECT_ID);
-  if (!project) throw new Error(`${order.PROJECT_ID} is not a registered engineering project.`);
-  return project;
+  return runtimeEngineeringProject(order.PROJECT_ID, root);
 }
 
 /**
@@ -272,7 +270,7 @@ export async function runWorkOrder(options: RunWorkOrderOptions): Promise<WorkOr
     if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
     return finish({ revision: index.revision, stopReason: `invalid work order: ${error.message}` });
   }
-  const validation = validateWorkOrder(order, closure, grant);
+  const validation = validateWorkOrder(order, closure, grant, project);
   if (!validation.valid) {
     ledger.append("WORK_REJECTED", { WORK_ID: order.WORK_ID }, { issues: validation.issues });
     if (order.STATUS === "DRAFT" || order.STATUS === "READY") order = transitionWorkOrder(order, "REJECTED");
