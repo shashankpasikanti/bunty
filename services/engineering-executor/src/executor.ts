@@ -10,7 +10,7 @@ import { AcceptanceContractError, canonicalAcceptanceCriteria, canonicalAcceptan
 import { BudgetExhaustedError, defaultBudgetLimits, featureMaxTokens, isTruncated, MissionBudget, ModelOutputError, type BudgetLimits } from "./budget.js";
 import { ChangeBudget } from "./change-budget.js";
 import { ErrorRegistry, failureSignature } from "./error-registry.js";
-import { applyFeatureProposal, featureScopeViolation, parseFeatureProposal, revertFeatureChanges, type AppliedChange, type FeatureProposal } from "./feature-patch.js";
+import { applyFeatureProposal, featureScopeViolation, measureFeatureProposal, parseFeatureProposal, revertFeatureChanges, type AppliedChange, type FeatureProposal } from "./feature-patch.js";
 import { verifyFeatureMission } from "./feature-verifier.js";
 import { inspectRepository, selectFeatureFiles, selectRelevantFiles, type InspectionReport, type SelectedFile } from "./inspector.js";
 import { classifyEngineeringMission, missionTypeLabel } from "./mission-classifier.js";
@@ -584,7 +584,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     await emit("ANALYZING_ROOT_CAUSE", "PASSED", `Plan: ${proposal.plan.summary} (expected ${proposal.plan.expectedFiles} file(s), ~${proposal.plan.expectedChangedLines} lines).`, [acceptanceId, planId]);
 
     const recordCandidate = (attemptNumber: number, outcome: CandidateOutcome, extra: { readonly focusedTest?: FocusedTestEvidence; readonly regressionTestId?: BuntyId<"EVD">; readonly reverted: boolean; readonly revertReason?: string }) => {
-      const files = appliedChanges.map((change) => {
+      const appliedFiles = appliedChanges.map((change) => {
         let content = "";
         try {
           content = box.readFile(change.path, CANDIDATE_FILE_BYTES);
@@ -593,7 +593,11 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
         }
         return { path: change.path, created: change.created, changedLines: change.changedLines, content };
       });
-      const candidateSha256 = createHash("sha256").update(JSON.stringify([...files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.content]))).digest("hex");
+      const files = appliedFiles;
+      const identity = appliedFiles.length > 0
+        ? [...files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.content])
+        : { edits: proposal.edits, newFiles: proposal.newFiles };
+      const candidateSha256 = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
       const previousCandidate = candidates.at(-1);
       candidates.push({
         attempt: attemptNumber,
@@ -615,7 +619,7 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
     };
 
     let attempt = 0;
-    let lastPolicyRejection: string | undefined;
+    let lastPolicyCandidateSha256: string | undefined;
     for (;;) {
       attempt += 1;
       await emit("APPLYING_PATCH", "RUNNING", `Applying candidate ${attempt}: ${proposal.edits.length} edit(s), ${proposal.newFiles.length} new file(s).`);
@@ -626,19 +630,24 @@ export async function runEngineeringMission(input: ExecutorInput, deps: Executor
         appliedChanges = applyFeatureProposal(box, proposal, scope);
       } catch (error) {
         if (!(error instanceof PolicyViolation)) throw error;
-        feedback = `Your proposal was rejected by the executor policy (${error.code}): ${error.message} Target no more than ${featureChangeTarget(scope.maxChangedLines)} changed lines so the candidate remains below the hard cap.`;
+        const measured = measureFeatureProposal(proposal);
+        const breakdown = measured.files.map((file) => `${file.path}: ${file.changedLines} line(s)`).join("; ") || "no changed files";
+        const target = featureChangeTarget(scope.maxChangedLines);
+        const requiredReduction = Math.max(0, measured.changedLines - target);
+        feedback = `Your complete proposal was rejected by the executor policy (${error.code}): ${error.message} Measured proposal: ${measured.files.length} file(s), ${measured.changedLines} changed line(s). Per-file breakdown: ${breakdown}. The hard limit remains ${scope.maxFiles} file(s) and ${scope.maxChangedLines} changed line(s). Return a complete corrected proposal of no more than ${target} changed lines${requiredReduction > 0 ? ` (reduce by at least ${requiredReduction} lines)` : ""}; if the smallest safe implementation cannot fit, set plan.gapKnown=false and explain the required decomposition.`;
         appliedChanges = [];
         recordCandidate(attempt, "POLICY_REJECTED", { reverted: true, revertReason: `${error.code}: ${error.message}` });
+        const candidateSha256 = candidates.at(-1)?.candidateSha256;
         await emit("APPLYING_PATCH", "FAILED", `Candidate ${attempt} rejected by policy: ${error.code}: ${error.message}`);
-        if (lastPolicyRejection === feedback) {
-          const reason = changeBudget.stop(`repeated policy rejection without progress: ${error.code}: ${error.message}`);
+        if (candidateSha256 && lastPolicyCandidateSha256 === candidateSha256) {
+          const reason = changeBudget.stop(`repeated policy rejection without progress: the corrected proposal is identical to the previously rejected candidate (${error.code}: ${error.message})`);
           await skipRemaining("TESTING", `Not run: ${reason}.`);
           return finish("REQUIRES_REVIEW", reason);
         }
-        lastPolicyRejection = feedback;
+        lastPolicyCandidateSha256 = candidateSha256;
       }
       if (!feedback) {
-        lastPolicyRejection = undefined;
+        lastPolicyCandidateSha256 = undefined;
         const files = appliedChanges.length;
         const lines = appliedChanges.reduce((sum, change) => sum + change.changedLines, 0);
         const exceeded = changeBudget.measure(files, lines);

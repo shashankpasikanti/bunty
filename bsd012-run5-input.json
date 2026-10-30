@@ -1,0 +1,29 @@
+﻿{
+  "goal": "Create a deterministic formatDuration(ms) helper for BUNTY.",
+  "project": "PRJ-PHASE1000",
+  "criteria": [
+    "AC-01 formatDuration is deterministic for identical input",
+    "AC-02 formatDuration(950) returns \"950ms\"",
+    "AC-03 formatDuration(65000) returns \"1m 05s\"",
+    "Create packages/ui/src/duration-format.ts",
+    "Create tests/duration-format.test.ts",
+    "Do not modify existing implementation files"
+  ],
+  "scope": [
+    "packages/ui/src/duration-format.ts",
+    "tests/duration-format.test.ts"
+  ],
+  "tests": [
+    "AC-01 deterministic duration formatting",
+    "AC-02 formatDuration(950) returns \"950ms\"",
+    "AC-03 formatDuration(65000) returns \"1m 05s\""
+  ],
+  "prohibited": [
+    ".env",
+    "package.json"
+  ],
+  "maxFiles": 2,
+  "maxRepairs": 1,
+  "maxModelCalls": 1,
+  "risk": "LOW"
+}

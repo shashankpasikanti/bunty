@@ -1,0 +1,29 @@
+﻿{
+  "goal": "Create a deterministic formatProjectCount(count) helper for BUNTY.",
+  "project": "PRJ-PHASE1000",
+  "criteria": [
+    "AC-01 formatProjectCount(0) returns \"0 projects\"",
+    "AC-02 formatProjectCount(1) returns \"1 project\"",
+    "AC-03 formatProjectCount(2) returns \"2 projects\"",
+    "Create packages/ui/src/project-count-format.ts",
+    "Create tests/project-count-format.test.ts",
+    "Do not modify existing implementation files"
+  ],
+  "scope": [
+    "packages/ui/src/project-count-format.ts",
+    "tests/project-count-format.test.ts"
+  ],
+  "tests": [
+    "AC-01 formatProjectCount(0) returns \"0 projects\"",
+    "AC-02 formatProjectCount(1) returns \"1 project\"",
+    "AC-03 formatProjectCount(2) returns \"2 projects\""
+  ],
+  "prohibited": [
+    ".env",
+    "package.json"
+  ],
+  "maxFiles": 2,
+  "maxRepairs": 1,
+  "maxModelCalls": 1,
+  "risk": "LOW"
+}

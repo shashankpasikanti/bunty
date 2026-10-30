@@ -205,7 +205,7 @@ describe("executor v2: mission classification and acceptance criteria", () => {
     assert.ok(pageIndex === -1 || selected.findIndex((file) => file.path === "packages/evidence/src/index.ts") < pageIndex);
   });
 
-  it("fails closed on a repeated oversized candidate without spending another model retry", async () => {
+  it("fails closed on the same oversized proposal without spending another model retry", async () => {
     const padded = "export const memory = true;\n".repeat(120);
     const oversized = proposal({
       expectedFiles: 2,
@@ -223,6 +223,33 @@ describe("executor v2: mission classification and acceptance criteria", () => {
     assert.equal(result.budget?.modelCalls, 2);
     assert.equal(result.budget?.retries, 1);
     assert.equal(result.candidates?.length, 2);
+    assert.equal(result.candidates?.[0]?.candidateSha256, result.candidates?.[1]?.candidateSha256);
+    assert.deepEqual(result.candidates?.[0]?.files, []);
+    const repairRequest = model.requests[1]?.messages.at(-1)?.content ?? "";
+    assert.match(repairRequest, /Measured proposal: 3 file\(s\), 245 changed line\(s\)/);
+    assert.match(repairRequest, /src\/project-memory\.js: 120 line\(s\)/);
+    assert.match(repairRequest, /reduce by at least 137 lines/);
+  });
+
+  it("continues when an oversized proposal is repaired below the unchanged hard limit", async () => {
+    const padded = "export const memory = true;\n".repeat(120);
+    const oversized = proposal({
+      expectedFiles: 2,
+      expectedChangedLines: 100,
+      newFiles: [
+        { path: "src/project-memory.js", content: padded },
+        { path: "test/project-memory.test.js", content: padded },
+      ],
+    });
+    const model = new ScriptedModelAdapter([oversized, proposal()]);
+    const result = await runEngineeringMission(newRun(featureGoal), { model, sandbox, budgetLimits: { maxModelCalls: 6, maxRetries: 2, maxRuntimeMs: 120_000 }, writeEvidenceFile: false });
+    assert.equal(result.outcome, "VERIFIED");
+    assert.equal(result.budget?.modelCalls, 2);
+    assert.equal(result.budget?.retries, 1);
+    assert.equal(result.changeBudget?.maxChangedLines, 120);
+    assert.equal(result.candidates?.[0]?.outcome, "POLICY_REJECTED");
+    assert.equal(result.candidates?.[1]?.outcome, "PASSED");
+    assert.notEqual(result.candidates?.[0]?.candidateSha256, result.candidates?.[1]?.candidateSha256);
   });
 
   it("classifies the spec examples deterministically and keeps constraints separate", () => {

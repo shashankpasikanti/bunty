@@ -1,5 +1,370 @@
 {
   "SCHEMA": 1,
   "PROJECT_ID": "PRJ-BUNTY",
-  "RUNS": []
+  "RUNS": [
+    {
+      "AT": "2026-10-08T08:45:29.715Z",
+      "RUN_ID": "RUN-D82DA89908D729C6CB",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED)."
+    },
+    {
+      "AT": "2026-10-08T09:40:34.264Z",
+      "RUN_ID": "RUN-D661BFB8F0F5BDD019",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-08T09:41:07.201Z",
+      "RUN_ID": "RUN-E6BBCBF402BCE8381F",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-08T11:45:29.001Z",
+      "RUN_ID": "RUN-07EF6B8BB33F877B70",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED)."
+    },
+    {
+      "AT": "2026-10-08T11:46:00.167Z",
+      "RUN_ID": "RUN-78436CD544DACA1A42",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED)."
+    },
+    {
+      "AT": "2026-10-08T11:46:55.033Z",
+      "RUN_ID": "RUN-98A75ABDC18A916D88",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED)."
+    },
+    {
+      "AT": "2026-10-08T11:48:20.488Z",
+      "RUN_ID": "RUN-BF434266DD923662B3",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect the work order ledger, then cancel the mission or re-plan it (BLOCKED -> PLANNED)."
+    },
+    {
+      "AT": "2026-10-08T14:05:27.569Z",
+      "RUN_ID": "RUN-B97648E75E5D0A3D8C",
+      "COMMAND": "autopilot",
+      "OUTCOME": "HUMAN_GATE:WORK_ORDER_DECISION",
+      "SUMMARY": "The change is ready for your review. Approve or reject it with: node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT"
+    },
+    {
+      "AT": "2026-10-08T22:54:16.227Z",
+      "RUN_ID": "RUN-03CBD39AAD8A08EBEF",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human review required: inspect the evidence, resolve the cause, then run the autopilot again."
+    },
+    {
+      "AT": "2026-10-09T00:33:03.516Z",
+      "RUN_ID": "RUN-2DE06C9E4ECCF50705",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:HUMAN_DECISION",
+      "SUMMARY": "Human review required: inspect the evidence, resolve the cause, then run the autopilot again."
+    },
+    {
+      "AT": "2026-10-09T02:37:49.072Z",
+      "RUN_ID": "RUN-AD55C6165EEE496CDF",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-EC5ED3C6C365B5B08B (EMPTY_PATCH, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...."
+    },
+    {
+      "AT": "2026-10-09T08:46:49.489Z",
+      "RUN_ID": "RUN-6D2E8DA9683E86FABA",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-EC5ED3C6C365B5B08B (EMPTY_PATCH, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...."
+    },
+    {
+      "AT": "2026-10-09T08:54:48.621Z",
+      "RUN_ID": "RUN-DCF00B64F9464F25C4",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-09T10:14:40.831Z",
+      "RUN_ID": "RUN-AE11C25453D302E119",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-22D6ACFCDD880CCF47 (ENVIRONMENT_RESOURCE_BLOCKED, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-BB45E23FF307AD665F --reason ...."
+    },
+    {
+      "AT": "2026-10-09T11:43:07.158Z",
+      "RUN_ID": "RUN-DB1BDF34A26B125310",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:WORK_ORDER_DECISION",
+      "SUMMARY": "The change is ready for your review. Approve or reject it with: node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT"
+    },
+    {
+      "AT": "2026-10-09T11:43:10.583Z",
+      "RUN_ID": "RUN-FC3DFE9E1AA7ED9085",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:MERGE",
+      "SUMMARY": "Merge the accepted WORK-22D6ACFCDD880CCF47 with node scripts/bunty.mjs merge --as USR-<YOU> --work WORK-22D6ACFCDD880CCF47, then node scripts/bunty.mjs autopilot --as USR-<YOU>"
+    },
+    {
+      "AT": "2026-10-09T13:41:41.344Z",
+      "RUN_ID": "RUN-565C643554586A8B95",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-09T13:41:46.944Z",
+      "RUN_ID": "RUN-4FBBF3E7D94AC4B1DD",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-09T13:59:47.191Z",
+      "RUN_ID": "RUN-503669C7F6F5626EBA",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:WORK_ORDER_DECISION",
+      "SUMMARY": "The change is ready for your review. Approve or reject it with: node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT"
+    },
+    {
+      "AT": "2026-10-09T13:59:50.343Z",
+      "RUN_ID": "RUN-C93D4D4E7B52F5E321",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:MERGE",
+      "SUMMARY": "Merge the accepted WORK-D524324019D912B5EF with node scripts/bunty.mjs merge --as USR-<YOU> --work WORK-D524324019D912B5EF, then node scripts/bunty.mjs autopilot --as USR-<YOU>"
+    },
+    {
+      "AT": "2026-10-09T14:24:01.640Z",
+      "RUN_ID": "RUN-9F0FE3D0553069060A",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:MISSION_COMPLETION",
+      "SUMMARY": "The mission is ready for your completion decision: node scripts/bunty.mjs complete --as USR-<YOU>"
+    },
+    {
+      "AT": "2026-10-09T14:45:10.306Z",
+      "RUN_ID": "RUN-F47595E7A99EF13AC5",
+      "COMMAND": "autopilot",
+      "OUTCOME": "HUMAN_GATE:HUMAN_DECISION",
+      "SUMMARY": "Mission MSN-66A8AEC9FC69E46415 for CAP-MSN-002 was already closed and the canonical registries have not changed since. Human decision (HUMAN_DOCS_DECISION CAPABILITY_STATE): update the capability, backlog and evidence records before continuing in docs/roadmap/BUNTY_CAPABILITY_REGISTRY.json (STATUS, VERIFICATION_LEVEL, EVIDENCE)."
+    },
+    {
+      "AT": "2026-10-09T14:57:06.175Z",
+      "RUN_ID": "RUN-8458DD1E96A36DD2FD",
+      "COMMAND": "autopilot",
+      "OUTCOME": "HUMAN_GATE:MISSION_APPROVAL",
+      "SUMMARY": "Approve it with: node scripts/bunty.mjs approve --as USR-<YOU> --mission MSN-EBB972EFAD11BCF72F"
+    },
+    {
+      "AT": "2026-10-09T23:46:21.061Z",
+      "RUN_ID": "RUN-3D468BB719A57EF20A",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "BLOCKED:HUMAN_DECISION",
+      "SUMMARY": "Human review required: inspect the evidence (node scripts/bunty.mjs incidents list), resolve the cause, then node scripts/bunty.mjs autopilot --as USR-<YOU>."
+    },
+    {
+      "AT": "2026-10-10T06:02:11.074Z",
+      "RUN_ID": "RUN-F67DD19D75A35F5EA0",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-10T06:21:29.810Z",
+      "RUN_ID": "RUN-9C0CCBE6B7473D19E0",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:MISSION_COMPLETION",
+      "SUMMARY": "The mission is ready for your completion decision: node scripts/bunty.mjs complete --as USR-<YOU>"
+    },
+    {
+      "AT": "2026-10-10T07:19:07.180Z",
+      "RUN_ID": "RUN-338EC3D73A1663F515",
+      "COMMAND": "autopilot --self-heal",
+      "OUTCOME": "HUMAN_GATE:WORK_ORDER_DECISION",
+      "SUMMARY": "Human work-order decision required: node scripts/self-dev.mjs decide --as USR-<REVIEWER> --roles REVIEWER --work WORK-CAE3ACEDF1FB2EB65C --decision APPROVE|REJECT"
+    },
+    {
+      "AT": "2026-10-10T07:40:53.046Z",
+      "RUN_ID": "RUN-B89B758E1FBDD73C19",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-10T07:41:37.522Z",
+      "RUN_ID": "RUN-74E9C36E8623CAC271",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "NO_MORE_BLIND_RETRY: a human must diagnose the root cause (node scripts/bunty.mjs incidents list) before the autopilot continues; then node scripts/bunty.mjs autopilot --as USR-<YOU>, or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-5F9E3FDBDDD16E1866 --reason ...."
+    },
+    {
+      "AT": "2026-10-10T08:23:51.474Z",
+      "RUN_ID": "RUN-19A0FB727A78F6F437",
+      "COMMAND": "autopilot",
+      "OUTCOME": "HUMAN_GATE:WORK_ORDER_DECISION",
+      "SUMMARY": "The change is ready for your review. Approve or reject it with: node scripts/bunty.mjs decide --as USR-<YOU> --decision APPROVE|REJECT"
+    },
+    {
+      "AT": "2026-10-10T08:32:17.921Z",
+      "RUN_ID": "RUN-88B750B4C7A7A6AFF0",
+      "COMMAND": "autopilot",
+      "OUTCOME": "HUMAN_GATE:MISSION_COMPLETION",
+      "SUMMARY": "Human completion required: node scripts/bunty.mjs complete --as USR-<YOU> --mission MSN-5F9E3FDBDDD16E1866"
+    },
+    {
+      "AT": "2026-10-11T05:07:00.051Z",
+      "RUN_ID": "RUN-CAE4959D41F14CDB6B",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:08:03.025Z",
+      "RUN_ID": "RUN-7C891B93FC3BDFF20D",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:08:17.755Z",
+      "RUN_ID": "RUN-F9A31E983F459D3CAE",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:08:35.437Z",
+      "RUN_ID": "RUN-E31191CCCF31D9A8A1",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:09:11.263Z",
+      "RUN_ID": "RUN-9683A4C110DDB4BCE3",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:11:27.826Z",
+      "RUN_ID": "RUN-F81561596CDF56D5FB",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:12:10.635Z",
+      "RUN_ID": "RUN-3F3D52A1140C5A4DCE",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T05:16:00.237Z",
+      "RUN_ID": "RUN-EBCD7575CCD9F46041",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human review required: inspect the evidence (node scripts/bunty.mjs incidents list), resolve the cause, then node scripts/bunty.mjs autopilot --as USR-<YOU>."
+    },
+    {
+      "AT": "2026-10-11T06:02:03.085Z",
+      "RUN_ID": "RUN-F03F700FB37F5CD27F",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T06:38:55.465Z",
+      "RUN_ID": "RUN-91615292B3AA2165D1",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T06:39:16.394Z",
+      "RUN_ID": "RUN-B2BD06AFCD87A67AE3",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-11T06:40:55.694Z",
+      "RUN_ID": "RUN-2BBA04F019775421C0",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-12T15:15:49.653Z",
+      "RUN_ID": "RUN-7707799F6F59C0CA59",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-12T15:19:07.142Z",
+      "RUN_ID": "RUN-C1F1B72DDD0FF531E8",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "Free memory, disk or Docker capacity, then run the autopilot again; it resumes from the checkpoint."
+    },
+    {
+      "AT": "2026-10-12T16:00:00.191Z",
+      "RUN_ID": "RUN-C419A8A58589316A7B",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "node scripts/bunty.mjs autopilot --as USR-<YOU> --project PRJ-BUNTY"
+    },
+    {
+      "AT": "2026-10-12T16:03:53.712Z",
+      "RUN_ID": "RUN-28C46381E3D0BD9705",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-F31C7606845F02AD72 (REGRESSION_HARNESS_FAILURE, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...."
+    },
+    {
+      "AT": "2026-10-12T16:05:10.137Z",
+      "RUN_ID": "RUN-B7A51D9EFCC0339D54",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-F31C7606845F02AD72 (REGRESSION_HARNESS_FAILURE, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...."
+    },
+    {
+      "AT": "2026-10-13T01:40:16.240Z",
+      "RUN_ID": "RUN-B702E44DC992588296",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:FAILURE_REVIEW",
+      "SUMMARY": "Human decision: inspect WORK-F31C7606845F02AD72 (REGRESSION_HARNESS_FAILURE, node scripts/bunty.mjs incidents list), then plan a fresh work order at HEAD with node scripts/bunty.mjs replan --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...; or node scripts/bunty.mjs cancel --as USR-<YOU> --mission MSN-60337D287702943F6F --reason ...."
+    },
+    {
+      "AT": "2026-10-15T12:42:29.668Z",
+      "RUN_ID": "RUN-3317A074017619CFF1",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "node scripts/bunty.mjs autopilot --as USR-<YOU> --project PRJ-BUNTY"
+    },
+    {
+      "AT": "2026-10-16T00:22:43.793Z",
+      "RUN_ID": "RUN-3BC4844FF1BAF27DCB",
+      "COMMAND": "autopilot",
+      "OUTCOME": "ENVIRONMENT_BLOCKED",
+      "SUMMARY": "node scripts/bunty.mjs autopilot --as USR-<YOU> --project PRJ-BUNTY"
+    },
+    {
+      "AT": "2026-10-16T02:13:44.231Z",
+      "RUN_ID": "RUN-977858958D7C4DD037",
+      "COMMAND": "autopilot",
+      "OUTCOME": "BLOCKED:HUMAN_DECISION",
+      "SUMMARY": "Human review required: inspect the evidence (node scripts/bunty.mjs incidents list), resolve the cause, then node scripts/bunty.mjs autopilot --as USR-<YOU>."
+    }
+  ]
 }

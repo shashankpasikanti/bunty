@@ -36,6 +36,11 @@ export interface AppliedChange {
   readonly changedLines: number;
 }
 
+export interface FeatureProposalMeasure {
+  readonly files: readonly { readonly path: string; readonly changedLines: number }[];
+  readonly changedLines: number;
+}
+
 export const featurePatchLimits = { maxEdits: 12, maxTasks: 4 } as const;
 
 export function parseFeatureProposal(text: string): FeatureProposal {
@@ -91,6 +96,18 @@ export function countLines(text: string): number {
   return text.length === 0 ? 0 : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
 }
 
+export function measureFeatureProposal(proposal: FeatureProposal): FeatureProposalMeasure {
+  const linesByFile = new Map<string, number>();
+  for (const edit of proposal.edits) {
+    linesByFile.set(edit.file, (linesByFile.get(edit.file) ?? 0) + Math.max(countLines(edit.search), countLines(edit.replace)));
+  }
+  for (const file of proposal.newFiles) {
+    linesByFile.set(file.path, (linesByFile.get(file.path) ?? 0) + countLines(file.content));
+  }
+  const files = [...linesByFile].map(([path, changedLines]) => ({ path, changedLines })).sort((a, b) => a.path.localeCompare(b.path));
+  return { files, changedLines: files.reduce((sum, file) => sum + file.changedLines, 0) };
+}
+
 export function validateFeatureProposal(proposal: FeatureProposal, toolbox: ExecutorToolbox, scope: FeatureScope): { readonly files: readonly string[]; readonly changedLines: number } {
   const touched = new Set<string>();
   let changedLines = 0;
@@ -115,7 +132,10 @@ export function validateFeatureProposal(proposal: FeatureProposal, toolbox: Exec
   }
   if (touched.size === 0) throw new PolicyViolation("EMPTY_PATCH", "Model proposed no edits or new files.");
   if (touched.size > scope.maxFiles) throw new PolicyViolation("PATCH_TOO_LARGE", `Change touches ${touched.size} files; limit is ${scope.maxFiles}.`);
-  if (changedLines > scope.maxChangedLines) throw new PolicyViolation("PATCH_TOO_LARGE", `Change touches ~${changedLines} lines; limit is ${scope.maxChangedLines}.`);
+  if (changedLines > scope.maxChangedLines) {
+    const breakdown = measureFeatureProposal(proposal).files.map((file) => `${file.path}: ${file.changedLines}`).join(", ");
+    throw new PolicyViolation("PATCH_TOO_LARGE", `Change touches ~${changedLines} lines (${breakdown}); limit is ${scope.maxChangedLines}.`);
+  }
   return { files: [...touched], changedLines };
 }
 

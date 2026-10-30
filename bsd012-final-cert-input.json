@@ -1,0 +1,29 @@
+﻿{
+  "goal": "Create a deterministic formatFileCount(count) helper for BUNTY.",
+  "project": "PRJ-PHASE1000",
+  "criteria": [
+    "AC-01 formatFileCount(0) returns \"0 files\"",
+    "AC-02 formatFileCount(1) returns \"1 file\"",
+    "AC-03 formatFileCount(2) returns \"2 files\"",
+    "Create packages/ui/src/file-count-format.ts",
+    "Create tests/file-count-format.test.ts",
+    "Do not modify existing implementation files"
+  ],
+  "scope": [
+    "packages/ui/src/file-count-format.ts",
+    "tests/file-count-format.test.ts"
+  ],
+  "tests": [
+    "AC-01 formatFileCount(0) returns \"0 files\"",
+    "AC-02 formatFileCount(1) returns \"1 file\"",
+    "AC-03 formatFileCount(2) returns \"2 files\""
+  ],
+  "prohibited": [
+    ".env",
+    "package.json"
+  ],
+  "maxFiles": 2,
+  "maxRepairs": 1,
+  "maxModelCalls": 1,
+  "risk": "LOW"
+}
